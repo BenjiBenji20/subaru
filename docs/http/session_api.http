@@ -1,0 +1,46 @@
+# ==============================================================================
+# SESSION LIFECYCLE & ADMINISTRATIVE OVERRIDES
+# ==============================================================================
+
+### (TESTED) - WORKING AS INTENDED
+# 1. User Logout (Own Session)
+# Gracefully deactivates current session in PostgreSQL & Redis, clears HTTP-Only cookies.
+# Requires active session cookie (access_token)
+POST {{host}}/api/private/session/logout
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+
+
+### (TESTED) - WORKING AS INTENDED
+# 2. Admin List All Active Sessions Across All Users
+# Guarded by require_role(SUPER_ADMIN, ADMIN).
+# Returns array of active sessions with user identity (user_id, user_code, username, email, roles, full_name).
+GET {{host}}/api/private/admin/sessions/active-sessions
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+
+
+### (TESTED) - WORKING AS INTENDED
+# 3. Admin Force Logout Specific Session by UUID
+# Immediately terminates a specific active session, evicting it from Redis & DB.
+# Guarded by require_role(SUPER_ADMIN, ADMIN).
+# Replace :session_id with the target session's UUID
+DELETE {{host}}/api/private/admin/sessions/68ff4755-bb4b-4d72-a37c-3c6165df9289/terminate
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+
+
+### (TESTED) - WORKING AS INTENDED
+# 4. Admin Enterprise-Wide Emergency Mass Logout (Requires Sudo Re-Authentication)
+# Terminate ALL active sessions enterprise-wide across all users and terminals.
+# Requires admin_password in the body to guard against unauthorized mass eviction.
+# Guarded by require_role(SUPER_ADMIN, ADMIN) and verify_sudo_credential.
+# @name adminMassLogoutAllSessions
+POST {{host}}/api/private/admin/sessions/terminate-all
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+
+{
+    "admin_username": "new_user_test",
+    "admin_password": "Password@123"
+}
