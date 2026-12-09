@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from uuid import UUID
 
-from db.db_session import get_async_db
+from database.db_session import get_async_db
 from exceptions.app_exception import InternalServerException
 from fastapi import Depends
 from loguru import logger
@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from base.repository import BaseRepository
-from modules.authentication.auth_model import User
-from modules.session.session_model import UserSession
+from modules.system.authentication.auth_model import User
+from modules.system.session.session_model import UserSession
 
 
 class UserSessionRepository(BaseRepository[UserSession]):

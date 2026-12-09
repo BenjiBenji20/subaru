@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 import re
-from modules.profile.user_profile_schema import UserProfileResponse
+from modules.system.profile.user_profile_schema import UserProfileResponse
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from base.schema import BaseSchema

@@ -2,13 +2,13 @@ import pytest
 import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 from base.repository import BaseRepository
-from modules.authentication.auth_model import Permission
+from modules.system.authentication.auth_model import Permission
 
 
 @pytest.mark.asyncio
-async def test_base_repository_crud_lifecycle(db_session: AsyncSession):
+async def test_base_repository_crud_lifecycle(mock_postgres_session: AsyncSession):
     """Verify BaseRepository CRUD operations function correctly on real PostgreSQL test DB."""
-    repo = BaseRepository(db_session, Permission)
+    repo = BaseRepository(mock_postgres_session, Permission)
 
     unique_id = uuid.uuid4().hex[:8]
     perm_code = f"perm:{unique_id}"

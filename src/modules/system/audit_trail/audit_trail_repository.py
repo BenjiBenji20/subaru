@@ -9,10 +9,10 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from base.repository import BaseRepository
-from db.db_session import get_async_db
+from database.db_session import get_async_db
 from exceptions.app_exception import BadRequestException
-from modules.audit_trail.audit_trail_model import AuditExportJob, AuditLog
-from modules.audit_trail.audit_trail_schema import (
+from modules.system.audit_trail.audit_trail_model import AuditExportJob, AuditLog
+from modules.system.audit_trail.audit_trail_schema import (
     AuditLogExportRequest,
     AuditLogPollQuery,
     AuditLogQueryFilter,

@@ -1,7 +1,7 @@
-import logging
+from loguru import logger
 from core.settings import settings
-logging.basicConfig(level=settings.LOG_LEVEL)
 
+from core.logging import setup_logging
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 from fastapi import FastAPI
@@ -10,37 +10,67 @@ from fastapi import FastAPI
 from clients.duckdb_client import close_duckdb_connection, init_duckdb_client
 from clients.embedder_client import close_embedder_connection
 from clients.openai_client import close_model_connection
-from clients.postgres_client import close_postgres_connection, init_postgres_client
+from clients.postgres_client import (
+    close_postgres_connection,
+    init_postgres_client,
+    postgres_session,
+)
 from clients.qdrant_client import close_qdrant_connection, init_qdrant_client
 from clients.s3_client import close_s3_connection, init_s3_client
 from clients.redis_client import init_redis_client, close_redis_connection
 
-from rag.embeddings.document_vector_store import DocumentVectorStore
-from rag.retriever.calibration import calibrate_reranker
+from modules.system.rbac.rbac_repository import RBACRepository
+from modules.rag.embeddings.document_vector_store import DocumentVectorStore
+from modules.rag.retriever.calibration import calibrate_reranker
 
 # import models
-from rag.ingestion_pipeline import *
+from modules.rag.ingestion_pipeline import *
+from modules.system.authentication import auth_model  # noqa: F401
+from modules.system.profile import user_profile_model  # noqa: F401
+from modules.system.rbac import rbac_model  # noqa: F401
+from modules.system.session import session_model  # noqa: F401
+from modules.system.audit_trail import audit_trail_model  # noqa: F401
 
 # import routers & MCP server
-from mcp_server.server import mcp_http_app
-from rag.ingestion_pipeline.router import router as ingestion_router 
+from modules.mcp_server.server import mcp_http_app
+from modules.rag.ingestion_pipeline.router import router as ingestion_router
+from modules.system.authentication.auth_router import router as auth_router
+from modules.system.session.session_router import router as session_router
+from modules.system.rbac.rbac_router import router as rbac_router
+from modules.system.audit_trail.audit_trail_router import router as audit_trail_router
 
-logger = logging.getLogger(__name__)
+# import Middlewares
+from exceptions.exception_handlers import register_exception_handlers
+from core.logging_middleware import LoggingMiddleware
+from middlewares.jwt_validator import JWTValidator
+
+# Initialize Loguru logger configuration and intercept standard logging
+setup_logging()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """FastAPI Lifespan context manager for startup and shutdown hooks."""
     logger.info(
-        " Starting up %s (Environment: %s)...",
-        settings.APP_NAME,
-        settings.ENVIRONMENT,
+        f" Starting up {settings.APP_NAME} (Environment: {settings.ENVIRONMENT})..."
     )
 
     try:
         try:
             await init_postgres_client()
             logger.info(" Startup -> Postgres initialized successfully.")
+
+            # Idempotently sync RBAC roles and permissions from code enums
+            logger.info("Synchronizing RBAC enums and default presets to database...")
+            session_factory = postgres_session()
+            if session_factory is None:
+                raise RuntimeError(
+                    "PostgreSQL session factory is not initialized. Call init_postgres_client() first."
+                )
+            async with session_factory() as session:
+                rbac_repo = RBACRepository(db=session)
+                sync_result = await rbac_repo.sync_enums_to_db()
+                logger.info(f"RBAC enum sync on startup completed: {sync_result}")
 
             await init_qdrant_client()
             logger.info(" Startup -> Qdrant initialized successfully.")
@@ -56,9 +86,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             anchors = await calibrate_reranker()
             if anchors is not None:
                 logger.info(
-                    " Startup -> Reranker calibrated (neg=%.6f, pos=%.6f).",
-                    anchors.neg_anchor,
-                    anchors.pos_anchor,
+                    f" Startup -> Reranker calibrated (neg={anchors.neg_anchor:.6f}, pos={anchors.pos_anchor:.6f})."
                 )
                 
             await init_redis_client()
@@ -75,7 +103,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             logger.info(" Startup -> FastMCP server initialized successfully.")
             yield
     finally:
-        logger.info(" Shutting down %s clients...", settings.APP_NAME)
+        logger.info(f" Shutting down {settings.APP_NAME} clients...")
         for name, closer in (
             ("S3", close_s3_connection),
             ("Qdrant", close_qdrant_connection),
@@ -89,7 +117,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 await closer()
                 logger.info(" Shutdown -> Clients connection closed successfully.")
             except Exception:
-                logger.exception(" Error closing %s client during shutdown.", name)
+                logger.exception(f" Error closing {name} client during shutdown.")
 
 
 # Conditionally disable Swagger UI (/docs), ReDoc (/redoc), and OpenAPI schema (/openapi.json) in production
@@ -107,7 +135,29 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Register global middleware (logging & request tracking)
+app.add_middleware(LoggingMiddleware)
+app.add_middleware(JWTValidator)
+
+# Register global exception handlers
+register_exception_handlers(app)
+
 
 # mount module routers & MCP server
+app.include_router(auth_router)
+app.include_router(session_router)
+app.include_router(rbac_router)
+app.include_router(audit_trail_router)
 app.include_router(ingestion_router)
 app.mount("/mcp", mcp_http_app)
+
+
+@app.get("/health", tags=["System"])
+async def health_check():
+    """Health check endpoint for system readiness and liveness."""
+    return {
+        "status": "healthy",
+        "app_name": settings.APP_NAME,
+        "environment": settings.ENVIRONMENT,
+    }
+    

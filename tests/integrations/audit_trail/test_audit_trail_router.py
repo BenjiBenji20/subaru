@@ -6,10 +6,9 @@ import jwt
 import pytest
 from httpx import AsyncClient
 
-from clients.redis import redis_async_client
 from core.settings import settings
-from modules.audit_trail.audit_trail_model import AuditExportJob, AuditLog
-from modules.authentication.auth_model import User, UserStatus
+from modules.system.audit_trail.audit_trail_model import AuditExportJob, AuditLog
+from modules.system.authentication.auth_model import User, UserStatus
 from shares.enums import ActionName, AuditSeverity, RoleName
 from utils.maintain_cache_key import MaintainCacheKeyUtils
 
@@ -68,16 +67,14 @@ async def test_audit_logs_unauthenticated_returns_401(async_client: AsyncClient)
 
 @pytest.mark.asyncio
 async def test_audit_logs_forbidden_for_non_admin_user(
-    async_client: AsyncClient, async_cache
+    async_client: AsyncClient, mock_redis_client
 ):
     """Accessing admin audit logs with non-admin role must return 403 Forbidden."""
-    redis_async_client._redis = async_cache
-
     user_id = uuid.uuid4()
     session_id = uuid.uuid4()
     token = _create_jwt_token(user_id, session_id)
     await _setup_session_and_roles(
-        async_cache, user_id, session_id, token, roles=[RoleName.PUBLIC_USER.value]
+        mock_redis_client, user_id, session_id, token, roles=[RoleName.PUBLIC_USER.value]
     )
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -88,16 +85,14 @@ async def test_audit_logs_forbidden_for_non_admin_user(
 
 @pytest.mark.asyncio
 async def test_audit_logs_list_and_filter_success_for_admin(
-    async_client: AsyncClient, async_cache, db_session
+    async_client: AsyncClient, mock_redis_client, mock_postgres_session
 ):
     """Admin user can list, paginate, and filter audit logs."""
-    redis_async_client._redis = async_cache
-
     admin_id = uuid.uuid4()
     session_id = uuid.uuid4()
     token = _create_jwt_token(admin_id, session_id)
     await _setup_session_and_roles(
-        async_cache, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
+        mock_redis_client, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
     )
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -109,7 +104,7 @@ async def test_audit_logs_list_and_filter_success_for_admin(
         password_hash="dummy_hash",
         status=UserStatus.ACTIVE,
     )
-    db_session.add(admin_user)
+    mock_postgres_session.add(admin_user)
 
     # Seed 2 distinct audit logs
     log1 = AuditLog(
@@ -132,8 +127,8 @@ async def test_audit_logs_list_and_filter_success_for_admin(
         target_id="role-456",
         severity=AuditSeverity.WARNING,
     )
-    db_session.add_all([log1, log2])
-    await db_session.flush()
+    mock_postgres_session.add_all([log1, log2])
+    await mock_postgres_session.flush()
 
     # 1. List all logs without filter
     res = await async_client.get("/api/private/admin/audit-trail/activity-logs", headers=headers)
@@ -168,16 +163,14 @@ async def test_audit_logs_list_and_filter_success_for_admin(
 
 @pytest.mark.asyncio
 async def test_audit_logs_dashboard_endpoint(
-    async_client: AsyncClient, async_cache, db_session
+    async_client: AsyncClient, mock_redis_client, mock_postgres_session
 ):
     """Admin user can retrieve dashboard initial view with KPIs, filter options, and logs."""
-    redis_async_client._redis = async_cache
-
     admin_id = uuid.uuid4()
     session_id = uuid.uuid4()
     token = _create_jwt_token(admin_id, session_id)
     await _setup_session_and_roles(
-        async_cache, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
+        mock_redis_client, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
     )
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -189,7 +182,7 @@ async def test_audit_logs_dashboard_endpoint(
         password_hash="dummy_hash",
         status=UserStatus.ACTIVE,
     )
-    db_session.add(admin_user)
+    mock_postgres_session.add(admin_user)
 
     log = AuditLog(
         id=uuid.uuid4(),
@@ -199,8 +192,8 @@ async def test_audit_logs_dashboard_endpoint(
         resource="ROLE",
         severity=AuditSeverity.CRITICAL,
     )
-    db_session.add(log)
-    await db_session.flush()
+    mock_postgres_session.add(log)
+    await mock_postgres_session.flush()
 
     res = await async_client.get("/api/private/admin/audit-trail/dashboard", headers=headers)
     assert res.status_code == 200
@@ -218,16 +211,14 @@ async def test_audit_logs_dashboard_endpoint(
 
 @pytest.mark.asyncio
 async def test_audit_logs_advanced_filters_and_cursor_pagination(
-    async_client: AsyncClient, async_cache, db_session
+    async_client: AsyncClient, mock_redis_client, mock_postgres_session
 ):
     """Admin user can search reason text, filter by actor and severity, and traverse cursors."""
-    redis_async_client._redis = async_cache
-
     admin_id = uuid.uuid4()
     session_id = uuid.uuid4()
     token = _create_jwt_token(admin_id, session_id)
     await _setup_session_and_roles(
-        async_cache, admin_id, session_id, token, roles=[RoleName.SUPER_ADMIN.value]
+        mock_redis_client, admin_id, session_id, token, roles=[RoleName.SUPER_ADMIN.value]
     )
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -239,7 +230,7 @@ async def test_audit_logs_advanced_filters_and_cursor_pagination(
         password_hash="dummy_hash",
         status=UserStatus.ACTIVE,
     )
-    db_session.add(admin_user)
+    mock_postgres_session.add(admin_user)
 
     now = datetime.now(timezone.utc)
     log_alpha = AuditLog(
@@ -266,8 +257,8 @@ async def test_audit_logs_advanced_filters_and_cursor_pagination(
         severity=AuditSeverity.INFO,
         created_at=now - timedelta(minutes=5),
     )
-    db_session.add_all([log_alpha, log_beta])
-    await db_session.flush()
+    mock_postgres_session.add_all([log_alpha, log_beta])
+    await mock_postgres_session.flush()
 
     # 1. Reason substring search
     res_search = await async_client.get(
@@ -318,16 +309,14 @@ async def test_audit_logs_advanced_filters_and_cursor_pagination(
 
 @pytest.mark.asyncio
 async def test_record_history_endpoint(
-    async_client: AsyncClient, async_cache, db_session
+    async_client: AsyncClient, mock_redis_client, mock_postgres_session
 ):
     """Admin user can inspect chronological mutation lifecycle of a specific domain record."""
-    redis_async_client._redis = async_cache
-
     admin_id = uuid.uuid4()
     session_id = uuid.uuid4()
     token = _create_jwt_token(admin_id, session_id)
     await _setup_session_and_roles(
-        async_cache, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
+        mock_redis_client, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
     )
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -339,7 +328,7 @@ async def test_record_history_endpoint(
         password_hash="dummy_hash",
         status=UserStatus.ACTIVE,
     )
-    db_session.add(admin_user)
+    mock_postgres_session.add(admin_user)
 
     target_table = "users"
     target_record_id = "target-user-999"
@@ -370,8 +359,8 @@ async def test_record_history_endpoint(
         changed_fields=["status"],
         severity=AuditSeverity.INFO,
     )
-    db_session.add_all([log_entry1, log_entry2])
-    await db_session.flush()
+    mock_postgres_session.add_all([log_entry1, log_entry2])
+    await mock_postgres_session.flush()
 
     res = await async_client.get(
         f"/api/private/admin/audit-trail/records/{target_table}/{target_record_id}/history",
@@ -390,16 +379,14 @@ async def test_record_history_endpoint(
 
 @pytest.mark.asyncio
 async def test_audit_log_get_by_id_success_and_not_found(
-    async_client: AsyncClient, async_cache, db_session
+    async_client: AsyncClient, mock_redis_client, mock_postgres_session
 ):
     """Admin user can fetch a single audit log by ID, or receive 404 if absent."""
-    redis_async_client._redis = async_cache
-
     admin_id = uuid.uuid4()
     session_id = uuid.uuid4()
     token = _create_jwt_token(admin_id, session_id)
     await _setup_session_and_roles(
-        async_cache, admin_id, session_id, token, roles=[RoleName.SUPER_ADMIN.value]
+        mock_redis_client, admin_id, session_id, token, roles=[RoleName.SUPER_ADMIN.value]
     )
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -411,7 +398,7 @@ async def test_audit_log_get_by_id_success_and_not_found(
         password_hash="dummy_hash",
         status=UserStatus.ACTIVE,
     )
-    db_session.add(admin_user)
+    mock_postgres_session.add(admin_user)
 
     test_log = AuditLog(
         id=uuid.uuid4(),
@@ -422,8 +409,8 @@ async def test_audit_log_get_by_id_success_and_not_found(
         target_id="role-99",
         severity=AuditSeverity.WARNING,
     )
-    db_session.add(test_log)
-    await db_session.flush()
+    mock_postgres_session.add(test_log)
+    await mock_postgres_session.flush()
 
     # 1. Retrieve existing log
     res = await async_client.get(
@@ -447,16 +434,14 @@ async def test_audit_log_get_by_id_success_and_not_found(
 
 @pytest.mark.asyncio
 async def test_audit_log_detail_panel_endpoint(
-    async_client: AsyncClient, async_cache, db_session
+    async_client: AsyncClient, mock_redis_client, mock_postgres_session
 ):
     """Admin user can retrieve deep detail panel view with execution context and before/after diff."""
-    redis_async_client._redis = async_cache
-
     admin_id = uuid.uuid4()
     session_id = uuid.uuid4()
     token = _create_jwt_token(admin_id, session_id)
     await _setup_session_and_roles(
-        async_cache, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
+        mock_redis_client, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
     )
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -468,7 +453,7 @@ async def test_audit_log_detail_panel_endpoint(
         password_hash="dummy_hash",
         status=UserStatus.ACTIVE,
     )
-    db_session.add(admin_user)
+    mock_postgres_session.add(admin_user)
 
     test_log = AuditLog(
         id=uuid.uuid4(),
@@ -493,8 +478,8 @@ async def test_audit_log_detail_panel_endpoint(
         request_id="req-999-abc",
         severity=AuditSeverity.INFO,
     )
-    db_session.add(test_log)
-    await db_session.flush()
+    mock_postgres_session.add(test_log)
+    await mock_postgres_session.flush()
 
     res = await async_client.get(
         f"/api/private/admin/audit-trail/activity-logs/{test_log.id}/detail", headers=headers
@@ -516,16 +501,14 @@ async def test_audit_log_detail_panel_endpoint(
 
 @pytest.mark.asyncio
 async def test_audit_log_poll_endpoint(
-    async_client: AsyncClient, async_cache, db_session
+    async_client: AsyncClient, mock_redis_client, mock_postgres_session
 ):
     """Admin user can perform head-check polling indicating new entries count since since_cursor."""
-    redis_async_client._redis = async_cache
-
     admin_id = uuid.uuid4()
     session_id = uuid.uuid4()
     token = _create_jwt_token(admin_id, session_id)
     await _setup_session_and_roles(
-        async_cache, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
+        mock_redis_client, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
     )
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -537,7 +520,7 @@ async def test_audit_log_poll_endpoint(
         password_hash="dummy_hash",
         status=UserStatus.ACTIVE,
     )
-    db_session.add(admin_user)
+    mock_postgres_session.add(admin_user)
 
     now = datetime.now(timezone.utc)
     log_past = AuditLog(
@@ -558,11 +541,11 @@ async def test_audit_log_poll_endpoint(
         created_at=now,
         severity=AuditSeverity.INFO,
     )
-    db_session.add_all([log_past, log_future])
-    await db_session.flush()
+    mock_postgres_session.add_all([log_past, log_future])
+    await mock_postgres_session.flush()
 
     # Encode cursor for log_past
-    from modules.audit_trail.audit_trail_repository import encode_cursor
+    from modules.system.audit_trail.audit_trail_repository import encode_cursor
     past_cursor = encode_cursor(log_past.created_at, log_past.sequence_number)
 
     res = await async_client.get(
@@ -577,16 +560,14 @@ async def test_audit_log_poll_endpoint(
 
 @pytest.mark.asyncio
 async def test_audit_log_export_csv_sync_endpoint(
-    async_client: AsyncClient, async_cache, db_session
+    async_client: AsyncClient, mock_redis_client, mock_postgres_session
 ):
     """Admin user can trigger CSV export within required date range and receive streamed attachment."""
-    redis_async_client._redis = async_cache
-
     admin_id = uuid.uuid4()
     session_id = uuid.uuid4()
     token = _create_jwt_token(admin_id, session_id)
     await _setup_session_and_roles(
-        async_cache, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
+        mock_redis_client, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
     )
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -598,7 +579,7 @@ async def test_audit_log_export_csv_sync_endpoint(
         password_hash="dummy_hash",
         status=UserStatus.ACTIVE,
     )
-    db_session.add(admin_user)
+    mock_postgres_session.add(admin_user)
 
     now = datetime.now(timezone.utc)
     export_payload = {
@@ -622,16 +603,14 @@ async def test_audit_log_export_csv_sync_endpoint(
 
 @pytest.mark.asyncio
 async def test_audit_log_export_job_status_and_download(
-    async_client: AsyncClient, async_cache, db_session, tmp_path
+    async_client: AsyncClient, mock_redis_client, mock_postgres_session, tmp_path
 ):
     """Admin user can inspect export job status and download completed artifact."""
-    redis_async_client._redis = async_cache
-
     admin_id = uuid.uuid4()
     session_id = uuid.uuid4()
     token = _create_jwt_token(admin_id, session_id)
     await _setup_session_and_roles(
-        async_cache, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
+        mock_redis_client, admin_id, session_id, token, roles=[RoleName.ADMIN.value]
     )
 
     headers = {"Authorization": f"Bearer {token}"}
@@ -643,7 +622,7 @@ async def test_audit_log_export_job_status_and_download(
         password_hash="dummy_hash",
         status=UserStatus.ACTIVE,
     )
-    db_session.add(admin_user)
+    mock_postgres_session.add(admin_user)
 
     # Create dummy export file in tmp_path
     dummy_file = tmp_path / "test_audit_export.csv"
@@ -659,8 +638,8 @@ async def test_audit_log_export_job_status_and_download(
         file_path=str(dummy_file),
         sha256_checksum="dummy_checksum_123",
     )
-    db_session.add(job)
-    await db_session.flush()
+    mock_postgres_session.add(job)
+    await mock_postgres_session.flush()
 
     # 1. Check job status
     status_res = await async_client.get(

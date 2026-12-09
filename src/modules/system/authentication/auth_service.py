@@ -6,22 +6,22 @@ import uuid
 from uuid import UUID
 
 from core.settings import settings
-from db.cache_session import get_async_cache
+from database.cache_session import get_async_cache
 from fastapi import Depends
 import jwt
-from modules.authentication.auth_model import User, UserStatus
-from modules.profile.user_profile_repository import UserProfileRepository
-from modules.session.session_repo import UserSessionRepository
+from modules.system.authentication.auth_model import User, UserStatus
+from modules.system.profile.user_profile_repository import UserProfileRepository
+from modules.system.session.session_repo import UserSessionRepository
 from sqlalchemy.exc import IntegrityError
 from pwdlib import PasswordHash
 from loguru import logger
-from clients.postgresql import postgres_client_async_session
+from clients.postgres_client import postgres_session
 from sqlalchemy import update
-from modules.session.session_model import UserSession
+from modules.system.session.session_model import UserSession
 import redis.asyncio as aioredis
 import asyncio
 
-from modules.authentication.auth_schema import (
+from modules.system.authentication.auth_schema import (
     AuthenticationTokenPayload,
     RefreshAuthenticationTokensResponse,
     UserAuthenticationRequest,
@@ -41,8 +41,8 @@ from exceptions.app_exception import (
     UnauthorizedException,
     ForbiddenException,
 )
-from modules.authentication.auth_repository import AuthenticationRepository
-from modules.profile.user_profile_schema import UserProfileResponse
+from modules.system.authentication.auth_repository import AuthenticationRepository
+from modules.system.profile.user_profile_schema import UserProfileResponse
 from utils.maintain_cache_key import MaintainCacheKeyUtils
 from utils.schema_response import SchemaResponseDetails
 
@@ -623,7 +623,12 @@ class AuthenticationService:
         
         # == IMMEDIATE DB COMMIT ON REVOCATION BY SESSION ID ==
         try:
-            async with postgres_client_async_session() as db_session:
+            factory = postgres_session()
+            if factory is None:
+                raise RuntimeError(
+                    "PostgreSQL session factory is not initialized. Call init_postgres_client() first."
+                )
+            async with factory() as db_session:
                 stmt = (
                     update(UserSession)
                     .where(UserSession.id == session_uuid)
@@ -648,7 +653,12 @@ class AuthenticationService:
         """Asynchronously updates refresh_token_hash and last_active_at in DB in background using dedicated session."""
         try:
             session_uuid = UUID(session_id)
-            async with postgres_client_async_session() as db_session:
+            factory = postgres_session()
+            if factory is None:
+                raise RuntimeError(
+                    "PostgreSQL session factory is not initialized. Call init_postgres_client() first."
+                )
+            async with factory() as db_session:
                 stmt = (
                     update(UserSession)
                     .where(UserSession.id == session_uuid, UserSession.is_active.is_(True))

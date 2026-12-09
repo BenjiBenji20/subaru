@@ -6,7 +6,7 @@ from exceptions.app_exception import ForbiddenException, UnauthorizedException
 from fastapi import Depends, Request
 from loguru import logger
 
-from modules.rbac.rbac_service import RBACService
+from modules.system.rbac.rbac_service import RBACService
 
 
 def _extract_str(val: Union[str, Enum]) -> str:

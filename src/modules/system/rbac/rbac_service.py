@@ -11,10 +11,10 @@ from exceptions.app_exception import (
     ForbiddenException,
     NotFoundException,
 )
-from modules.rbac.rbac_model import RBACChangeRequestStatus
-from modules.authentication.auth_repository import AuthenticationRepository
-from modules.rbac.rbac_repository import RBACRepository
-from modules.rbac.rbac_schema import (
+from modules.system.rbac.rbac_model import RBACChangeRequestStatus
+from modules.system.authentication.auth_repository import AuthenticationRepository
+from modules.system.rbac.rbac_repository import RBACRepository
+from modules.system.rbac.rbac_schema import (
     AssignUserDirectPermissionsPayload,
     BatchRolePermissionAssignmentPayload,
     BatchRolePermissionAssignmentResponse,
@@ -39,7 +39,7 @@ from modules.rbac.rbac_schema import (
     UserRollbackResponse,
     UserSnapshotHistoryResponse,
 )
-from modules.session.session_repo import UserSessionRepository
+from modules.system.session.session_repo import UserSessionRepository
 from shares.enums import (
     ROLE_DEFAULT_PERMISSIONS,
     RoleName,

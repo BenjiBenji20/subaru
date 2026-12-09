@@ -16,14 +16,14 @@ from openai import APIConnectionError, RateLimitError
 from openpyxl.drawing.image import Image as XLImage
 from PIL import Image, ImageDraw
 
-from rag.chunkings.code_chunker import CodeChunker
-from rag.chunkings.factory_chunker import FactoryChunker
-from rag.chunkings.md_chunker import MDChunker
-from rag.chunkings.pdf_chunker import PDFChunker
-from rag.chunkings.schema import ChunkResult, DocumentChunk, PDFTriage, TabularTableMeta
-from rag.chunkings.tabular_chunker import TabularChunker
-from rag.chunkings.txt_chunker import TXTChunker
-from rag.ingestions.loader import FileLoader, LoadedFile
+from modules.rag.chunkings.code_chunker import CodeChunker
+from modules.rag.chunkings.factory_chunker import FactoryChunker
+from modules.rag.chunkings.md_chunker import MDChunker
+from modules.rag.chunkings.pdf_chunker import PDFChunker
+from modules.rag.chunkings.schema import ChunkResult, DocumentChunk, PDFTriage, TabularTableMeta
+from modules.rag.chunkings.tabular_chunker import TabularChunker
+from modules.rag.chunkings.txt_chunker import TXTChunker
+from modules.rag.ingestions.loader import FileLoader, LoadedFile
 
 BUCKET_SAFE_ASSET_ID_RE = re.compile(r"^[a-z0-9-]+_[a-f0-9]{12}_\d{3}$")
 
@@ -339,7 +339,7 @@ def stub_vlm_client(monkeypatch):
         "Main takeaway: performance improves consistently across stages."
     )
     FakeAsyncOpenAI.next_side_effect = None
-    monkeypatch.setattr("rag.chunkings.base.AsyncOpenAI", FakeAsyncOpenAI)
+    monkeypatch.setattr("modules.rag.chunkings.base.AsyncOpenAI", FakeAsyncOpenAI)
     return FakeAsyncOpenAI
 
 
@@ -883,7 +883,7 @@ def test_factory_url_ingestion_preserves_source_and_cleans_up_temp_file(
     url = "https://storage.example.com/docs/Remote%20Guide.md?token=abc&sig=xyz"
 
     monkeypatch.setattr(
-        "rag.ingestions.loader.httpx.stream",
+        "modules.rag.ingestions.loader.httpx.stream",
         make_fake_httpx_stream(md_bytes, headers={"content-type": "text/markdown"}),
     )
 
@@ -908,7 +908,7 @@ def test_factory_extensionless_url_resolved_from_content_type_header(
     url = "https://cdn.example.com/download/document-12345"
 
     monkeypatch.setattr(
-        "rag.ingestions.loader.httpx.stream",
+        "modules.rag.ingestions.loader.httpx.stream",
         make_fake_httpx_stream(
             pdf_bytes,
             headers={"content-type": "application/pdf; charset=binary"},
@@ -992,7 +992,7 @@ def test_long_url_over_500_chars_is_truncated_safely(
     assert len(long_url) > 500
 
     monkeypatch.setattr(
-        "rag.ingestions.loader.httpx.stream",
+        "modules.rag.ingestions.loader.httpx.stream",
         make_fake_httpx_stream(md_bytes, headers={"content-type": "text/markdown"}),
     )
 
@@ -1094,7 +1094,7 @@ def test_factory_url_http_error_propagates_and_leaves_no_temp_files(
     temp_download_dir.mkdir()
     loader = FileLoader(temp_dir=temp_download_dir)
     monkeypatch.setattr(
-        "rag.ingestions.loader.httpx.stream",
+        "modules.rag.ingestions.loader.httpx.stream",
         make_fake_httpx_stream(b"error", status_code=status_code),
     )
 
@@ -1110,7 +1110,7 @@ def test_factory_url_unsupported_type_still_cleans_up_temp_file(
     temp_download_dir = tmp_path / "unsupported_url_tmp"
     loader = FileLoader(temp_dir=temp_download_dir)
     monkeypatch.setattr(
-        "rag.ingestions.loader.httpx.stream",
+        "modules.rag.ingestions.loader.httpx.stream",
         make_fake_httpx_stream(b"PK\x03\x04fakezip", headers={"content-type": "application/zip"}),
     )
 

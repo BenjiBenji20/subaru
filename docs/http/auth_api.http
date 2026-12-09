@@ -23,7 +23,7 @@ X-Header: {{secret_header_value}}
 
 {
     "username": "superadmin1",
-    "plain_password": "Password@123"
+    "plain_password": "Admin@123456"
 }
 
 
@@ -52,7 +52,7 @@ X-Header: {{secret_header_value}}
 # Guarded by require_role(SUPER_ADMIN, ADMIN).
 # Transitions status from PENDING to ACTIVE and assigns initial role (default: STAFF_USER).
 # Replace :user_id with the pending user's UUID from #4
-POST {{host}}/api/private/admin/users/01a12dff-4bfb-7531-aacb-81b4527567f0/approve
+POST {{host}}/api/private/admin/users/01a25b31-b7fa-73d1-96bc-5c5584a0769e/approve
 Content-Type: application/json
 X-Header: {{secret_header_value}}
 
@@ -66,6 +66,6 @@ X-Header: {{secret_header_value}}
 # Guarded by require_role(SUPER_ADMIN, ADMIN).
 # Transitions status from PENDING to INACTIVE for audit retention.
 # Replace :user_id with the pending user's UUID from #4
-POST {{host}}/api/private/admin/users/01a12dff-4bfb-7531-aacb-81b4527567f0/reject
+POST {{host}}/api/private/admin/users/01a25b42-6ef4-7b73-be18-ef9a84151053/reject
 Content-Type: application/json
 X-Header: {{secret_header_value}}

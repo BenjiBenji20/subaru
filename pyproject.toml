@@ -10,11 +10,15 @@ dependencies = [
     "aioboto3>=15.5.0",
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
+    "bcrypt>=5.0.0",
+    "cryptography>=42.0.0",
     "docling>=2.154.0",
     "duckdb>=2.0.1",
+    "email-validator>=2.1.0",
     "fastapi>=0.165.1",
     "fastembed>=0.9.1",
     "fastmcp>=4.2.7",
+    "httpx>=0.27.0",
     "litellm>=1.83.0",
     "liteparse>=2.21.4",
     "llama-index-core>=0.14.26",
@@ -22,27 +26,33 @@ dependencies = [
     "llama-index-node-parser-docling>=0.6.0",
     "llama-index-readers-docling>=0.6.0",
     "llama-index-vector-stores-qdrant>=0.11.0",
+    "loguru>=0.7.3",
     "openai>=3.60.0",
     "openpyxl>=3.1.5",
     "pandas>=3.1.1",
     "psycopg[binary]>=3.3.9",
+    "pwdlib[argon2]>=0.2.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
+    "pyjwt[crypto]>=2.8.0",
     "pymupdf>=2.2",
     "pytest-asyncio>=1.5.0",
+    "python-multipart>=0.0.9",
     "qdrant-client>=1.20.0",
     "redis[hiredis]>=8.2.0",
+    "reportlab>=4.2.0",
     "sentence-transformers>=6.3.0",
     "sqlalchemy[asyncio]>=2.1.9",
     "sqlglot>=30.39.0",
     "tabulate>=0.10.0",
     "tree-sitter-language-pack>=1.28.0",
     "uuid6>=2025.0.1",
-    "uvicorn>=0.55.0",
+    "uvicorn[standard]>=0.55.0",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.27.0",
     "pytest>=9.2.0",
 ]
 
@@ -55,9 +65,14 @@ asyncio_default_test_loop_scope = "function"
 
 [tool.hatch.build.targets.wheel]
 packages = [
-    "src/core", 
-    "src/rag", 
+    "src/base",
     "src/clients",
+    "src/core",
     "src/database",
-    "src/mcp_server",
+    "src/dependencies",
+    "src/exceptions",
+    "src/middlewares",
+    "src/modules",
+    "src/shares",
+    "src/utils",
 ]

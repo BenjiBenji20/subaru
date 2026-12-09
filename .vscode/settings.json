@@ -12,5 +12,17 @@
     "files.watcherExclude": {
         "**/.venv/**": true,
         "**/.__pycache__/**": true
+    },
+    "rest-client.environmentVariables": {
+        "$shared": {
+            "host": "http://localhost:8080",
+            "secret_header_name": "X-Header",
+            "secret_header_value": "X-Value"
+        },
+        "local": {
+            "host": "http://localhost:8080",
+            "secret_header_name": "X-Header",
+            "secret_header_value": "X-Value"
+        }
     }
 }

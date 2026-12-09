@@ -18,12 +18,12 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from db.base import Base, generate_uuid, uuid_pk
+from base.postgres_base import Base, generate_uuid, uuid_pk
 from shares.enums import AuditSeverity
 
 if TYPE_CHECKING:
-    from modules.authentication.auth_model import User
-    from modules.session.session_model import UserSession
+    from modules.system.authentication.auth_model import User
+    from modules.system.session.session_model import UserSession
 
 
 class AuditLog(Base):

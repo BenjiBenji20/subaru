@@ -15,7 +15,12 @@ from core.settings import settings
 from base.postgres_base import Base
 
 # Import all module models so Base.metadata is fully populated for autogenerate
-from rag.ingestion_pipeline import model  # noqa: F401
+from modules.rag.ingestion_pipeline import model  # noqa: F401
+from modules.system.authentication import auth_model  # noqa: F401
+from modules.system.rbac import rbac_model  # noqa: F401
+from modules.system.profile import user_profile_model  # noqa: F401
+from modules.system.session import session_model  # noqa: F401
+from modules.system.audit_trail import audit_trail_model  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

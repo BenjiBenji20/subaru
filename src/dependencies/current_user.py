@@ -1,14 +1,14 @@
 from typing import Optional
 from uuid import UUID
 
-from db.cache_session import get_async_cache
+from database.cache_session import get_async_cache
 from exceptions.app_exception import AppException, ForbiddenException, InternalServerException, UnauthorizedException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi import Depends, Request
 from core.settings import settings
 import jwt
 from loguru import logger
-from modules.profile.user_profile_repository import UserProfileRepository
+from modules.system.profile.user_profile_repository import UserProfileRepository
 import redis.asyncio as aioredis
 from utils.maintain_cache_key import MaintainCacheKeyUtils
 

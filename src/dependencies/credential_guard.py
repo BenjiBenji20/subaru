@@ -6,7 +6,7 @@ from pydantic import Field
 
 from base.schema import BaseSchema
 from exceptions.app_exception import UnauthorizedException
-from modules.authentication.auth_service import AuthenticationService
+from modules.system.authentication.auth_service import AuthenticationService
 
 
 class SudoCredentialRequest(BaseSchema):

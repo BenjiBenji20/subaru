@@ -3,12 +3,12 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from uuid import UUID
 
 from base.repository import BaseRepository
-from db.db_session import get_async_db
+from database.db_session import get_async_db
 from exceptions.app_exception import InternalServerException
 from fastapi import Depends
 from loguru import logger
-from modules.authentication.auth_model import User, UserStatus
-from modules.rbac.rbac_model import (
+from modules.system.authentication.auth_model import User, UserStatus
+from modules.system.rbac.rbac_model import (
     Permission,
     RBACChangeRequest,
     RBACChangeRequestStatus,

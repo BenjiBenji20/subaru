@@ -145,16 +145,14 @@ async def test_jwt_validator_missing_sub_or_sid_returns_401():
 
 
 @pytest.mark.asyncio
-@patch("middlewares.jwt_validator.redis_async_client")
 async def test_jwt_validator_session_missing_in_redis_returns_401(mock_redis_client):
     """Verify revoked or missing session in Redis returns 401 Unauthorized."""
     user_id = str(uuid.uuid4())
     session_id = str(uuid.uuid4())
     token = generate_test_jwt(user_id, session_id)
 
-    mock_cache = AsyncMock()
-    mock_cache.get.return_value = None  # Cache miss / session revoked
-    mock_redis_client.redis = mock_cache
+    mock_redis_client.get.side_effect = None
+    mock_redis_client.get.return_value = None  # Cache miss / session revoked
 
     app = create_test_app()
     transport = ASGITransport(app=app)
@@ -168,7 +166,6 @@ async def test_jwt_validator_session_missing_in_redis_returns_401(mock_redis_cli
 
 
 @pytest.mark.asyncio
-@patch("middlewares.jwt_validator.redis_async_client")
 async def test_jwt_validator_inactive_session_in_redis_returns_401(mock_redis_client):
     """Verify session marked is_active=False in Redis returns 401 Unauthorized."""
     user_id = str(uuid.uuid4())
@@ -182,9 +179,8 @@ async def test_jwt_validator_inactive_session_in_redis_returns_401(mock_redis_cl
         "user_status": "ACTIVE"
     }
 
-    mock_cache = AsyncMock()
-    mock_cache.get.return_value = json.dumps(cached_payload)
-    mock_redis_client.redis = mock_cache
+    mock_redis_client.get.side_effect = None
+    mock_redis_client.get.return_value = json.dumps(cached_payload)
 
     app = create_test_app()
     transport = ASGITransport(app=app)
@@ -198,7 +194,6 @@ async def test_jwt_validator_inactive_session_in_redis_returns_401(mock_redis_cl
 
 
 @pytest.mark.asyncio
-@patch("middlewares.jwt_validator.redis_async_client")
 async def test_jwt_validator_suspended_user_status_returns_403(mock_redis_client):
     """Verify user account with user_status != ACTIVE in Redis returns 403 Forbidden."""
     user_id = str(uuid.uuid4())
@@ -212,9 +207,8 @@ async def test_jwt_validator_suspended_user_status_returns_403(mock_redis_client
         "user_status": "SUSPENDED"
     }
 
-    mock_cache = AsyncMock()
-    mock_cache.get.return_value = json.dumps(cached_payload)
-    mock_redis_client.redis = mock_cache
+    mock_redis_client.get.side_effect = None
+    mock_redis_client.get.return_value = json.dumps(cached_payload)
 
     app = create_test_app()
     transport = ASGITransport(app=app)
@@ -228,7 +222,6 @@ async def test_jwt_validator_suspended_user_status_returns_403(mock_redis_client
 
 
 @pytest.mark.asyncio
-@patch("middlewares.jwt_validator.redis_async_client")
 async def test_jwt_validator_access_token_hash_mismatch_returns_401(mock_redis_client):
     """Verify rotated access token with hash mismatch in Redis returns 401 Unauthorized."""
     user_id = str(uuid.uuid4())
@@ -243,9 +236,8 @@ async def test_jwt_validator_access_token_hash_mismatch_returns_401(mock_redis_c
         "access_token_hash": "different_rotated_hash_value"
     }
 
-    mock_cache = AsyncMock()
-    mock_cache.get.return_value = json.dumps(cached_payload)
-    mock_redis_client.redis = mock_cache
+    mock_redis_client.get.side_effect = None
+    mock_redis_client.get.return_value = json.dumps(cached_payload)
 
     app = create_test_app()
     transport = ASGITransport(app=app)
@@ -259,7 +251,6 @@ async def test_jwt_validator_access_token_hash_mismatch_returns_401(mock_redis_c
 
 
 @pytest.mark.asyncio
-@patch("middlewares.jwt_validator.redis_async_client")
 async def test_jwt_validator_valid_token_injects_state_and_succeeds(mock_redis_client):
     """Verify valid access token injects request.state claims and proceeds downstream."""
     user_id = str(uuid.uuid4())
@@ -276,9 +267,8 @@ async def test_jwt_validator_valid_token_injects_state_and_succeeds(mock_redis_c
         "is_profile_completed": True
     }
 
-    mock_cache = AsyncMock()
-    mock_cache.get.return_value = json.dumps(cached_payload)
-    mock_redis_client.redis = mock_cache
+    mock_redis_client.get.side_effect = None
+    mock_redis_client.get.return_value = json.dumps(cached_payload)
 
     app = create_test_app()
     transport = ASGITransport(app=app)

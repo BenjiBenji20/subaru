@@ -34,12 +34,18 @@ WORKDIR /app
 # Create a non-root user and a mount point for read-only target repositories (-v /repo:/workspace:ro)
 RUN groupadd --system appgroup \
     && useradd --system --gid appgroup --create-home appuser \
-    && mkdir -p /workspace \
-    && chown appuser:appgroup /app /workspace
+    && mkdir -p /workspace /app/data \
+    && chown appuser:appgroup /app /app/data /workspace
 
-# Copy only the built virtualenv and source code from builder (never host .venv or .env)
+# Copy only the built virtualenv, application source, migrations, and entrypoint (never host .venv or .env)
 COPY --from=builder --chown=appuser:appgroup /app/.venv /app/.venv
 COPY --from=builder --chown=appuser:appgroup /app/src /app/src
+COPY --chown=appuser:appgroup alembic/ ./alembic/
+COPY --chown=appuser:appgroup alembic.ini entrypoint.sh ./
+
+# Normalize line endings and ensure entrypoint script is executable
+RUN sed -i 's/\r$//' /app/entrypoint.sh \
+    && chmod +x /app/entrypoint.sh
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH="/app/src" \
@@ -48,5 +54,6 @@ ENV PATH="/app/.venv/bin:$PATH" \
 
 USER appuser
 
-# Replace with your MCP server entrypoint once ready (e.g. CMD ["python", "-m", "server"])
-CMD ["python"]
+EXPOSE 8000
+
+ENTRYPOINT ["/app/entrypoint.sh"]

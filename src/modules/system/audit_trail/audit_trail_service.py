@@ -12,9 +12,9 @@ from loguru import logger
 import pandas as pd
 
 from exceptions.app_exception import BadRequestException, NotFoundException
-from modules.audit_trail.audit_trail_model import AuditLog
-from modules.audit_trail.audit_trail_repository import AuditTrailRepository
-from modules.audit_trail.audit_trail_schema import (
+from modules.system.audit_trail.audit_trail_model import AuditLog
+from modules.system.audit_trail.audit_trail_repository import AuditTrailRepository
+from modules.system.audit_trail.audit_trail_schema import (
     AuditExportJobStatusResponse,
     AuditLogDetailResponse,
     AuditLogExportRequest,

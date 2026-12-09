@@ -8,11 +8,11 @@ from dependencies.credential_guard import require_sudo_credential
 from dependencies.current_user import require_user_profile_and_get_id
 from dependencies.rate_limit import rate_limit_by_user
 from dependencies.rbac_guard import require_role
-from modules.session.session_schema import (
+from modules.system.session.session_schema import (
     AdminUserSessionListItemResponse,
     SessionLogoutResponse,
 )
-from modules.session.session_service import SessionService
+from modules.system.session.session_service import SessionService
 from shares.enums import RoleName
 
 

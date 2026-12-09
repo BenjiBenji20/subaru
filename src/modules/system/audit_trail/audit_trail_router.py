@@ -15,7 +15,7 @@ from fastapi import (
 from dependencies.current_user import require_user_profile_and_get_id
 from dependencies.rate_limit import rate_limit_by_user
 from dependencies.rbac_guard import require_role
-from modules.audit_trail.audit_trail_schema import (
+from modules.system.audit_trail.audit_trail_schema import (
     AuditExportJobStatusResponse,
     AuditLogDetailResponse,
     AuditLogExportRequest,
@@ -27,7 +27,7 @@ from modules.audit_trail.audit_trail_schema import (
     CursorAuditLogResponse,
     RecordHistoryResponse,
 )
-from modules.audit_trail.audit_trail_service import AuditTrailService
+from modules.system.audit_trail.audit_trail_service import AuditTrailService
 from shares.enums import RoleName
 
 router = APIRouter(

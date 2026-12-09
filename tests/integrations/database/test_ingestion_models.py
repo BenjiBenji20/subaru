@@ -6,8 +6,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.db_session import get_async_db
-from rag.chunkings.schema import PDFTriage
-from rag.ingestion_pipeline.model import (
+from modules.rag.chunkings.schema import PDFTriage
+from modules.rag.ingestion_pipeline.model import (
     AssetType,
     ChunkAsset,
     Document,

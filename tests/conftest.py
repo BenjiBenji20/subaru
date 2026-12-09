@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
+import fnmatch
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 import duckdb
+from httpx import ASGITransport, AsyncClient
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -22,8 +24,27 @@ import clients.redis_client as redis_module
 import clients.s3_client as s3_module
 from core.settings import settings
 
+# Provide safe test defaults when optional system env vars are omitted locally
+_TEST_SETTINGS_DEFAULTS = {
+    "SECRET_HEADER_NAME": "X-Test-Header",
+    "SECRET_HEADER_VALUE": "test-secret-value",
+    "ACCESS_JWT_SECRET_KEY": "test-access-secret-key-at-least-32-chars-long",
+    "REFRESH_JWT_SECRET_KEY": "test-refresh-secret-key-at-least-32-chars-long",
+    "ACCESS_JWT_EXPIRY_SEC": 900,
+    "REFRESH_JWT_EXPIRY_SEC": 604800,
+    "JWT_ALGORITHM": "HS256",
+}
+for _setting_key, _setting_val in _TEST_SETTINGS_DEFAULTS.items():
+    if getattr(settings, _setting_key, None) is None:
+        setattr(settings, _setting_key, _setting_val)
+
 # Register all ORM models on Base.metadata
-from rag.ingestion_pipeline import model  # noqa: F401
+from modules.rag.ingestion_pipeline import model  # noqa: F401
+from modules.system.authentication import auth_model  # noqa: F401
+from modules.system.rbac import rbac_model  # noqa: F401
+from modules.system.profile import user_profile_model  # noqa: F401
+from modules.system.session import session_model  # noqa: F401
+from modules.system.audit_trail import audit_trail_model  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -301,26 +322,123 @@ def mock_duckdb_client(
 
 @pytest.fixture
 def mock_redis_client(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Unit test fixture: replaces the module-level AsyncRedis singleton with an in-memory mock."""
+    """Unit & integration test fixture: replaces the AsyncRedis singleton with an in-memory mock."""
     store: dict[str, str] = {}
+    sets_store: dict[str, set[str]] = {}
+    ttls: dict[str, int] = {}
 
-    async def _get(key: str) -> str | None:
-        return store.get(key)
+    async def _get(name: str) -> str | None:
+        return store.get(name)
 
-    async def _set(key: str, value: str, *args, **kwargs) -> bool:
-        store[key] = value
+    async def _set(name: str, value: str, *args, ex: int | None = None, **kwargs) -> bool:
+        store[name] = value
+        if ex is not None:
+            ttls[name] = int(ex)
         return True
 
     async def _mget(keys: list[str]) -> list[str | None]:
         return [store.get(k) for k in keys]
+
+    async def _delete(*names: str) -> int:
+        removed = 0
+        for k in names:
+            if k in store:
+                del store[k]
+                ttls.pop(k, None)
+                removed += 1
+            if k in sets_store:
+                del sets_store[k]
+                removed += 1
+        return removed
+
+    async def _exists(*names: str) -> int:
+        return sum(1 for k in names if k in store or k in sets_store)
+
+    async def _incr(name: str, amount: int = 1) -> int:
+        current = int(store.get(name, 0)) + amount
+        store[name] = str(current)
+        return current
+
+    async def _expire(name: str, time: int) -> bool:
+        if name in store or name in sets_store:
+            ttls[name] = int(time)
+            return True
+        return False
+
+    async def _ttl(name: str) -> int:
+        if name not in store and name not in sets_store:
+            return -2
+        return ttls.get(name, -1)
+
+    async def _sadd(name: str, *values: str) -> int:
+        s = sets_store.setdefault(name, set())
+        before = len(s)
+        s.update(values)
+        return len(s) - before
+
+    async def _srem(name: str, *values: str) -> int:
+        s = sets_store.get(name)
+        if not s:
+            return 0
+        before = len(s)
+        s.difference_update(values)
+        return before - len(s)
+
+    async def _scan_iter(match: str | None = None, *args, **kwargs):
+        all_keys = list(store.keys()) + [k for k in sets_store.keys() if k not in store]
+        for k in all_keys:
+            if match is None or fnmatch.fnmatch(k, match):
+                yield k
+
+    async def _flushdb() -> bool:
+        store.clear()
+        sets_store.clear()
+        ttls.clear()
+        return True
 
     client = SimpleNamespace(
         store=store,
         get=AsyncMock(side_effect=_get),
         set=AsyncMock(side_effect=_set),
         mget=AsyncMock(side_effect=_mget),
+        delete=AsyncMock(side_effect=_delete),
+        exists=AsyncMock(side_effect=_exists),
+        incr=AsyncMock(side_effect=_incr),
+        expire=AsyncMock(side_effect=_expire),
+        ttl=AsyncMock(side_effect=_ttl),
+        sadd=AsyncMock(side_effect=_sadd),
+        srem=AsyncMock(side_effect=_srem),
+        scan_iter=_scan_iter,
+        flushdb=AsyncMock(side_effect=_flushdb),
         ping=AsyncMock(return_value=True),
         aclose=AsyncMock(return_value=None),
     )
     monkeypatch.setattr(redis_module, "_redis_client", client)
     return client
+
+
+@pytest_asyncio.fixture
+async def async_client(
+    mock_postgres_session: AsyncSession,
+    mock_redis_client: SimpleNamespace,
+) -> AsyncGenerator[AsyncClient, None]:
+    """Async HTTP client fixture wired to P6's isolated Postgres and Redis fixtures."""
+    from database.cache_session import get_async_cache
+    from database.db_session import get_async_db
+    from main import app
+
+    async def _override_get_async_db():
+        yield mock_postgres_session
+
+    async def _override_get_async_cache():
+        yield mock_redis_client
+
+    app.dependency_overrides[get_async_db] = _override_get_async_db
+    app.dependency_overrides[get_async_cache] = _override_get_async_cache
+
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            yield client
+    finally:
+        app.dependency_overrides.clear()

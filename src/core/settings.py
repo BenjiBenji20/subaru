@@ -20,6 +20,28 @@ class Settings(BaseSettings):
 
     RUNNING_LOCALLY: bool = False
     
+    # SYSTEM
+    # SECURITY
+    SECRET_HEADER_NAME: str | None = None
+    SECRET_HEADER_VALUE: str | None = None
+
+    # JWT Settings
+    ACCESS_JWT_SECRET_KEY: str | None = None
+    REFRESH_JWT_SECRET_KEY: str | None = None
+    ACCESS_JWT_EXPIRY_SEC: int | None = None
+    REFRESH_JWT_EXPIRY_SEC: int | None = None
+    JWT_ALGORITHM: str | None = None
+    
+    # Cookie Settings
+    COOKIE_SECURE: bool = False # not set in .env
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax" # not set in .env
+
+    # Initial Super Admin Seed Settings
+    SEED_SUPERADMIN_USERNAME: str = "superadmin1"
+    SEED_SUPERADMIN_EMAIL: str = "admin@system.local"
+    SEED_SUPERADMIN_PASSWORD: str = "Admin@123456"
+    
+    # MODELS - LLM
     LLM_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
     LLM_API_KEY: SecretStr | None = SecretStr("provide_a_value")
     VLM_MODEL_NAME: str = "nvidia/nemotron-3.5-super-vl:free"
@@ -45,6 +67,7 @@ class Settings(BaseSettings):
     # Postgres - Supabase or cloud-based compatible
     DATABASE_URL: str | None = None
     TEST_DATABASE_URL: str | None = None
+    DB_IO_SESSION_THROTTLING_TIME_S: int = 300  # 5mins
     
     # STORAGE - compatible to local s3 (via MinIo) and Supabase cloud or self hosted
     S3_SERVICE_PROTOCOL: str = "s3"
@@ -56,6 +79,7 @@ class Settings(BaseSettings):
     
     # CACHE - REDIS compatible to local or remote (upstash)
     REDIS_URL: str | None = None
+    TEST_REDIS_URL: str | None = None
     REDIS_KEY: SecretStr | None = None
     
     EXPIRES_IN: int = 3600

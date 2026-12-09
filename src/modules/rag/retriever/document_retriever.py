@@ -1,0 +1,188 @@
+from qdrant_client.models import (
+    FieldCondition,
+    Filter,
+    MatchAny,
+    Prefetch,
+    ScoredPoint,
+    SparseVector,
+    Rrf,
+    RrfQuery
+)
+import json
+from typing import Any
+from modules.rag.chunkings.schema import AssetMetadata
+from modules.rag.embeddings.document_embedder import DocumentEmbedder
+from modules.rag.retriever.schema import RetrievedChunk
+from modules.rag.embeddings.document_vector_store import _build_bm25_encoders
+from clients.qdrant_client import qdrant_client
+from core.settings import settings
+from uuid import UUID
+import asyncio
+import  logging 
+
+logger = logging.getLogger(__name__)
+
+class DocumentRetriever:
+    def __init__(
+        self,
+        embedder: DocumentEmbedder | None = None,
+        collection_name: str = f"{settings.APP_NAME}_prototype",
+        dense_vector_name: str = "dense",
+        sparse_vector_name: str = "bm25",
+        sparse_model_name: str = "Qdrant/bm25",
+    ):
+        self.embedder = embedder or DocumentEmbedder()
+        self.collection_name = collection_name
+        self.dense_vector_name = dense_vector_name
+        self.sparse_vector_name = sparse_vector_name
+        self.sparse_model_name = sparse_model_name
+        _, self._sparse_query_fn = _build_bm25_encoders(
+            model_name=sparse_model_name
+        )
+
+
+    async def retrieve(
+        self,
+        query: str,
+        top_k: int = 20,
+        prefetch_limit: int = 20,
+        document_ids: list[UUID] | None = None,
+        chunk_types: list[str] | None = None,
+    ) -> list[RetrievedChunk]:
+        """
+        Retrieve document chunk applying Hybrid retrieval[bm25 + semantic] and RRF
+        """
+        cleaned_query = query.strip()
+        if not cleaned_query:
+            logger.warning("No query found after stripping the whitespaces.")
+            return []
+        
+        client = qdrant_client()
+        if not await client.collection_exists(self.collection_name):
+            logger.warning(f"No found QDrant collection with name: {self.collection_name}")
+            return []
+        
+        # encode desnse + bm25 sparse query vectors concurrently
+        dense_vector, (sparse_indices, sparse_values) = await asyncio.gather(
+            self.embedder.embed_query(cleaned_query),
+            asyncio.to_thread(self._sparse_query_fn, [cleaned_query])
+        )
+        
+        # optional payload filters (backed by qdrant payload indexes)
+        query_filter = self._build_filter(
+            document_ids=document_ids, 
+            chunk_types=chunk_types
+        )
+        
+        # single qdrant rpc: dense + bm25 prefetch fused server-side with rrf
+        indices = sparse_indices[0] if sparse_indices else []
+        values = sparse_values[0] if sparse_values else []
+        
+        if indices:
+            logger.info("Query with bm25 keyword + semantic search.")
+            response = await client.query_points(
+                prefetch=[
+                    Prefetch( # dense/semantic search
+                        query=dense_vector,
+                        using=self.dense_vector_name,
+                        limit=prefetch_limit,
+                        filter=query_filter,
+                    ),
+                    Prefetch( # bm25 keyword search
+                        query=SparseVector(
+                            indices=indices,
+                            values=values
+                        ),
+                        using=self.sparse_vector_name,
+                        limit=prefetch_limit,
+                        filter=query_filter,
+                    ),
+                ],
+                query=RrfQuery(
+                    # apply rrf formula for control
+                    rrf=Rrf(
+                        k=60, weights=[1.3, 0.7] # rely on semantic
+                    )
+                ),
+                collection_name=self.collection_name,
+                limit=top_k,
+                with_payload=True,
+                with_vectors=False,
+            )
+        else:
+            logger.info("Query only with semantic search")
+            # fallback if query had only stopwords (empty bm25 vector)
+            response = await client.query_points(
+                collection_name=self.collection_name,
+                query=dense_vector,
+                using=self.dense_vector_name,
+                query_filter=query_filter,
+                limit=top_k,
+                with_payload=True,
+                with_vectors=False,
+            )
+
+        return [self._parse_point(point) for point in response.points]
+
+
+    def _build_filter(
+        self, 
+        document_ids: list[UUID] | None = None,
+        chunk_types: list[str] | None = None,
+    ) -> Filter | None:
+        must: list[FieldCondition] = []
+        if document_ids:
+            must.append(
+                FieldCondition(
+                    key="document_id",
+                    match=MatchAny(any=[str(id) for id in document_ids]),
+                )
+            )
+        if chunk_types:
+            must.append(
+                FieldCondition(
+                    key="chunk_type",
+                    match=MatchAny(any=chunk_types),
+                )
+            )
+            
+        return Filter(must=must) if must else None
+    
+    
+    def _parse_point(self, point: ScoredPoint) -> RetrievedChunk:
+        payload: dict[str, Any] = point.payload or {}
+
+        # Important: LlamaIndex's QdrantVectorStore stores raw node text inside `_node_content` JSON,
+        # not as a top-level `content` key.
+        content = payload.get("content")
+        if not content and isinstance(payload.get("_node_content"), str):
+            try:
+                content = json.loads(payload["_node_content"]).get("text")
+            except json.JSONDecodeError:
+                content = None
+
+        content = content or payload.get("embed_text") or ""
+        
+        raw_asset = payload.get("asset_metadata")
+        asset = AssetMetadata.model_validate(raw_asset) if isinstance(raw_asset, dict) else None
+        
+        return RetrievedChunk(
+            chunk_id=UUID(str(point.id)),
+            document_id=UUID(payload["document_id"]) if
+            payload.get("document_id") else None,
+            score=float(point.score),
+            chunk_type=payload.get("chunk_type", "text"),
+            content=content,
+            embed_text=payload.get("embed_text"),
+            source=payload.get("source"),
+            page=payload.get("page"),
+            path=payload.get("path"),
+            parent_id=UUID(payload["parent_id"]) if
+            payload.get("parent_id") else None,
+            prev_id=UUID(payload["prev_id"]) if payload.get("prev_id")
+            else None,
+            next_id=UUID(payload["next_id"]) if payload.get("next_id")
+            else None,
+            asset_metadata=asset,
+        )
+        

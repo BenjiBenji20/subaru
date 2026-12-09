@@ -1,15 +1,15 @@
 from typing import List, Optional
 from uuid import UUID
 
-from db.db_session import get_async_db
+from database.db_session import get_async_db
 from fastapi import Depends
 from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from loguru import logger
 
 from base.repository import BaseRepository
-from modules.authentication.auth_model import User, UserStatus
-from modules.rbac.rbac_model import Role, UserRole
+from modules.system.authentication.auth_model import User, UserStatus
+from modules.system.rbac.rbac_model import Role, UserRole
 from exceptions.app_exception import InternalServerException
 
 

@@ -7,7 +7,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 import jwt
 from loguru import logger
 
-from clients.redis import redis_async_client
+from clients.redis_client import redis_client
 from core.settings import settings
 from exceptions.exception_handlers import ErrorDetailsSchema, ErrorResponseSchema
 from utils.maintain_cache_key import MaintainCacheKeyUtils
@@ -115,7 +115,11 @@ class JWTValidator(BaseHTTPMiddleware):
         # REDIS SESSION & USER STATUS VALIDATION GUARD (O(1) ~0.5ms)
         # ----------------------------------------------------------------------
         try:
-            async_cache = redis_async_client.redis
+            async_cache = redis_client()
+            if async_cache is None:
+                raise RuntimeError(
+                    "Redis client is not initialized. Call init_redis_client() first."
+                )
             cache_key = self.cache_utils.create_cache_key(
                 session_id=str(session_id),
                 user_id=str(user_id)

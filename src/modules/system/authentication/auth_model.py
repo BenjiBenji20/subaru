@@ -11,8 +11,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from db.base import Base, TimestampMixin, uuid_pk
-from modules.rbac.rbac_model import (
+from base.postgres_base import Base, TimestampMixin, uuid_pk
+from modules.system.rbac.rbac_model import (
     Permission,
     RBACChangeRequest,
     RBACChangeRequestStatus,
@@ -23,8 +23,8 @@ from modules.rbac.rbac_model import (
 )
 
 if TYPE_CHECKING:
-    from modules.profile.user_profile_model import UserProfile
-    from modules.session.session_model import UserSession
+    from modules.system.profile.user_profile_model import UserProfile
+    from modules.system.session.session_model import UserSession
 
 
 class UserStatus(str, PyEnum):

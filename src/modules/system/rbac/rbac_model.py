@@ -15,10 +15,10 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from db.base import Base, TimestampMixin, uuid_pk
+from base.postgres_base import Base, TimestampMixin, uuid_pk
 
 if TYPE_CHECKING:
-    from modules.authentication.auth_model import User
+    from modules.system.authentication.auth_model import User
 
 
 class Permission(Base, TimestampMixin):

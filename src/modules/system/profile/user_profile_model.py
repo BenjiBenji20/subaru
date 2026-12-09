@@ -7,10 +7,10 @@ from sqlalchemy import Date, Enum, ForeignKey, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from db.base import Base, TimestampMixin
+from base.postgres_base import Base, TimestampMixin
 
 if TYPE_CHECKING:
-    from modules.authentication.auth_model import User
+    from modules.system.authentication.auth_model import User
 
 
 class UserGender(str, PyEnum):

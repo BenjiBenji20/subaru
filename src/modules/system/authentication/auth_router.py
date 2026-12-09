@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from loguru import logger
 from shares.enums import RoleName
 
-from modules.authentication.auth_schema import (
+from modules.system.authentication.auth_schema import (
     ApproveUserRequest,
     PendingUserResponse,
     RefreshAuthenticationTokensResponse,
@@ -19,7 +19,7 @@ from modules.authentication.auth_schema import (
     UserRegistrationRequest,
     UserRegistrationResponse,
 )
-from modules.authentication.auth_service import AuthenticationService
+from modules.system.authentication.auth_service import AuthenticationService
 
 
 router = APIRouter(

@@ -5,10 +5,10 @@ import redis.asyncio as aioredis
 from fastapi import Depends
 from loguru import logger
 
-from db.cache_session import get_async_cache
+from database.cache_session import get_async_cache
 from exceptions.app_exception import BadRequestException, NotFoundException
-from modules.session.session_repo import UserSessionRepository
-from modules.session.session_schema import (
+from modules.system.session.session_repo import UserSessionRepository
+from modules.system.session.session_schema import (
     AdminUserSessionListItemResponse,
     SessionLogoutResponse,
     SessionUserInfo,

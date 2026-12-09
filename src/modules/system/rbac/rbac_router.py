@@ -6,7 +6,7 @@ from dependencies.current_user import require_user_profile_and_get_id
 from dependencies.rate_limit import rate_limit_by_user
 from dependencies.rbac_guard import require_role
 from fastapi import APIRouter, Depends, Query, status
-from modules.rbac.rbac_schema import (
+from modules.system.rbac.rbac_schema import (
     AssignRolePermissionsPayload,
     AssignUserDirectPermissionsPayload,
     AssignUserRolesPayload,
@@ -30,7 +30,7 @@ from modules.rbac.rbac_schema import (
     UserRollbackResponse,
     UserSnapshotHistoryResponse,
 )
-from modules.rbac.rbac_service import RBACService
+from modules.system.rbac.rbac_service import RBACService
 from shares.enums import RoleName
 
 router = APIRouter(

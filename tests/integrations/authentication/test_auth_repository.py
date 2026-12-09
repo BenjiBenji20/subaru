@@ -1,16 +1,16 @@
 import uuid
 import pytest
-from modules.authentication.auth_model import User, UserStatus
-from modules.authentication.auth_repository import AuthenticationRepository
-from modules.authentication.auth_service import AuthenticationService
+from modules.system.authentication.auth_model import User, UserStatus
+from modules.system.authentication.auth_repository import AuthenticationRepository
+from modules.system.authentication.auth_service import AuthenticationService
 
 pwd_context = AuthenticationService.pwd_context
 
 
 @pytest.mark.asyncio
-async def test_auth_repository_is_email_exists(db_session):
+async def test_auth_repository_is_email_exists(mock_postgres_session):
     """Integration test checking is_email_exists against real PostgreSQL database."""
-    repo = AuthenticationRepository(db=db_session)
+    repo = AuthenticationRepository(db=mock_postgres_session)
     unique_id = uuid.uuid4().hex[:8]
     test_email = f"auth_repo_{unique_id}@example.com"
     test_username = f"usr_{unique_id}"
@@ -35,9 +35,9 @@ async def test_auth_repository_is_email_exists(db_session):
 
 
 @pytest.mark.asyncio
-async def test_auth_repository_get_by_id(db_session):
+async def test_auth_repository_get_by_id(mock_postgres_session):
     """Integration test creating and fetching user via BaseRepository get_by_id method."""
-    repo = AuthenticationRepository(db=db_session)
+    repo = AuthenticationRepository(db=mock_postgres_session)
     unique_id = uuid.uuid4().hex[:8]
     test_email = f"fetch_{unique_id}@example.com"
     test_username = f"usr_fetch_{unique_id}"

@@ -2,8 +2,8 @@ import uuid
 import pytest
 from httpx import AsyncClient
 from core.settings import settings
-from modules.authentication.auth_model import User, UserStatus
-from modules.authentication.auth_service import AuthenticationService
+from modules.system.authentication.auth_model import User, UserStatus
+from modules.system.authentication.auth_service import AuthenticationService
 
 pwd_context = AuthenticationService.pwd_context
 
@@ -52,7 +52,7 @@ async def test_user_registration_endpoint_success(async_client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_user_authentication_and_token_refresh_integration(async_client: AsyncClient, db_session):
+async def test_user_authentication_and_token_refresh_integration(async_client: AsyncClient, mock_postgres_session):
     """Integration test: Register active user, authenticate for cookies, refresh access token, and detect token reuse."""
     unique_id = uuid.uuid4().hex[:8]
     username = f"active_{unique_id}"
@@ -67,8 +67,8 @@ async def test_user_authentication_and_token_refresh_integration(async_client: A
         status=UserStatus.ACTIVE,
         banned_until_time=None,
     )
-    db_session.add(active_user)
-    await db_session.flush()
+    mock_postgres_session.add(active_user)
+    await mock_postgres_session.flush()
 
     headers = {settings.SECRET_HEADER_NAME: settings.SECRET_HEADER_VALUE}
 

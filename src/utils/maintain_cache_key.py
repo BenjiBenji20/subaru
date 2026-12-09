@@ -3,7 +3,7 @@ from loguru import logger
 from fastapi import Depends
 import redis.asyncio as aioredis
 
-from db.cache_session import get_async_cache
+from database.cache_session import get_async_cache
 from core.settings import settings
 
 class MaintainCacheKeyUtils:

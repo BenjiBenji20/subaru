@@ -1,9 +1,9 @@
-from db.db_session import get_async_db
+from database.db_session import get_async_db
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from base.repository import BaseRepository
-from modules.profile.user_profile_model import UserProfile
+from modules.system.profile.user_profile_model import UserProfile
 
 
 class UserProfileRepository(BaseRepository[UserProfile]):

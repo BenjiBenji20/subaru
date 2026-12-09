@@ -16,6 +16,21 @@ class TestAppLifespan:
 
             return _step
 
+        class FakeSessionCtx:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                return None
+
+        class FakeRBACRepository:
+            def __init__(self, db):
+                self.db = db
+
+            async def sync_enums_to_db(self) -> dict:
+                events.append("sync_rbac_enums")
+                return {}
+
         class FakeDocumentVectorStore:
             def __init__(self, **kwargs):
                 self.kwargs = kwargs
@@ -27,6 +42,10 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "init_postgres_client", record("init_postgres")
         )
+        monkeypatch.setattr(
+            main_module, "postgres_session", lambda: (lambda: FakeSessionCtx())
+        )
+        monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
         monkeypatch.setattr(
             main_module, "DocumentVectorStore", FakeDocumentVectorStore
@@ -77,6 +96,7 @@ class TestAppLifespan:
         async with main_module.lifespan(main_module.app):
             assert events == [
                 "init_postgres",
+                "sync_rbac_enums",
                 "init_qdrant",
                 "vector_store_init:dense",
                 "ensure_payload_indexes",
@@ -89,6 +109,7 @@ class TestAppLifespan:
 
         assert events == [
             "init_postgres",
+            "sync_rbac_enums",
             "init_qdrant",
             "vector_store_init:dense",
             "ensure_payload_indexes",
@@ -125,6 +146,21 @@ class TestAppLifespan:
             async def ensure_payload_indexes(self) -> None:
                 events.append("ensure_payload_indexes")
 
+        class FakeSessionCtx:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                return None
+
+        class FakeRBACRepository:
+            def __init__(self, db):
+                self.db = db
+
+            async def sync_enums_to_db(self) -> dict:
+                events.append("sync_rbac_enums")
+                return {}
+
         async def fail_s3() -> None:
             events.append("init_s3_fail")
             raise RuntimeError("MinIO offline")
@@ -132,6 +168,10 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "init_postgres_client", record("init_postgres")
         )
+        monkeypatch.setattr(
+            main_module, "postgres_session", lambda: (lambda: FakeSessionCtx())
+        )
+        monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
         monkeypatch.setattr(
             main_module, "DocumentVectorStore", FakeDocumentVectorStore
@@ -163,6 +203,7 @@ class TestAppLifespan:
 
         assert events == [
             "init_postgres",
+            "sync_rbac_enums",
             "init_qdrant",
             "ensure_payload_indexes",
             "init_s3_fail",
@@ -193,6 +234,21 @@ class TestAppLifespan:
             async def ensure_payload_indexes(self) -> None:
                 events.append("ensure_payload_indexes")
 
+        class FakeSessionCtx:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                return None
+
+        class FakeRBACRepository:
+            def __init__(self, db):
+                self.db = db
+
+            async def sync_enums_to_db(self) -> dict:
+                events.append("sync_rbac_enums")
+                return {}
+
         async def fail_qdrant_close() -> None:
             events.append("close_qdrant_fail")
             raise RuntimeError("Qdrant close failed")
@@ -200,6 +256,10 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "init_postgres_client", record("init_postgres")
         )
+        monkeypatch.setattr(
+            main_module, "postgres_session", lambda: (lambda: FakeSessionCtx())
+        )
+        monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
         monkeypatch.setattr(
             main_module, "DocumentVectorStore", FakeDocumentVectorStore
@@ -252,6 +312,7 @@ class TestAppLifespan:
 
         assert events == [
             "init_postgres",
+            "sync_rbac_enums",
             "init_qdrant",
             "ensure_payload_indexes",
             "init_s3",

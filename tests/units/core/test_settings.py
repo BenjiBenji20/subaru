@@ -8,7 +8,7 @@ from core.settings import Settings
 
 def test_settings_default_values():
     settings = Settings()
-    assert settings.APP_NAME == "XCOM"
+    assert settings.APP_NAME == "hybrid-agentic-rag"
     assert settings.ENVIRONMENT in ["dev", "prod", "test"]
 
 def test_database_url_conversion():

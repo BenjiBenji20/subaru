@@ -1,4 +1,5 @@
 import pytest
+import pytest_asyncio
 import uuid
 from fastapi import FastAPI
 from httpx import AsyncClient, ASGITransport
@@ -38,7 +39,7 @@ async def route_unhandled():
     raise ValueError("Database connection dropped unexpectedly")
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def test_client():
     """Async Client dedicated to our dummy_app instance."""
     transport = ASGITransport(app=dummy_app, raise_app_exceptions=False)

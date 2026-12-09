@@ -26,6 +26,9 @@ build/
 *.egg-info/
 Dockerfile
 .dockerignore
+docker-compose.yml
+*.duckdb
+*.duckdb.wal
 eng.portfolio.json
 notebook_tests/
 .vscode/
