@@ -1,7 +1,10 @@
+from typing import Any
+
 from fastembed.sparse.sparse_text_embedding import SparseTextEmbedding
 from llama_index.core.schema import TextNode, NodeRelationship, RelatedNodeInfo
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 from qdrant_client.http.models import PayloadSchemaType
+from core.settings import settings
 from modules.rag.embeddings.schema import EmbeddedChunk
 import httpx
 from tenacity import (
@@ -41,15 +44,25 @@ _EXCLUDED_LLM_METADATA_KEYS: tuple[str, ...] = (
     "user_id",
 )
 
-_sparse_model_cache: dict[str, SparseTextEmbedding] = {}
+_sparse_model_cache: dict[tuple[str, str | None], SparseTextEmbedding] = {}
+
+
+def clear_sparse_model_cache() -> None:
+    """Clear cached FastEmbed sparse models (useful for tests)."""
+    _sparse_model_cache.clear()
 
 
 def _get_sparse_model(model_name: str) -> SparseTextEmbedding:
-    """Lazily initialize and cache a FastEmbed sparse model per model_name."""
-    model = _sparse_model_cache.get(model_name)
+    """Lazily initialize and cache a FastEmbed sparse model per (model_name, cache_dir)."""
+    cache_dir = (settings.FASTEMBED_CACHE_PATH or "").strip() or None
+    cache_key = (model_name, cache_dir)
+    model = _sparse_model_cache.get(cache_key)
     if model is None:
-        model = SparseTextEmbedding(model_name=model_name)
-        _sparse_model_cache[model_name] = model
+        kwargs: dict[str, Any] = {"model_name": model_name}
+        if cache_dir is not None:
+            kwargs["cache_dir"] = cache_dir
+        model = SparseTextEmbedding(**kwargs)
+        _sparse_model_cache[cache_key] = model
     return model
 
 
@@ -85,30 +98,47 @@ class DocumentVectorStore:
         collection_name: str,
         text_key: str = "content",
         sparse_vector_name: str = "bm25",
-        sparse_model_name: str = "Qdrant/bm25",
+        sparse_model_name: str | None = None,
+        enable_hybrid: bool | None = None,
     ):
         cleaned_collection = collection_name.strip() if isinstance(collection_name, str) else ""
         if not cleaned_collection:
             raise ValueError("collection_name must be a non-empty string.")
         self.collection_name = cleaned_collection
+        self.enable_hybrid = (
+            enable_hybrid if enable_hybrid is not None else settings.SPARSE_ENABLED
+        )
+        self.sparse_model_name = (
+            sparse_model_name
+            if sparse_model_name is not None
+            else settings.SPARSE_MODEL_NAME
+        )
         self.payload_indexes = [
             {"field_name": "document_id", "field_schema": PayloadSchemaType.UUID},
             {"field_name": "chunk_type", "field_schema": PayloadSchemaType.KEYWORD},
             {"field_name": "content_hash", "field_schema": PayloadSchemaType.KEYWORD},
         ]
-        sparse_doc_fn, sparse_query_fn = _build_bm25_encoders(sparse_model_name)
-        self.vector_store = QdrantVectorStore(
-            aclient=qdrant_client(),
-            collection_name=self.collection_name,
-            dense_vector_name=vector_name,
-            sparse_vector_name=sparse_vector_name,
-            text_key=text_key,
-            payload_indexes=self.payload_indexes,
-            enable_hybrid=True,
-            fastembed_sparse_model=sparse_model_name,
-            sparse_doc_fn=sparse_doc_fn,
-            sparse_query_fn=sparse_query_fn,
-        )
+        store_kwargs: dict[str, Any] = {
+            "aclient": qdrant_client(),
+            "collection_name": self.collection_name,
+            "dense_vector_name": vector_name,
+            "text_key": text_key,
+            "payload_indexes": self.payload_indexes,
+            "enable_hybrid": self.enable_hybrid,
+        }
+        if self.enable_hybrid:
+            sparse_doc_fn, sparse_query_fn = _build_bm25_encoders(
+                self.sparse_model_name
+            )
+            store_kwargs.update(
+                {
+                    "sparse_vector_name": sparse_vector_name,
+                    "fastembed_sparse_model": self.sparse_model_name,
+                    "sparse_doc_fn": sparse_doc_fn,
+                    "sparse_query_fn": sparse_query_fn,
+                }
+            )
+        self.vector_store = QdrantVectorStore(**store_kwargs)
         
         
     def _to_node(self, document: EmbeddedChunk) -> TextNode:

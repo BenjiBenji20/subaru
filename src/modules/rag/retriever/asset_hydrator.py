@@ -21,11 +21,13 @@ class AssetHydrator:
         self,
         retriever_repo: RetrieverRepository | None = None,
         s3: S3StorageService | None = None,
-        url_expires_in: int = settings.EXPIRES_IN,
+        url_expires_in: int | None = None,
     ):
         self.retriever_repo = retriever_repo
         self.s3 = s3 or S3StorageService()
-        self.url_expires_in = url_expires_in
+        self.url_expires_in = (
+            url_expires_in if url_expires_in is not None else settings.EXPIRES_IN
+        )
 
 
     async def hydrate(self, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:

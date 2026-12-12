@@ -15,6 +15,7 @@ from modules.rag.embeddings.document_embedder import DocumentEmbedder
 from modules.rag.retriever.schema import RetrievedChunk
 from modules.rag.embeddings.document_vector_store import _build_bm25_encoders
 from clients.qdrant_client import qdrant_client
+from core.settings import settings
 from uuid import UUID
 import asyncio
 import  logging 
@@ -28,16 +29,27 @@ class DocumentRetriever:
         collection_name: str | None = None,
         dense_vector_name: str = "dense",
         sparse_vector_name: str = "bm25",
-        sparse_model_name: str = "Qdrant/bm25",
+        sparse_model_name: str | None = None,
+        sparse_enabled: bool | None = None,
     ):
         self.embedder = embedder or DocumentEmbedder()
         self.collection_name = collection_name
         self.dense_vector_name = dense_vector_name
         self.sparse_vector_name = sparse_vector_name
-        self.sparse_model_name = sparse_model_name
-        _, self._sparse_query_fn = _build_bm25_encoders(
-            model_name=sparse_model_name
+        self.sparse_enabled = (
+            sparse_enabled if sparse_enabled is not None else settings.SPARSE_ENABLED
         )
+        self.sparse_model_name = (
+            sparse_model_name
+            if sparse_model_name is not None
+            else settings.SPARSE_MODEL_NAME
+        )
+        if self.sparse_enabled:
+            _, self._sparse_query_fn = _build_bm25_encoders(
+                model_name=self.sparse_model_name
+            )
+        else:
+            self._sparse_query_fn = None
 
 
     async def retrieve(
@@ -74,21 +86,24 @@ class DocumentRetriever:
             logger.warning(f"No found QDrant collection with name: {coll}")
             return []
         
-        # encode desnse + bm25 sparse query vectors concurrently
-        dense_vector, (sparse_indices, sparse_values) = await asyncio.gather(
-            self.embedder.embed_query(cleaned_query),
-            asyncio.to_thread(self._sparse_query_fn, [cleaned_query])
-        )
-        
+        # encode dense (+ optional bm25 sparse) query vectors concurrently
+        if self._sparse_query_fn is not None:
+            dense_vector, (sparse_indices, sparse_values) = await asyncio.gather(
+                self.embedder.embed_query(cleaned_query),
+                asyncio.to_thread(self._sparse_query_fn, [cleaned_query]),
+            )
+            indices = sparse_indices[0] if sparse_indices else []
+            values = sparse_values[0] if sparse_values else []
+        else:
+            dense_vector = await self.embedder.embed_query(cleaned_query)
+            indices = []
+            values = []
+
         # optional payload filters (backed by qdrant payload indexes)
         query_filter = self._build_filter(
-            document_ids=document_ids, 
+            document_ids=document_ids,
             chunk_types=chunk_types,
         )
-        
-        # single qdrant rpc: dense + bm25 prefetch fused server-side with rrf
-        indices = sparse_indices[0] if sparse_indices else []
-        values = sparse_values[0] if sparse_values else []
         
         if indices:
             logger.info("Query with bm25 keyword + semantic search.")

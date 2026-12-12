@@ -16,6 +16,8 @@ import modules.rag.embeddings.document_vector_store as dvs_module
 from modules.rag.embeddings.document_vector_store import DocumentVectorStore
 from modules.rag.embeddings.schema import EmbeddedChunk
 
+_REAL_GET_SPARSE_MODEL = dvs_module._get_sparse_model
+
 
 # ---------------------------------------------------------------------------
 # Helpers & Fixtures
@@ -144,6 +146,50 @@ def test_init_defaults_and_custom_configuration(
     assert custom_store.vector_store.dense_vector_name == "text_dense"
     assert custom_store.vector_store.sparse_vector_name == "lexical"
     assert custom_store.vector_store.text_key == "body"
+
+
+def test_sparse_disabled_skips_fastembed_and_disables_hybrid(
+    mock_qdrant_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called = False
+
+    def _fail_if_called(_name: str):
+        nonlocal called
+        called = True
+        raise AssertionError("FastEmbed must not be initialized when SPARSE_ENABLED=False")
+
+    monkeypatch.setattr(dvs_module, "_get_sparse_model", _fail_if_called)
+    monkeypatch.setattr(settings, "SPARSE_ENABLED", False)
+
+    store = DocumentVectorStore(vector_name="dense", collection_name="dense_only_col")
+    assert called is False
+    assert store.enable_hybrid is False
+    assert store.vector_store.enable_hybrid is False
+
+
+def test_get_sparse_model_forwards_fastembed_cache_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dvs_module.clear_sparse_model_cache()
+    recorded: list[dict] = []
+    sentinel_model = MagicMock()
+
+    def _fake_sparse(**kwargs):
+        recorded.append(kwargs)
+        return sentinel_model
+
+    monkeypatch.setattr(dvs_module, "SparseTextEmbedding", _fake_sparse)
+    monkeypatch.setattr(settings, "FASTEMBED_CACHE_PATH", "/app/.cache/fastembed")
+    try:
+        m1 = _REAL_GET_SPARSE_MODEL("custom/bm25")
+        m2 = _REAL_GET_SPARSE_MODEL("custom/bm25")
+        assert m1 is sentinel_model
+        assert m2 is sentinel_model
+        assert recorded == [
+            {"model_name": "custom/bm25", "cache_dir": "/app/.cache/fastembed"}
+        ]
+    finally:
+        dvs_module.clear_sparse_model_cache()
 
 
 # ---------------------------------------------------------------------------

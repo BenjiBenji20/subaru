@@ -240,6 +240,32 @@ class TestDocumentRerankerRetriesAndFallback:
         assert len(results) == 1
         assert results[0].chunk_id == c1.chunk_id
 
+    async def test_disabled_reranker_preserves_rrf_order_without_api_call(
+        self,
+        reranker: DocumentReranker,
+        mock_reranker_client: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(reranker_mod.settings, "RERANKER_ENABLED", False)
+        chunks = [
+            make_chunk(content=f"RRF chunk {i}", score=0.03 - i * 0.005)
+            for i in range(4)
+        ]
+
+        results = await reranker.rerank("query", chunks, max_k=2)
+
+        mock_reranker_client.assert_not_awaited()
+        assert [r.chunk_id for r in results] == [chunks[0].chunk_id, chunks[1].chunk_id]
+
+    async def test_init_reads_settings_dynamically_at_instantiation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(reranker_mod.settings, "RERANKER_MIN_SCORE", 0.65)
+        monkeypatch.setattr(reranker_mod.settings, "RERANKER_RELATIVE_RATIO", 0.75)
+        dynamic = DocumentReranker()
+        assert dynamic.min_score == 0.65
+        assert dynamic.relative_ratio == 0.75
+
 
 # ---------------------------------------------------------------------------
 # return_top_k: Thresholds, Relative Drop-off, max_k, and Token Budget

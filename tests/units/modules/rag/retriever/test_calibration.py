@@ -123,6 +123,18 @@ class TestCalibrateReranker:
         assert await calibrate_reranker(model_name="bad-model") is None
         assert get_cached_anchors("bad-model") is None
 
+    async def test_disabled_reranker_returns_none_without_probing(
+        self, mock_cal_reranker_client: AsyncMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(cal_mod.settings, "RERANKER_ENABLED", False)
+        assert await calibrate_reranker(model_name="model-disabled") is None
+        mock_cal_reranker_client.assert_not_awaited()
+
+        monkeypatch.setattr(cal_mod.settings, "RERANKER_ENABLED", True)
+        monkeypatch.setattr(cal_mod.settings, "RERANKER_BACKEND", "none")
+        assert await calibrate_reranker(model_name="model-none") is None
+        mock_cal_reranker_client.assert_not_awaited()
+
 
 class TestNormalizeScore:
     @pytest.mark.parametrize(

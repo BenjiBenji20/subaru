@@ -6,25 +6,34 @@ from tenacity import (
     stop_after_attempt,
     wait_exponential,
 )
-import tiktoken
 
-from clients.reranker_client import RerankerTransientError, reranker_client
+from clients.reranker_client import (
+    RerankerTransientError,
+    is_reranker_active,
+    reranker_client,
+)
 from core.settings import settings
 from modules.rag.retriever.calibration import calibrate_reranker, normalize_score
 from modules.rag.retriever.schema import RetrievedChunk
+from utils.tokenizer import count_tokens
 
 logger = logging.getLogger(__name__)
-encoding = tiktoken.get_encoding("cl100k_base")
 
 
 class DocumentReranker:
     def __init__(
         self,
-        min_score: float = settings.RERANKER_MIN_SCORE,
-        relative_ratio: float = settings.RERANKER_RELATIVE_RATIO,
+        min_score: float | None = None,
+        relative_ratio: float | None = None,
     ):
-        self.min_score = min_score
-        self.relative_ratio = relative_ratio
+        self.min_score = (
+            min_score if min_score is not None else settings.RERANKER_MIN_SCORE
+        )
+        self.relative_ratio = (
+            relative_ratio
+            if relative_ratio is not None
+            else settings.RERANKER_RELATIVE_RATIO
+        )
 
     async def rerank(
         self,
@@ -50,6 +59,15 @@ class DocumentReranker:
 
         if not valid_chunks:
             return []
+
+        if not is_reranker_active():
+            logger.info("Reranker disabled by configuration; preserving RRF order.")
+            return self.return_top_k(
+                documents=valid_chunks,
+                max_k=max_k,
+                token_budget=token_budget,
+                apply_score_threshold=False,
+            )
 
         logger.info("Document candidates to rerank: %d.", len(valid_chunks))
         try:
@@ -77,7 +95,6 @@ class DocumentReranker:
                 apply_score_threshold=False,
             )
 
-
     def return_top_k(
         self,
         documents: list[RetrievedChunk],
@@ -99,7 +116,7 @@ class DocumentReranker:
             ):
                 break
 
-            content_token += len(encoding.encode(doc.content, disallowed_special=()))
+            content_token += count_tokens(doc.content)
             if content_token > token_budget and top_documents:
                 break
 
@@ -109,7 +126,6 @@ class DocumentReranker:
 
         logger.info("Document size after cutting against threshold: %d", len(top_documents))
         return top_documents
-
 
     @retry(
         retry=retry_if_exception_type(RerankerTransientError),
@@ -142,4 +158,3 @@ class DocumentReranker:
 
         reranked.sort(key=lambda c: c.score, reverse=True)
         return reranked
-    

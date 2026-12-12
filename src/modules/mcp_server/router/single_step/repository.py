@@ -435,14 +435,15 @@ class SingleStepRepository:
         self,
         image_url: str,
         question: str,
-        model_name: str = settings.VLM_MODEL_NAME,
+        model_name: str | None = None,
     ) -> str:
         """Send an image URL or data URI to the configured VLM for focused inspection."""
         if self._vlm_client is None:
             raise RuntimeError("VLM AsyncOpenAI client was not provided to SingleStepRepository.")
 
+        resolved_model = model_name if model_name is not None else settings.VLM_MODEL_NAME
         response = await self._vlm_client.chat.completions.create(
-            model=model_name,
+            model=resolved_model,
             temperature=0.0,
             max_tokens=500,
             timeout=30.0,

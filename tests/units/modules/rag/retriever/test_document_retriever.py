@@ -330,6 +330,40 @@ class TestDocumentRetrieverRetrieve:
             must=[FieldCondition(key="chunk_type", match=MatchAny(any=["text"]))]
         )
 
+    async def test_edge_sparse_disabled_runs_dense_only_without_loading_bm25(
+        self,
+        mock_qdrant_client: MagicMock,
+        mock_embedder: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def _fail_bm25(model_name: str):
+            raise AssertionError("BM25 must not be loaded when SPARSE_ENABLED=False")
+
+        monkeypatch.setattr(retriever_mod, "_build_bm25_encoders", _fail_bm25)
+        monkeypatch.setattr(settings, "SPARSE_ENABLED", False)
+
+        dense_only = DocumentRetriever(
+            embedder=mock_embedder,
+            collection_name=settings.user_collection_name(uuid4()),
+        )
+        assert dense_only.sparse_enabled is False
+        assert dense_only._sparse_query_fn is None
+
+        point = make_scored_point(
+            score=0.91,
+            payload=make_llamaindex_payload(text="Dense-only result"),
+        )
+        mock_qdrant_client.query_points.return_value = SimpleNamespace(points=[point])
+
+        results = await dense_only.retrieve("architecture overview", top_k=4)
+
+        assert len(results) == 1
+        assert results[0].content == "Dense-only result"
+        kwargs = mock_qdrant_client.query_points.await_args.kwargs
+        assert "prefetch" not in kwargs
+        assert kwargs["query"] == [0.1, 0.2, 0.3]
+        assert kwargs["using"] == "dense"
+
     @pytest.mark.parametrize("blank_query", ["", "   \n\t  "])
     async def test_edge_blank_query_returns_empty_without_calling_qdrant_or_embedder(
         self,

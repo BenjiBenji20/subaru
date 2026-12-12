@@ -39,14 +39,16 @@ class SnapshotRouter:
 
     def __init__(
         self,
-        model_name: str = settings.MAIN_LLM_MODEL_NAME,
+        model_name: str | None = None,
         temperature: float = 0.3,
         max_tokens: int = 200,
         timeout: float = 15.0,
         client: AsyncOpenAI | None = None,
     ):
         self.client = client if client is not None else get_llm_client()
-        self.model_name = model_name
+        self.model_name = (
+            model_name if model_name is not None else settings.MAIN_LLM_MODEL_NAME
+        )
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout

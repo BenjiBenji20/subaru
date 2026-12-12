@@ -37,6 +37,7 @@ def _parse_verify_ssl(value: Any) -> bool | str:
 
 
 OptionalStr = Annotated[str | None, BeforeValidator(_empty_str_to_none)]
+OptionalInt = Annotated[int | None, BeforeValidator(_empty_str_to_none)]
 OptionalSecretStr = Annotated[SecretStr | None, BeforeValidator(_empty_str_to_none)]
 VerifySSL = Annotated[bool | str, BeforeValidator(_parse_verify_ssl)]
 
@@ -79,26 +80,51 @@ class Settings(BaseSettings):
     SEED_SUPERADMIN_PASSWORD: str = "Admin@123456"
     
     # MODELS - LLM & VLM (VLM overrides fall back to LLM settings when sharing a provider)
-    LLM_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
+    LLM_PROVIDER_URL: str = "https://api.openai.com/v1"
     LLM_API_KEY: OptionalSecretStr = None
     LLM_AUTH_REQUIRED: bool | None = None
-    MAIN_LLM_MODEL_NAME: str = "nvidia/nemotron-3.5-lightning:free"
+    MAIN_LLM_MODEL_NAME: str = "gpt-4o-mini"
 
     VLM_PROVIDER_URL: OptionalStr = None
     VLM_API_KEY: OptionalSecretStr = None
     VLM_AUTH_REQUIRED: bool | None = None
-    VLM_MODEL_NAME: str = "nvidia/nemotron-3.5-super-vl:free"
+    VLM_MODEL_NAME: str = "gpt-4o-mini"
     VLM_IMAGE_DELIVERY: Literal["auto", "base64", "presigned_url"] = "auto"
-    
-    EMBEDDING_MODEL_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
+
+    # EMBEDDINGS, CHUNKING & TOKENIZATION
+    EMBEDDING_MODEL_PROVIDER_URL: str = "https://api.openai.com/v1"
     EMBEDDING_MODEL_API_KEY: OptionalSecretStr = None
     EMBEDDING_AUTH_REQUIRED: bool | None = None
-    EMBEDDING_MODEL_NAME: str = "qwen/qwen3-embedding-8b"
-    
-    RERANKER_MODEL_PROVIDER_URL: str = "https://openrouter.ai/api/v1/rerank"
+    EMBEDDING_MODEL_NAME: str = "text-embedding-3-small"
+    EMBEDDING_DIMENSIONS: OptionalInt = None
+    EMBEDDING_SEND_DIMENSIONS: bool = False
+
+    SEMANTIC_CHUNKING_BACKEND: Literal["huggingface", "openai_compatible", "disabled"] = (
+        "openai_compatible"
+    )
+    SEMANTIC_CHUNKING_MODEL: str = "BAAI/bge-small-en-v1.5"
+    SEMANTIC_CHUNKING_DEVICE: str = "cpu"
+
+    TOKENIZER_ENCODING: str = "cl100k_base"
+    TIKTOKEN_CACHE_DIR: OptionalStr = None
+
+    SPARSE_ENABLED: bool = True
+    SPARSE_MODEL_NAME: str = "Qdrant/bm25"
+    FASTEMBED_CACHE_PATH: OptionalStr = None
+
+    DOCLING_ARTIFACTS_PATH: OptionalStr = None
+    DOCLING_OCR_ENABLED: bool = True
+
+    # RERANKER
+    RERANKER_ENABLED: bool = True
+    RERANKER_BACKEND: Literal[
+        "litellm_rerank", "tei_http", "local_cross_encoder", "none"
+    ] = "litellm_rerank"
+    RERANKER_MODEL_PROVIDER_URL: str = "https://api.cohere.com/v1/rerank"
     RERANKER_PROVIDER: str = "cohere"
     RERANKER_MODEL_API_KEY: OptionalSecretStr = None
-    RERANKER_MODEL_MODEL_NAME: str = "nvidia/nemotron-3.5-rerank-8b:free"
+    RERANKER_MODEL_MODEL_NAME: str = "rerank-v3.5"
+    RERANKER_CALIBRATE_ON_STARTUP: bool = False
     RERANKER_MIN_SCORE: float = 0.30
     RERANKER_RELATIVE_RATIO: float = 0.50
     

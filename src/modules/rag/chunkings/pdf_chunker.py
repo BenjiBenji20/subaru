@@ -2,19 +2,21 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-import tiktoken
 from PIL import Image
 from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions
 from docling.document_converter import DocumentConverter, PdfFormatOption
+from docling_core.transforms.chunker.tokenizer.base import BaseTokenizer
 from docling_core.transforms.chunker.tokenizer.openai import OpenAITokenizer
 from docling_core.types.doc.document import DoclingDocument
 from docling_core.types.doc.labels import DocItemLabel
 from llama_index.core.schema import BaseNode, Document as LIDocument, MetadataMode
 from llama_index.node_parser.docling import DoclingNodeParser
 from llama_index.readers.docling import DoclingReader
-from PIL import Image
+from pydantic import ConfigDict
+
+from core.settings import settings
 from modules.rag.chunkings.base import BaseChunker, ImageTask
 from modules.rag.chunkings.schema import (
     AssetMetadata,
@@ -22,9 +24,29 @@ from modules.rag.chunkings.schema import (
     DocumentChunk,
     DocumentMetadata,
 )
+from utils.tokenizer import FallbackTokenizer, get_tokenizer
 
 _TABLE_LABELS = {DocItemLabel.TABLE.value}
 _IMAGE_LABELS = {DocItemLabel.PICTURE.value, DocItemLabel.CHART.value}
+
+
+class _FallbackDoclingTokenizer(BaseTokenizer):
+    """Docling BaseTokenizer wrapper around offline FallbackTokenizer."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    tokenizer: FallbackTokenizer
+    max_tokens: int
+
+    def count_tokens(self, text: str) -> int:
+        return len(self.tokenizer.encode(text=text))
+
+    def get_max_tokens(self) -> int:
+        return self.max_tokens
+
+    def get_tokenizer(self) -> FallbackTokenizer:
+        return self.tokenizer
+
 
 class PDFChunker(BaseChunker):
     """Convert and chunk a PDF document into ``list[DocumentChunk]``."""
@@ -39,22 +61,39 @@ class PDFChunker(BaseChunker):
         source: str | None = None,
         max_tokens: int = 512,
         merge_peers: bool = True,
+        artifacts_path: Path | str | None = None,
+        tokenizer_encoding: str | None = None,
     ):
         super().__init__(path=path, source=source)
         self.generate_picture_images = generate_picture_images
-        opts = PdfPipelineOptions(
-            do_ocr=do_ocr,
-            do_table_structure=do_tbl_structure,
-            generate_picture_images=generate_picture_images,
-            images_scale=image_scale
+        resolved_artifacts = (
+            artifacts_path
+            if artifacts_path is not None
+            else settings.DOCLING_ARTIFACTS_PATH
         )
+        pipeline_kwargs: dict[str, Any] = {
+            "do_ocr": bool(do_ocr) and settings.DOCLING_OCR_ENABLED,
+            "do_table_structure": do_tbl_structure,
+            "generate_picture_images": generate_picture_images,
+            "images_scale": image_scale,
+        }
+        if resolved_artifacts:
+            pipeline_kwargs["artifacts_path"] = Path(resolved_artifacts)
+        opts = PdfPipelineOptions(**pipeline_kwargs)
         self.converter = DocumentConverter(
             format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)}
         )
-        tokenizer = OpenAITokenizer(
-            tokenizer=tiktoken.get_encoding("cl100k_base"),
-            max_tokens=max_tokens,
-        )
+        raw_tokenizer = get_tokenizer(tokenizer_encoding)
+        if isinstance(raw_tokenizer, FallbackTokenizer):
+            tokenizer: BaseTokenizer = _FallbackDoclingTokenizer(
+                tokenizer=raw_tokenizer,
+                max_tokens=max_tokens,
+            )
+        else:
+            tokenizer = OpenAITokenizer(
+                tokenizer=raw_tokenizer,
+                max_tokens=max_tokens,
+            )
         self.node_parser = DoclingNodeParser(
             chunker=HybridChunker(
                 tokenizer=tokenizer,

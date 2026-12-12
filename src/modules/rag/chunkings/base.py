@@ -178,11 +178,12 @@ class BaseChunker(ABC):
         self,
         image_tasks: list[ImageTask],
         vlm_client: AsyncOpenAI | None = None,
-        vlm_name: str = settings.VLM_MODEL_NAME,
+        vlm_name: str | None = None,
         image_from_pdf: bool = False,
         max_concurrency: int = 5,
     ) -> list[tuple[DocumentChunk, Image.Image]]:
         """Pass extracted images + surrounding context to VLM to generate search descriptions."""
+        resolved_vlm_name = vlm_name if vlm_name is not None else settings.VLM_MODEL_NAME
         sem = asyncio.Semaphore(max_concurrency)
         owns_client = vlm_client is None
         client = create_vlm_client() if owns_client else vlm_client
@@ -230,7 +231,7 @@ class BaseChunker(ABC):
             async with sem:
                 try:
                     vlm_res = await client.chat.completions.create(
-                        model=vlm_name,
+                        model=resolved_vlm_name,
                         temperature=0.0,
                         messages=[
                             {

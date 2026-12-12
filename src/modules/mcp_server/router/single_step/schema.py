@@ -194,6 +194,6 @@ class InspectImageResponse(BaseModel):
         description="Grounded visual findings observed directly in the image.",
     )
     model_name: str = Field(
-        default=settings.VLM_MODEL_NAME,
+        default_factory=lambda: settings.VLM_MODEL_NAME,
         description="Vision-language model used to inspect the image.",
     )

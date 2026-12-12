@@ -73,7 +73,10 @@ class SnapshotResponse(BaseModel):
         description="Pipeline route that produced this response.",
     )
     model_answer: str | None = Field(default=None, description="Concise direct reply.")
-    model_name: str | None = Field(default=settings.MAIN_LLM_MODEL_NAME, description="Model used.")
+    model_name: str | None = Field(
+        default_factory=lambda: settings.MAIN_LLM_MODEL_NAME,
+        description="Model used.",
+    )
     latency_ms: float = Field(description="Execution time in ms.")
 
 
@@ -169,7 +172,7 @@ class SingleStepResponse(BaseModel):
         description="Precision MCP tool calls executed during this turn.",
     )
     model_name: str = Field(
-        default=settings.MAIN_LLM_MODEL_NAME,
+        default_factory=lambda: settings.MAIN_LLM_MODEL_NAME,
         description="Main LLM model used for synthesis.",
     )
     latency_ms: float = Field(description="Total route execution time in milliseconds.")

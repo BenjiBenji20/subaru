@@ -15,7 +15,6 @@ from uuid import UUID
 import duckdb
 import openpyxl
 import pandas as pd
-import tiktoken
 from openpyxl.chartsheet.chartsheet import Chartsheet
 from openpyxl.worksheet.worksheet import Worksheet
 from PIL import Image, UnidentifiedImageError
@@ -28,6 +27,7 @@ from modules.rag.chunkings.schema import (
     DocumentMetadata,
     TabularTableMeta,
 )
+from utils.tokenizer import get_tokenizer
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +67,7 @@ class TabularChunker(BaseChunker):
         resolve_foreign_keys: bool = True,
         extract_images: bool = False,
         duckdb_path: Path | str | None = None,
+        tokenizer_encoding: str | None = None,
     ):
         super().__init__(path=path, source=source)
         self.max_tokens = max_tokens
@@ -76,7 +77,14 @@ class TabularChunker(BaseChunker):
         self.resolve_foreign_keys = resolve_foreign_keys
         self.extract_images = extract_images
         self.duckdb_path: Path | None = Path(duckdb_path) if duckdb_path else None
-        self._enc = tiktoken.get_encoding("cl100k_base")
+        self._tokenizer_encoding = tokenizer_encoding
+        self._tokenizer_instance: Any | None = None
+
+    @property
+    def _enc(self) -> Any:
+        if self._tokenizer_instance is None:
+            self._tokenizer_instance = get_tokenizer(self._tokenizer_encoding)
+        return self._tokenizer_instance
 
     def chunk(
         self,

@@ -1,8 +1,8 @@
 import re
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
-import tiktoken
 from llama_index.core import Document
 from llama_index.core.base.embeddings.base import BaseEmbedding
 from llama_index.core.ingestion import IngestionPipeline
@@ -11,6 +11,7 @@ from llama_index.core.schema import BaseNode, MetadataMode
 
 from modules.rag.chunkings.base import BaseChunker
 from modules.rag.chunkings.schema import DocumentChunk, DocumentMetadata
+from utils.tokenizer import get_tokenizer
 
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
@@ -21,10 +22,18 @@ class TXTChunker(BaseChunker):
         semantic_chunker: BaseEmbedding | None = None,
         path: Path | str | None = None,
         source: str | None = None,
+        tokenizer_encoding: str | None = None,
     ):
         super().__init__(path=path, source=source)
         self.semantic_chunker = semantic_chunker
-        self.tokenizer = tiktoken.get_encoding("cl100k_base")
+        self._tokenizer_encoding = tokenizer_encoding
+        self._tokenizer: Any | None = None
+
+    @property
+    def tokenizer(self) -> Any:
+        if self._tokenizer is None:
+            self._tokenizer = get_tokenizer(self._tokenizer_encoding)
+        return self._tokenizer
 
     def chunk(
         self,

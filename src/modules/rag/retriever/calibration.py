@@ -2,7 +2,7 @@ import logging
 
 from pydantic import BaseModel, Field
 
-from clients.reranker_client import reranker_client
+from clients.reranker_client import is_reranker_active, reranker_client
 from core.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -35,13 +35,13 @@ class RerankerAnchors(BaseModel):
     )
 
 
-_calibration_cache: dict[str, RerankerAnchors] = {}
+_calibration_cache: dict[tuple[str, str], RerankerAnchors] = {}
 
 
 def get_cached_anchors(model_name: str | None = None) -> RerankerAnchors | None:
     """Return cached anchors for the active (or specified) reranker model, if present."""
     resolved_model = model_name or settings.RERANKER_MODEL_MODEL_NAME
-    return _calibration_cache.get(resolved_model)
+    return _calibration_cache.get((settings.RERANKER_BACKEND, resolved_model))
 
 
 def clear_calibration_cache() -> None:
@@ -56,12 +56,16 @@ async def calibrate_reranker(
 ) -> RerankerAnchors | None:
     """Probe the configured reranker once per model to measure (neg_anchor, pos_anchor).
 
-    Returns ``None`` if the probe fails or produces degenerate anchors so callers
-    can degrade gracefully without blocking startup or retrieval.
+    Returns ``None`` if the reranker is disabled or if the probe fails / produces
+    degenerate anchors so callers degrade gracefully without blocking startup or retrieval.
     """
+    if not is_reranker_active():
+        return None
+
     resolved_model = model_name or settings.RERANKER_MODEL_MODEL_NAME
-    if not force and resolved_model in _calibration_cache:
-        return _calibration_cache[resolved_model]
+    cache_key = (settings.RERANKER_BACKEND, resolved_model)
+    if not force and cache_key in _calibration_cache:
+        return _calibration_cache[cache_key]
 
     try:
         response = await reranker_client(
@@ -104,7 +108,7 @@ async def calibrate_reranker(
         return None
 
     anchors = RerankerAnchors(neg_anchor=neg_anchor, pos_anchor=pos_anchor)
-    _calibration_cache[resolved_model] = anchors
+    _calibration_cache[cache_key] = anchors
     logger.info(
         "Calibrated reranker '%s' -> neg_anchor=%.6f, pos_anchor=%.6f",
         resolved_model,

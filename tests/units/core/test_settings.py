@@ -242,3 +242,74 @@ def test_s3_and_vlm_delivery_settings_defaults_and_parsing(
     monkeypatch.setenv("RUNNING_LOCALLY", "true")
     ignored = Settings(_env_file=None)
     assert not hasattr(ignored, "RUNNING_LOCALLY")
+
+
+def test_section_c_model_reranker_tokenizer_and_docling_settings(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    for var in (
+        "LLM_PROVIDER_URL",
+        "MAIN_LLM_MODEL_NAME",
+        "VLM_MODEL_NAME",
+        "EMBEDDING_MODEL_PROVIDER_URL",
+        "EMBEDDING_MODEL_NAME",
+        "EMBEDDING_DIMENSIONS",
+        "EMBEDDING_SEND_DIMENSIONS",
+        "SEMANTIC_CHUNKING_BACKEND",
+        "SEMANTIC_CHUNKING_MODEL",
+        "SEMANTIC_CHUNKING_DEVICE",
+        "TOKENIZER_ENCODING",
+        "TIKTOKEN_CACHE_DIR",
+        "SPARSE_ENABLED",
+        "SPARSE_MODEL_NAME",
+        "FASTEMBED_CACHE_PATH",
+        "DOCLING_ARTIFACTS_PATH",
+        "DOCLING_OCR_ENABLED",
+        "RERANKER_ENABLED",
+        "RERANKER_BACKEND",
+        "RERANKER_MODEL_PROVIDER_URL",
+        "RERANKER_MODEL_MODEL_NAME",
+        "RERANKER_CALIBRATE_ON_STARTUP",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    s = Settings(_env_file=None)
+    assert ":free" not in s.MAIN_LLM_MODEL_NAME
+    assert ":free" not in s.VLM_MODEL_NAME
+    assert ":free" not in s.RERANKER_MODEL_MODEL_NAME
+    assert s.EMBEDDING_DIMENSIONS is None
+    assert s.EMBEDDING_SEND_DIMENSIONS is False
+    assert s.SEMANTIC_CHUNKING_BACKEND == "openai_compatible"
+    assert s.SEMANTIC_CHUNKING_MODEL == "BAAI/bge-small-en-v1.5"
+    assert s.SEMANTIC_CHUNKING_DEVICE == "cpu"
+    assert s.TOKENIZER_ENCODING == "cl100k_base"
+    assert s.TIKTOKEN_CACHE_DIR is None
+    assert s.SPARSE_ENABLED is True
+    assert s.SPARSE_MODEL_NAME == "Qdrant/bm25"
+    assert s.FASTEMBED_CACHE_PATH is None
+    assert s.DOCLING_ARTIFACTS_PATH is None
+    assert s.DOCLING_OCR_ENABLED is True
+    assert s.RERANKER_ENABLED is True
+    assert s.RERANKER_BACKEND == "litellm_rerank"
+    assert s.RERANKER_CALIBRATE_ON_STARTUP is False
+
+    # Blank optional fields normalize to None; numeric string parses to int
+    monkeypatch.setenv("EMBEDDING_DIMENSIONS", "")
+    monkeypatch.setenv("TIKTOKEN_CACHE_DIR", "  ")
+    monkeypatch.setenv("FASTEMBED_CACHE_PATH", "")
+    monkeypatch.setenv("DOCLING_ARTIFACTS_PATH", "  ")
+    blank = Settings(_env_file=None)
+    assert blank.EMBEDDING_DIMENSIONS is None
+    assert blank.TIKTOKEN_CACHE_DIR is None
+    assert blank.FASTEMBED_CACHE_PATH is None
+    assert blank.DOCLING_ARTIFACTS_PATH is None
+
+    monkeypatch.setenv("EMBEDDING_DIMENSIONS", "768")
+    monkeypatch.setenv("EMBEDDING_SEND_DIMENSIONS", "true")
+    monkeypatch.setenv("RERANKER_BACKEND", "tei_http")
+    monkeypatch.setenv("SEMANTIC_CHUNKING_BACKEND", "disabled")
+    configured = Settings(_env_file=None)
+    assert configured.EMBEDDING_DIMENSIONS == 768
+    assert configured.EMBEDDING_SEND_DIMENSIONS is True
+    assert configured.RERANKER_BACKEND == "tei_http"
+    assert configured.SEMANTIC_CHUNKING_BACKEND == "disabled"

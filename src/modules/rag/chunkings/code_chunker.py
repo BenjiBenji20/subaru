@@ -1,7 +1,7 @@
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
-import tiktoken
 from llama_index.core import Document
 from llama_index.core.ingestion import IngestionPipeline
 from llama_index.core.node_parser import CodeSplitter, SentenceSplitter
@@ -12,6 +12,7 @@ from tree_sitter_language_pack import get_parser
 
 from modules.rag.chunkings.base import BaseChunker
 from modules.rag.chunkings.schema import DocumentChunk, DocumentMetadata
+from utils.tokenizer import get_tokenizer
 
 # Map language-specific Tree-sitter node types to generic categories
 EXT_TO_LANG: dict[str, str] = {
@@ -62,13 +63,21 @@ class CodeChunker(BaseChunker):
         chunk_lines: int = 40,
         chunk_lines_overlap: int = 15,
         max_chars: int = 1500,
+        tokenizer_encoding: str | None = None,
     ):
         super().__init__(path=path, source=source)
         self.chunk_lines = chunk_lines
         self.chunk_lines_overlap = chunk_lines_overlap
         self.max_chars = max_chars
-        self.tokenizer = tiktoken.get_encoding("cl100k_base")
+        self._tokenizer_encoding = tokenizer_encoding
+        self._tokenizer: Any | None = None
         self._splitters: dict[str, CodeSplitter] = {}
+
+    @property
+    def tokenizer(self) -> Any:
+        if self._tokenizer is None:
+            self._tokenizer = get_tokenizer(self._tokenizer_encoding)
+        return self._tokenizer
 
 
     def chunk(

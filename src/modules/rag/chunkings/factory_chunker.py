@@ -3,16 +3,17 @@ from pathlib import Path
 from uuid import UUID
 
 import pymupdf
-from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+from llama_index.core.base.embeddings.base import BaseEmbedding
 
+from core.settings import settings
 from modules.rag.chunkings.base import BaseChunker
 from modules.rag.chunkings.code_chunker import CodeChunker, EXT_TO_LANG
 from modules.rag.chunkings.md_chunker import MDChunker
 from modules.rag.chunkings.pdf_chunker import PDFChunker
 from modules.rag.chunkings.schema import ChunkResult, PDFTriage
-from modules.rag.chunkings.txt_chunker import TXTChunker
+from modules.rag.chunkings.semantic_embedding import build_semantic_embedding
 from modules.rag.chunkings.tabular_chunker import TabularChunker
-from core.settings import settings
+from modules.rag.chunkings.txt_chunker import TXTChunker
 from modules.rag.ingestions.loader import LoadedFile
 
 logger = logging.getLogger(__name__)
@@ -31,59 +32,118 @@ SUPPORTED_EXTENSIONS: frozenset[str] = (
 
 
 class FactoryChunker:
-    def __init__(self, max_tokens: int = 512, merge_peers: bool = True):
-        # Load the heavy Docling models once so they are reused across ingestions
-        self.docling_image_table = PDFChunker(
-            do_ocr=True,
-            do_tbl_structure=True,
-            generate_picture_images=True,
-            image_scale=2.0,
-            max_tokens=max_tokens,
-            merge_peers=merge_peers,
-        )
-        self.docling_image_only = PDFChunker(
-            do_ocr=True,
-            generate_picture_images=True,
-            image_scale=2.0,
-            do_tbl_structure=False,
-            max_tokens=max_tokens,
-            merge_peers=merge_peers,
-        )
-        self.docling_table_only = PDFChunker(
-            do_ocr=False,
-            do_tbl_structure=True,
-            max_tokens=max_tokens,
-            merge_peers=merge_peers,
-        )
-        self.docling_layout_only = PDFChunker(
-            do_ocr=False,
-            do_tbl_structure=False,
-            generate_picture_images=False,
-            max_tokens=max_tokens,
-            merge_peers=merge_peers,
-        )
+    def __init__(
+        self,
+        max_tokens: int = 512,
+        merge_peers: bool = True,
+        semantic_embedding: BaseEmbedding | None = None,
+    ):
+        self.max_tokens = max_tokens
+        self.merge_peers = merge_peers
+        self._semantic_embedding_override = semantic_embedding
+
+        # Heavy Docling PDFChunker variants and semantic TXTChunker are lazily
+        # instantiated on first use and cached for reuse across ingestions.
+        self._docling_image_table: PDFChunker | None = None
+        self._docling_image_only: PDFChunker | None = None
+        self._docling_table_only: PDFChunker | None = None
+        self._docling_layout_only: PDFChunker | None = None
+        self._txt_chunker: TXTChunker | None = None
+
         self.md_chunker = MDChunker()
-        self.txt_chunker = TXTChunker(
-            semantic_chunker=HuggingFaceEmbedding(
-                model_name="BAAI/bge-small-en-v1.5", # 512 token
-                device="cpu"
-            )
-        )
         self.code_chunker = CodeChunker()
         self.tabular_chunker = TabularChunker(
-                            max_tokens=512,
-                            table_format="markdown",
-                            duckdb_path=settings.DUCKDB_NAME,
-                            extract_images=True
-                        )
+            max_tokens=max_tokens,
+            table_format="markdown",
+            duckdb_path=settings.DUCKDB_NAME,
+            extract_images=True,
+        )
 
+    @property
+    def docling_image_table(self) -> PDFChunker:
+        if self._docling_image_table is None:
+            self._docling_image_table = PDFChunker(
+                do_ocr=True,
+                do_tbl_structure=True,
+                generate_picture_images=True,
+                image_scale=2.0,
+                max_tokens=self.max_tokens,
+                merge_peers=self.merge_peers,
+            )
+        return self._docling_image_table
+
+    @docling_image_table.setter
+    def docling_image_table(self, value: PDFChunker | None) -> None:
+        self._docling_image_table = value
+
+    @property
+    def docling_image_only(self) -> PDFChunker:
+        if self._docling_image_only is None:
+            self._docling_image_only = PDFChunker(
+                do_ocr=True,
+                generate_picture_images=True,
+                image_scale=2.0,
+                do_tbl_structure=False,
+                max_tokens=self.max_tokens,
+                merge_peers=self.merge_peers,
+            )
+        return self._docling_image_only
+
+    @docling_image_only.setter
+    def docling_image_only(self, value: PDFChunker | None) -> None:
+        self._docling_image_only = value
+
+    @property
+    def docling_table_only(self) -> PDFChunker:
+        if self._docling_table_only is None:
+            self._docling_table_only = PDFChunker(
+                do_ocr=False,
+                do_tbl_structure=True,
+                max_tokens=self.max_tokens,
+                merge_peers=self.merge_peers,
+            )
+        return self._docling_table_only
+
+    @docling_table_only.setter
+    def docling_table_only(self, value: PDFChunker | None) -> None:
+        self._docling_table_only = value
+
+    @property
+    def docling_layout_only(self) -> PDFChunker:
+        if self._docling_layout_only is None:
+            self._docling_layout_only = PDFChunker(
+                do_ocr=False,
+                do_tbl_structure=False,
+                generate_picture_images=False,
+                max_tokens=self.max_tokens,
+                merge_peers=self.merge_peers,
+            )
+        return self._docling_layout_only
+
+    @docling_layout_only.setter
+    def docling_layout_only(self, value: PDFChunker | None) -> None:
+        self._docling_layout_only = value
+
+    @property
+    def txt_chunker(self) -> TXTChunker:
+        if self._txt_chunker is None:
+            semantic_embedder = (
+                self._semantic_embedding_override
+                if self._semantic_embedding_override is not None
+                else build_semantic_embedding()
+            )
+            self._txt_chunker = TXTChunker(semantic_chunker=semantic_embedder)
+        return self._txt_chunker
+
+    @txt_chunker.setter
+    def txt_chunker(self, value: TXTChunker | None) -> None:
+        self._txt_chunker = value
 
     def detect_file_type(self, file: Path | str) -> str:
         """Detect file type from extension."""
         file_path = Path(file)
         suffix = file_path.suffix.lower().lstrip(".")
         return suffix if suffix else "unknown"
-
 
     def pdf_triage(self, file: Path | str) -> PDFTriage:
         """Identify tables or images in a PDF to route to the right chunker."""
@@ -118,7 +178,6 @@ class FactoryChunker:
 
         logger.info("PDF triage [%s] -> FAST_CHUNKING", file)
         return PDFTriage.FAST_CHUNKING
-
 
     def is_multi_column_pdf(self, file: Path | str) -> bool:
         """Detect side-by-side body text columns so multi-column PDFs use Docling layout parsing."""
@@ -157,11 +216,10 @@ class FactoryChunker:
                             return True
         return False
 
-
     def factory_chunker(
         self,
         document_id: UUID,
-        loaded: LoadedFile
+        loaded: LoadedFile,
     ) -> ChunkResult:
         """Load file(s) from URL or local path/dir, check file type, triage, and chunk."""
         file_type = self.detect_file_type(loaded.local_path)

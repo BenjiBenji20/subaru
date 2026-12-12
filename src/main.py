@@ -16,6 +16,7 @@ from clients.postgres_client import (
     postgres_session,
 )
 from clients.qdrant_client import close_qdrant_connection, init_qdrant_client
+from clients.reranker_client import is_reranker_active
 from clients.s3_client import close_s3_connection, init_s3_client
 from clients.redis_client import init_redis_client, close_redis_connection
 
@@ -79,10 +80,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await init_s3_client()
             logger.info(" Startup -> S3 initialized successfully.")
 
-            anchors = await calibrate_reranker()
-            if anchors is not None:
+            if is_reranker_active() and settings.RERANKER_CALIBRATE_ON_STARTUP:
+                anchors = await calibrate_reranker()
+                if anchors is not None:
+                    logger.info(
+                        f" Startup -> Reranker calibrated (neg={anchors.neg_anchor:.6f}, pos={anchors.pos_anchor:.6f})."
+                    )
+            else:
                 logger.info(
-                    f" Startup -> Reranker calibrated (neg={anchors.neg_anchor:.6f}, pos={anchors.pos_anchor:.6f})."
+                    " Startup -> Skipping reranker startup calibration (disabled by configuration)."
                 )
                 
             await init_redis_client()

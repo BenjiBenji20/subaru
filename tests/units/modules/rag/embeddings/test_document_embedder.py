@@ -57,12 +57,24 @@ def patched_embedder_model(mock_embedder_model: MagicMock, monkeypatch: pytest.M
 # ---------------------------------------------------------------------------
 
 
-def test_init_defaults_and_custom_params() -> None:
+def test_init_defaults_and_custom_params(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "EMBEDDING_DIMENSIONS", None)
+    monkeypatch.setattr(settings, "EMBEDDING_SEND_DIMENSIONS", False)
     default = DocumentEmbedder()
     assert default.model_name == settings.EMBEDDING_MODEL_NAME
-    assert default.dimensions == 4096
+    assert default.dimensions is None
+    assert default.send_dimensions is False
     assert default.max_concurrency == 5
     assert default.batch_size == 32
+
+    # Runtime settings changes are picked up dynamically (no import-time binding)
+    monkeypatch.setattr(settings, "EMBEDDING_MODEL_NAME", "nomic-embed-text")
+    monkeypatch.setattr(settings, "EMBEDDING_DIMENSIONS", 768)
+    monkeypatch.setattr(settings, "EMBEDDING_SEND_DIMENSIONS", True)
+    from_settings = DocumentEmbedder()
+    assert from_settings.model_name == "nomic-embed-text"
+    assert from_settings.dimensions == 768
+    assert from_settings.send_dimensions is True
 
     custom = DocumentEmbedder(
         model_name="custom/embed-model",
@@ -72,6 +84,7 @@ def test_init_defaults_and_custom_params() -> None:
     )
     assert custom.model_name == "custom/embed-model"
     assert custom.dimensions == 1536
+    assert custom.send_dimensions is True
     assert custom.max_concurrency == 3
     assert custom.batch_size == 8
 
@@ -94,12 +107,47 @@ class TestDocumentEmbedderInternalEmbed:
         vectors = await embedder._embed(["first", "second"])
 
         assert vectors == [[0.1, 0.2], [0.3, 0.4]]
+        assert embedder.detected_dimensions == 2
         patched_embedder_model.embeddings.create.assert_awaited_once_with(
             input=["first", "second"],
             encoding_format="float",
             dimensions=2,
             model="test-embed",
         )
+
+    async def test_happy_embed_omits_dimensions_by_default_and_detects_length(
+        self, patched_embedder_model: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "EMBEDDING_DIMENSIONS", None)
+        monkeypatch.setattr(settings, "EMBEDDING_SEND_DIMENSIONS", False)
+        patched_embedder_model.embeddings.create.return_value = make_embed_response(
+            [[0.1, 0.2, 0.3]]
+        )
+        embedder = DocumentEmbedder(model_name="nomic-embed-text")
+
+        vectors = await embedder._embed(["hello"])
+
+        assert vectors == [[0.1, 0.2, 0.3]]
+        assert embedder.detected_dimensions == 3
+        patched_embedder_model.embeddings.create.assert_awaited_once_with(
+            input=["hello"],
+            encoding_format="float",
+            model="nomic-embed-text",
+        )
+
+    async def test_edge_configured_dimensions_without_send_validates_returned_length(
+        self, patched_embedder_model: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "EMBEDDING_DIMENSIONS", 4)
+        monkeypatch.setattr(settings, "EMBEDDING_SEND_DIMENSIONS", False)
+        patched_embedder_model.embeddings.create.return_value = make_embed_response(
+            [[0.1, 0.2]]
+        )
+        embedder = DocumentEmbedder(model_name="fixed-dim-model")
+
+        with pytest.raises(ValueError, match="Embedding dimension mismatch"):
+            await embedder._embed(["mismatch"])
+        assert "dimensions" not in patched_embedder_model.embeddings.create.await_args.kwargs
 
     async def test_edge_embed_sorts_out_of_order_response_by_index(
         self, patched_embedder_model: MagicMock
