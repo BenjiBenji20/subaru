@@ -232,6 +232,42 @@ class FakeAsyncOpenAI:
         )
 
 
+class FakeEmbedderAsyncOpenAI:
+    """Deterministic async stub for OpenAI-compatible semantic chunking embeddings (zero API secrets)."""
+
+    instances: list["FakeEmbedderAsyncOpenAI"] = []
+
+    def __init__(self, *args, **kwargs):
+        self.calls: list[dict] = []
+        self.close = AsyncMock(return_value=None)
+        self.embeddings = SimpleNamespace(
+            create=AsyncMock(side_effect=self._create_embeddings)
+        )
+        FakeEmbedderAsyncOpenAI.instances.append(self)
+
+    @staticmethod
+    def _deterministic_vector(text: str, dim: int = 16) -> list[float]:
+        vec = [0.0] * dim
+        tokens = re.findall(r"[a-z0-9]+", text.lower()) or ["empty"]
+        for tok in tokens:
+            digest = hashlib.sha256(tok.encode("utf-8")).digest()
+            bucket = digest[0] % dim
+            sign = 1.0 if (digest[1] % 2 == 0) else -1.0
+            vec[bucket] += sign
+        norm = sum(v * v for v in vec) ** 0.5
+        return [v / norm for v in vec] if norm > 0 else [1.0] + [0.0] * (dim - 1)
+
+    async def _create_embeddings(self, **kwargs):
+        self.calls.append(kwargs)
+        raw_input = kwargs.get("input", [])
+        texts = [raw_input] if isinstance(raw_input, str) else list(raw_input)
+        data = [
+            SimpleNamespace(index=idx, embedding=self._deterministic_vector(text))
+            for idx, text in enumerate(texts)
+        ]
+        return SimpleNamespace(data=data)
+
+
 class FakeHttpxStream:
     """Class-based context manager mimicking ``httpx.stream`` over in-memory bytes."""
 
@@ -341,6 +377,17 @@ def stub_vlm_client(monkeypatch):
     FakeAsyncOpenAI.next_side_effect = None
     monkeypatch.setattr("modules.rag.chunkings.base.create_vlm_client", FakeAsyncOpenAI)
     return FakeAsyncOpenAI
+
+
+@pytest.fixture(autouse=True)
+def stub_semantic_embedder_client(monkeypatch):
+    """Replace AsyncOpenAI in OpenAICompatibleEmbedding for every test — zero API secrets in CI."""
+    FakeEmbedderAsyncOpenAI.instances = []
+    monkeypatch.setattr(
+        "modules.rag.chunkings.semantic_embedding.create_embedder_client",
+        FakeEmbedderAsyncOpenAI,
+    )
+    return FakeEmbedderAsyncOpenAI
 
 
 @pytest.fixture(scope="module")

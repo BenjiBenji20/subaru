@@ -86,6 +86,8 @@ Finally, the generated document chunks are passed to the configured **Text Embed
 
 ## 3. Retrieval Pipeline
 
+<img width="2879" height="448" alt="Retrieval Pipeline" src="https://github.com/user-attachments/assets/65b2b83f-ec47-4788-83f5-47755a8710c2" />
+
 Retrieval is designed as a **precision-recall funnel**: route simple queries cheaply first, cast a broad hybrid net to avoid missing relevant evidence, then score, calibrate, and prune dynamically for grounded, token-efficient context.
 
 * **Complexity-Aware Routing:** Trivial greetings fast-path immediately at zero retrieval cost, while substantive queries are routed to the lightest capable tier (direct generation, single-step RAG, multi-step synthesis, or agentic workflows). Low-confidence predictions escalate asymmetrically toward RAG to favor grounding over hallucination.
