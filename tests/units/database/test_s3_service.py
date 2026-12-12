@@ -1,4 +1,6 @@
-from unittest.mock import MagicMock
+import hashlib
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from botocore.exceptions import ClientError
@@ -84,13 +86,29 @@ class TestGetFileByteSize:
         with pytest.raises(RuntimeError, match="S3 timeout"):
             await service.get_file_byte_size("docs/report.pdf")
 
-    async def test_sad_raises_when_s3_client_uninitialized(
-        self, service: S3StorageService, monkeypatch: pytest.MonkeyPatch
+    async def test_sad_raises_runtime_error_when_s3_client_uninitialized(
+        self,
+        service: S3StorageService,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
     ) -> None:
         monkeypatch.setattr(s3_module, "_s3_client", None)
+        monkeypatch.setattr(s3_module, "_s3_presigner_client", None)
 
-        with pytest.raises(AttributeError):
+        with pytest.raises(RuntimeError, match="S3 client is not initialized"):
             await service.get_file_byte_size("docs/report.pdf")
+        with pytest.raises(RuntimeError, match="S3 client is not initialized"):
+            await service.upload_bytes("docs/report.pdf", b"abc")
+        with pytest.raises(RuntimeError, match="S3 client is not initialized"):
+            await service.download_bytes("docs/report.pdf")
+        with pytest.raises(RuntimeError, match="S3 client is not initialized"):
+            await service.download_to_file("docs/report.pdf", tmp_path / "out.pdf")
+        with pytest.raises(RuntimeError, match="S3 client is not initialized"):
+            await service.generate_upload_url("docs/report.pdf", "application/pdf")
+        with pytest.raises(RuntimeError, match="S3 client is not initialized"):
+            await service.generate_download_url("docs/report.pdf")
+        with pytest.raises(RuntimeError, match="S3 client is not initialized"):
+            await service.generate_delete_url("docs/report.pdf")
 
 
 # =======================================================
@@ -313,3 +331,112 @@ class TestGenerateDeleteUrl:
 
         with pytest.raises(ClientError):
             await service.generate_delete_url("docs/old.pdf")
+
+
+# =======================================================
+# Split-Horizon Presigner Routing & Direct Streaming
+# =======================================================
+
+
+@pytest.mark.anyio
+class TestSplitHorizonAndStreaming:
+    async def test_happy_split_horizon_routes_presigning_to_public_client_and_io_to_internal_client(
+        self,
+        service: S3StorageService,
+        mock_s3_client: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        presigner = MagicMock()
+        presigner.generate_presigned_url = AsyncMock(
+            return_value="https://public.example.test/signed"
+        )
+        monkeypatch.setattr(s3_module, "_s3_presigner_client", presigner)
+
+        mock_s3_client.head_object.return_value = {"ContentLength": 123}
+        assert await service.get_file_byte_size("docs/a.pdf") == 123
+        mock_s3_client.head_object.assert_awaited_once()
+
+        upload_url = await service.generate_upload_url("docs/a.pdf", "application/pdf")
+        download_url = await service.generate_download_url("docs/a.pdf")
+        delete_url = await service.generate_delete_url("docs/a.pdf")
+
+        assert upload_url == "https://public.example.test/signed"
+        assert download_url == "https://public.example.test/signed"
+        assert delete_url == "https://public.example.test/signed"
+        assert presigner.generate_presigned_url.await_count == 3
+        mock_s3_client.generate_presigned_url.assert_not_awaited()
+
+    async def test_happy_download_to_file_streams_iter_chunks_and_computes_sha256(
+        self,
+        service: S3StorageService,
+        mock_s3_client: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        class _StreamingBodyStub:
+            async def iter_chunks(self, chunk_size: int = 65536):
+                assert chunk_size == 4
+                yield b"part1-"
+                yield b"part2-"
+                yield b"part3"
+
+        mock_s3_client.get_object.return_value = {
+            "Body": _StreamingBodyStub(),
+            "ContentType": "application/pdf",
+        }
+        dest = tmp_path / "nested" / "streamed.pdf"
+
+        digest, content_type = await service.download_to_file(
+            "rag/document/streamed.pdf", dest, chunk_size=4
+        )
+
+        expected = b"part1-part2-part3"
+        assert dest.read_bytes() == expected
+        assert digest == hashlib.sha256(expected).hexdigest()
+        assert content_type == "application/pdf"
+        mock_s3_client.get_object.assert_awaited_once_with(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key="rag/document/streamed.pdf",
+        )
+
+    async def test_happy_download_to_file_falls_back_to_read_for_mock_body(
+        self,
+        service: S3StorageService,
+        mock_s3_client: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        payload = b"%PDF-1.4 mock-bytes"
+        mock_body = MagicMock()
+        mock_body.read = AsyncMock(return_value=payload)
+        mock_s3_client.get_object.return_value = {
+            "Body": mock_body,
+            "ContentType": "application/pdf",
+        }
+        dest = tmp_path / "fallback.pdf"
+
+        digest, content_type = await service.download_to_file("docs/fallback.pdf", dest)
+
+        assert dest.read_bytes() == payload
+        assert digest == hashlib.sha256(payload).hexdigest()
+        assert content_type == "application/pdf"
+
+    async def test_sad_download_to_file_removes_partial_file_on_stream_error(
+        self,
+        service: S3StorageService,
+        mock_s3_client: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        class _BrokenStream:
+            async def iter_chunks(self, chunk_size: int = 65536):
+                yield b"partial"
+                raise RuntimeError("Connection reset mid-stream")
+
+        mock_s3_client.get_object.return_value = {
+            "Body": _BrokenStream(),
+            "ContentType": "application/pdf",
+        }
+        dest = tmp_path / "broken.pdf"
+
+        with pytest.raises(RuntimeError, match="Connection reset mid-stream"):
+            await service.download_to_file("docs/broken.pdf", dest)
+
+        assert not dest.exists()

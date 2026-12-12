@@ -17,8 +17,28 @@ def _empty_str_to_none(value: Any) -> Any:
     return value
 
 
+def _parse_verify_ssl(value: Any) -> bool | str:
+    """Normalize SSL verification setting to bool or a custom CA bundle path."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return True
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return True
+        lowered = stripped.lower()
+        if lowered in {"true", "1", "yes", "on"}:
+            return True
+        if lowered in {"false", "0", "no", "off"}:
+            return False
+        return stripped
+    return value
+
+
 OptionalStr = Annotated[str | None, BeforeValidator(_empty_str_to_none)]
 OptionalSecretStr = Annotated[SecretStr | None, BeforeValidator(_empty_str_to_none)]
+VerifySSL = Annotated[bool | str, BeforeValidator(_parse_verify_ssl)]
 
 
 class Settings(BaseSettings):
@@ -36,8 +56,6 @@ class Settings(BaseSettings):
     API_DOCS_URL: str =  "/something"
     API_REDOC_URL: str =  "/something"
     OPENAPI_URL: str =  "/something.json"
-
-    RUNNING_LOCALLY: bool = False
     
     # SYSTEM
     # SECURITY
@@ -70,6 +88,7 @@ class Settings(BaseSettings):
     VLM_API_KEY: OptionalSecretStr = None
     VLM_AUTH_REQUIRED: bool | None = None
     VLM_MODEL_NAME: str = "nvidia/nemotron-3.5-super-vl:free"
+    VLM_IMAGE_DELIVERY: Literal["auto", "base64", "presigned_url"] = "auto"
     
     EMBEDDING_MODEL_PROVIDER_URL: str = "https://openrouter.ai/api/v1"
     EMBEDDING_MODEL_API_KEY: OptionalSecretStr = None
@@ -125,10 +144,14 @@ class Settings(BaseSettings):
     # STORAGE - compatible to local s3 (via MinIo) and Supabase cloud or self hosted
     S3_SERVICE_PROTOCOL: str = "s3"
     S3_ENDPOINT_URL: OptionalStr = "http://127.0.0.1:9000"
+    S3_PUBLIC_ENDPOINT_URL: OptionalStr = None
+    S3_ADDRESSING_STYLE: Literal["auto", "path", "virtual"] = "auto"
     S3_ACCESS_KEY: OptionalSecretStr = None
     S3_SECRET_KEY: OptionalSecretStr = None
     S3_BUCKET_NAME: str = "project-storage"
     S3_REGION: str = "local"
+    S3_VERIFY_SSL: VerifySSL = True
+    S3_AUTO_CREATE_BUCKET: bool = False
     
     # CACHE - REDIS compatible to local or remote (upstash)
     REDIS_URL: OptionalStr = None
@@ -174,6 +197,16 @@ class Settings(BaseSettings):
         if custom_vlm_url and custom_vlm_url.rstrip("/") != self.LLM_PROVIDER_URL.rstrip("/"):
             return None
         return self.LLM_AUTH_REQUIRED
+
+    @property
+    def resolved_s3_endpoint_url(self) -> str | None:
+        """Return trimmed internal S3 endpoint URL, or None for native AWS S3."""
+        return (self.S3_ENDPOINT_URL or "").strip() or None
+
+    @property
+    def resolved_s3_public_endpoint_url(self) -> str | None:
+        """Return public S3 endpoint URL for presigned URLs, falling back to S3_ENDPOINT_URL."""
+        return (self.S3_PUBLIC_ENDPOINT_URL or "").strip() or self.resolved_s3_endpoint_url
 
     @property
     def async_database_url(self) -> str:

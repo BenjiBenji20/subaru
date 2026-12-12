@@ -1,5 +1,5 @@
-from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -39,7 +39,6 @@ from modules.rag.ingestion_pipeline.service import (
     MAX_FILE_SIZE_BYTES,
     IngestionPipelineService,
 )
-from modules.rag.ingestions.loader import LoadedFile
 
 
 def _not_found_error() -> ClientError:
@@ -479,9 +478,14 @@ class TestRunIngestionPipelineImageAssets:
     ) -> None:
         doc = _doc_response()
         user_id = doc.user_id
-        local_pdf = tmp_path / "paper.pdf"
-        local_pdf.write_bytes(b"%PDF-1.4 mock")
-        content_hash = "a" * 64
+        pdf_bytes = b"%PDF-1.4 mock"
+        content_hash = hashlib.sha256(pdf_bytes).hexdigest()
+
+        mock_body = MagicMock()
+        mock_body.read = AsyncMock(return_value=pdf_bytes)
+        mock_s3_client.get_object = AsyncMock(
+            return_value={"Body": mock_body, "ContentType": "application/pdf"}
+        )
 
         text_chunk = DocumentChunk(
             id=uuid4(),
@@ -516,16 +520,14 @@ class TestRunIngestionPipelineImageAssets:
         )
         pil_img = Image.new("RGB", (240, 180), color=(30, 120, 200))
 
-        @contextmanager
-        def _fake_load(_target: str):
-            yield [
-                LoadedFile(
-                    local_path=local_pdf,
-                    source=doc.source,
-                    content_hash=content_hash,
-                    is_temp=False,
-                )
-            ]
+        seen_temp_paths: list[Path] = []
+
+        def _capture_triage(path: Path) -> PDFTriage:
+            assert path.exists()
+            assert path.suffix == ".pdf"
+            assert path.read_bytes() == pdf_bytes
+            seen_temp_paths.append(path)
+            return PDFTriage.DOCLING_IMAGE_ONLY
 
         tabular_meta = TabularTableMeta(
             chunk_id=text_chunk.id,
@@ -552,7 +554,7 @@ class TestRunIngestionPipelineImageAssets:
         )
 
         fake_chunker = MagicMock()
-        fake_chunker.pdf_triage.return_value = PDFTriage.DOCLING_IMAGE_ONLY
+        fake_chunker.pdf_triage.side_effect = _capture_triage
         fake_chunker.factory_chunker.return_value = ChunkResult(
             chunks=[text_chunk, img_chunk],
             image_assets=[(img_chunk, pil_img)],
@@ -573,8 +575,8 @@ class TestRunIngestionPipelineImageAssets:
         fake_vector_store.upsert = AsyncMock(side_effect=_fake_upsert)
 
         service._chunker = fake_chunker
+        service.loader.temp_dir = tmp_path
         service.vector_store_for = MagicMock(return_value=fake_vector_store)  # type: ignore[method-assign]
-        service.loader.load = _fake_load  # type: ignore[method-assign]
         service.embedder = AsyncMock(
             side_effect=lambda chunks: [
                 EmbeddedChunk(chunk=c, vectors=[0.1, 0.2, 0.3]) for c in chunks
@@ -591,6 +593,15 @@ class TestRunIngestionPipelineImageAssets:
         mock_repo.create_tabular_tables = AsyncMock(return_value=[])
 
         response = await service.run_ingestion_pipeline([doc], user_id=user_id)
+
+        # Direct S3 streaming: no presigned download URL round-trip and temp file is cleaned up
+        mock_s3_client.generate_presigned_url.assert_not_awaited()
+        mock_s3_client.get_object.assert_awaited_once_with(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=doc.storage_key,
+        )
+        assert len(seen_temp_paths) == 1
+        assert not seen_temp_paths[0].exists()
 
         expected_storage_key = f"rag/assets/{doc.id}/paper_aaaaaaaaaaaa_001.png"
         expected_asset_uri = f"s3://{settings.S3_BUCKET_NAME}/{expected_storage_key}"
@@ -672,9 +683,14 @@ class TestRunIngestionPipelineImageAssets:
     ) -> None:
         doc = _doc_response()
         user_id = doc.user_id
-        local_pdf = tmp_path / "dup.pdf"
-        local_pdf.write_bytes(b"%PDF-1.4 dup")
-        content_hash = "b" * 64
+        dup_bytes = b"%PDF-1.4 dup"
+        content_hash = hashlib.sha256(dup_bytes).hexdigest()
+
+        mock_body = MagicMock()
+        mock_body.read = AsyncMock(return_value=dup_bytes)
+        mock_s3_client.get_object = AsyncMock(
+            return_value={"Body": mock_body, "ContentType": "application/pdf"}
+        )
 
         img_chunk = DocumentChunk(
             id=uuid4(),
@@ -694,17 +710,6 @@ class TestRunIngestionPipelineImageAssets:
             ),
         )
         pil_img = Image.new("CMYK", (150, 120))
-
-        @contextmanager
-        def _fake_load(_target: str):
-            yield [
-                LoadedFile(
-                    local_path=local_pdf,
-                    source=doc.source,
-                    content_hash=content_hash,
-                    is_temp=False,
-                )
-            ]
 
         fake_chunker = MagicMock()
         fake_chunker.pdf_triage.return_value = PDFTriage.DOCLING_IMAGE_ONLY
@@ -729,8 +734,8 @@ class TestRunIngestionPipelineImageAssets:
         fake_vector_store.upsert = AsyncMock()
 
         service._chunker = fake_chunker
+        service.loader.temp_dir = tmp_path
         service.vector_store_for = MagicMock(return_value=fake_vector_store)  # type: ignore[method-assign]
-        service.loader.load = _fake_load  # type: ignore[method-assign]
         service.embedder = AsyncMock(
             return_value=[EmbeddedChunk(chunk=img_chunk, vectors=[0.1, 0.2])]
         )
@@ -785,20 +790,12 @@ class TestRunIngestionPipelineImageAssets:
         doc2 = _doc_response(filename="dup2.pdf", user_id=user_id)
         existing_id = uuid4()
         expected_collection = settings.user_collection_name(user_id)
-        local_pdf = tmp_path / "dup.pdf"
-        local_pdf.write_bytes(b"%PDF-1.4 dup")
-        content_hash = "c" * 64
-
-        @contextmanager
-        def _fake_load(_target: str):
-            yield [
-                LoadedFile(
-                    local_path=local_pdf,
-                    source=doc1.source,
-                    content_hash=content_hash,
-                    is_temp=False,
-                )
-            ]
+        dup_bytes = b"%PDF-1.4 dup"
+        mock_body = MagicMock()
+        mock_body.read = AsyncMock(return_value=dup_bytes)
+        mock_s3_client.get_object = AsyncMock(
+            return_value={"Body": mock_body, "ContentType": "application/pdf"}
+        )
 
         fake_chunker = MagicMock()
         fake_vector_store = MagicMock()
@@ -806,8 +803,8 @@ class TestRunIngestionPipelineImageAssets:
         fake_vector_store.upsert = AsyncMock()
 
         service._chunker = fake_chunker
+        service.loader.temp_dir = tmp_path
         service.vector_store_for = MagicMock(return_value=fake_vector_store)  # type: ignore[method-assign]
-        service.loader.load = _fake_load  # type: ignore[method-assign]
         service.embedder = AsyncMock()
         service.embedder.model_name = "test-embedder"
         service.dedup.deduplicate = AsyncMock()
@@ -859,26 +856,24 @@ class TestRunIngestionPipelineImageAssets:
     ) -> None:
         user_id = uuid4()
         doc = _doc_response(user_id=user_id)
-        local_pdf = tmp_path / "broken.pdf"
-        local_pdf.write_bytes(b"%PDF-1.4 broken")
-        content_hash = "d" * 64
+        broken_bytes = b"%PDF-1.4 broken"
+        mock_body = MagicMock()
+        mock_body.read = AsyncMock(return_value=broken_bytes)
+        mock_s3_client.get_object = AsyncMock(
+            return_value={"Body": mock_body, "ContentType": "application/pdf"}
+        )
 
-        @contextmanager
-        def _fake_load(_target: str):
-            yield [
-                LoadedFile(
-                    local_path=local_pdf,
-                    source=doc.source,
-                    content_hash=content_hash,
-                    is_temp=False,
-                )
-            ]
+        seen_temp_paths: list[Path] = []
+
+        def _fail_triage(path: Path) -> PDFTriage:
+            seen_temp_paths.append(path)
+            raise RuntimeError("PDF corrupted")
 
         fake_chunker = MagicMock()
-        fake_chunker.pdf_triage.side_effect = RuntimeError("PDF corrupted")
+        fake_chunker.pdf_triage.side_effect = _fail_triage
 
         service._chunker = fake_chunker
-        service.loader.load = _fake_load  # type: ignore[method-assign]
+        service.loader.temp_dir = tmp_path
         service.embedder = AsyncMock()
         service.embedder.model_name = "test-embedder"
         mock_repo.compare_hash_content = AsyncMock(return_value=None)
@@ -889,9 +884,44 @@ class TestRunIngestionPipelineImageAssets:
 
         assert response.failed == 1
         assert response.succeeded == 0
+        assert len(seen_temp_paths) == 1
+        assert not seen_temp_paths[0].exists()
         mock_repo.create_ingested_document.assert_awaited_once()
         assert mock_repo.create_ingested_document.await_args.kwargs["user_id"] == user_id
         assert (
             mock_repo.create_ingested_document.await_args.args[0]["collection_name"]
             == settings.user_collection_name(user_id)
         )
+
+    async def test_edge_non_s3_document_without_storage_key_uses_file_loader(
+        self,
+        service: IngestionPipelineService,
+        mock_repo: MagicMock,
+        mock_s3_client: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        user_id = uuid4()
+        local_txt = tmp_path / "notes.txt"
+        local_txt.write_text("hello world", encoding="utf-8")
+        doc = _doc_response(
+            user_id=user_id,
+            source=str(local_txt),
+            filename="notes.txt",
+            file_type="txt",
+            mime_type="text/plain",
+            storage_key=None,
+        )
+        existing_id = uuid4()
+
+        mock_repo.compare_hash_content = AsyncMock(return_value=existing_id)
+        mock_repo.update_document_status = AsyncMock(return_value=True)
+        mock_repo.create_ingested_document = AsyncMock(side_effect=_hydrated_ingested)
+        service.embedder = AsyncMock()
+        service.embedder.model_name = "test-embedder"
+
+        response = await service.run_ingestion_pipeline([doc], user_id=user_id)
+
+        assert response.skipped_duplicates == 1
+        mock_s3_client.get_object.assert_not_awaited()
+        mock_s3_client.generate_presigned_url.assert_not_awaited()
+        assert local_txt.exists()

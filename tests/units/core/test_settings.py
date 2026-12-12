@@ -182,3 +182,63 @@ def test_resolved_vlm_provider_inherits_or_isolates_credentials(
         VLM_API_KEY=SecretStr("sk-vlm"),
     )
     assert dedicated.resolved_vlm_api_key == "sk-vlm"
+
+
+def test_s3_and_vlm_delivery_settings_defaults_and_parsing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    for var in (
+        "S3_ENDPOINT_URL",
+        "S3_PUBLIC_ENDPOINT_URL",
+        "S3_ADDRESSING_STYLE",
+        "S3_VERIFY_SSL",
+        "S3_AUTO_CREATE_BUCKET",
+        "VLM_IMAGE_DELIVERY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    defaults = Settings(_env_file=None)
+    assert not hasattr(defaults, "RUNNING_LOCALLY")
+    assert defaults.VLM_IMAGE_DELIVERY == "auto"
+    assert defaults.S3_ADDRESSING_STYLE == "auto"
+    assert defaults.S3_PUBLIC_ENDPOINT_URL is None
+    assert defaults.S3_VERIFY_SSL is True
+    assert defaults.S3_AUTO_CREATE_BUCKET is False
+    assert defaults.resolved_s3_endpoint_url == "http://127.0.0.1:9000"
+    assert defaults.resolved_s3_public_endpoint_url == "http://127.0.0.1:9000"
+
+    # Split-horizon S3 endpoint resolution & blank normalization
+    split = Settings(
+        _env_file=None,
+        S3_ENDPOINT_URL="http://minio:9000",
+        S3_PUBLIC_ENDPOINT_URL="https://storage.example.com",
+        S3_ADDRESSING_STYLE="virtual",
+        S3_AUTO_CREATE_BUCKET=True,
+        VLM_IMAGE_DELIVERY="presigned_url",
+    )
+    assert split.resolved_s3_endpoint_url == "http://minio:9000"
+    assert split.resolved_s3_public_endpoint_url == "https://storage.example.com"
+    assert split.S3_ADDRESSING_STYLE == "virtual"
+    assert split.S3_AUTO_CREATE_BUCKET is True
+    assert split.VLM_IMAGE_DELIVERY == "presigned_url"
+
+    # Native AWS S3 (blank endpoints normalize to None)
+    aws = Settings(_env_file=None, S3_ENDPOINT_URL="", S3_PUBLIC_ENDPOINT_URL="   ")
+    assert aws.resolved_s3_endpoint_url is None
+    assert aws.resolved_s3_public_endpoint_url is None
+
+    # S3_VERIFY_SSL parses bool-like strings AND preserves CA bundle paths
+    assert Settings(_env_file=None, S3_VERIFY_SSL="false").S3_VERIFY_SSL is False
+    assert Settings(_env_file=None, S3_VERIFY_SSL="0").S3_VERIFY_SSL is False
+    assert Settings(_env_file=None, S3_VERIFY_SSL="no").S3_VERIFY_SSL is False
+    assert Settings(_env_file=None, S3_VERIFY_SSL="true").S3_VERIFY_SSL is True
+    assert Settings(_env_file=None, S3_VERIFY_SSL="").S3_VERIFY_SSL is True
+    assert (
+        Settings(_env_file=None, S3_VERIFY_SSL="/etc/ssl/certs/minio-ca.pem").S3_VERIFY_SSL
+        == "/etc/ssl/certs/minio-ca.pem"
+    )
+
+    # Legacy RUNNING_LOCALLY env var is silently ignored (extra="ignore")
+    monkeypatch.setenv("RUNNING_LOCALLY", "true")
+    ignored = Settings(_env_file=None)
+    assert not hasattr(ignored, "RUNNING_LOCALLY")

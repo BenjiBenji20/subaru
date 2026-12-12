@@ -29,6 +29,89 @@ def _make_vlm_completion(text: str | None) -> SimpleNamespace:
 
 
 @pytest.mark.anyio
+class TestVLMImageDeliveryResolution:
+    @pytest.mark.parametrize(
+        ("url", "expected_private"),
+        [
+            (None, False),
+            ("", False),
+            ("https://example.storage.supabase.co/storage/v1/s3", False),
+            ("https://storage.mycompany.com", False),
+            ("https://52.216.10.1/bucket", False),
+            ("http://localhost:9000", True),
+            ("http://127.0.0.1:9000", True),
+            ("http://0.0.0.0:9000", True),
+            ("http://[::1]:9000", True),
+            ("http://minio:9000", True),
+            ("http://supabase-storage:5000/s3", True),
+            ("http://host.docker.internal:9000", True),
+            ("http://192.168.1.50:9000", True),
+            ("http://10.0.0.12:9000", True),
+            ("http://172.16.5.10:9000", True),
+            ("http://100.64.0.10:9000", True),
+            ("http://minio.default.svc.cluster.local:9000", True),
+            ("http://nas.local:9000", True),
+        ],
+    )
+    async def test_is_private_or_local_url_classification(
+        self, url: str | None, expected_private: bool
+    ) -> None:
+        assert repo_mod.is_private_or_local_url(url) is expected_private
+
+    async def test_auto_mode_handles_mixed_local_cloud_and_vpc_topologies(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(repo_mod.settings, "VLM_IMAGE_DELIVERY", "auto")
+        monkeypatch.setattr(
+            repo_mod.settings, "LLM_PROVIDER_URL", "https://openrouter.ai/api/v1"
+        )
+        monkeypatch.setattr(repo_mod.settings, "VLM_PROVIDER_URL", None)
+
+        # LAN/Docker MinIO + Cloud VLM -> inline base64
+        for private_s3 in (
+            "http://host.docker.internal:9000",
+            "http://192.168.1.50:9000",
+            "http://supabase-storage:5000/s3",
+        ):
+            monkeypatch.setattr(repo_mod.settings, "S3_ENDPOINT_URL", private_s3)
+            monkeypatch.setattr(repo_mod.settings, "S3_PUBLIC_ENDPOINT_URL", None)
+            assert repo_mod.should_inline_vlm_image() is True
+
+        # Internal MinIO + public S3_PUBLIC_ENDPOINT_URL + Cloud VLM -> presigned URL
+        monkeypatch.setattr(repo_mod.settings, "S3_ENDPOINT_URL", "http://minio:9000")
+        monkeypatch.setattr(
+            repo_mod.settings,
+            "S3_PUBLIC_ENDPOINT_URL",
+            "https://storage.mycompany.com",
+        )
+        assert repo_mod.should_inline_vlm_image() is False
+
+        # Native AWS S3 (None endpoint) + Cloud VLM -> presigned URL
+        monkeypatch.setattr(repo_mod.settings, "S3_ENDPOINT_URL", None)
+        monkeypatch.setattr(repo_mod.settings, "S3_PUBLIC_ENDPOINT_URL", None)
+        assert repo_mod.should_inline_vlm_image() is False
+
+        # Both private/VPC (self-hosted MinIO + self-hosted vLLM) -> presigned URL
+        monkeypatch.setattr(
+            repo_mod.settings, "S3_ENDPOINT_URL", "http://minio.corp.internal:9000"
+        )
+        monkeypatch.setattr(
+            repo_mod.settings, "VLM_PROVIDER_URL", "http://vllm.corp.internal:8000/v1"
+        )
+        assert repo_mod.should_inline_vlm_image() is False
+
+        # Explicit overrides always win regardless of URLs
+        monkeypatch.setattr(repo_mod.settings, "VLM_IMAGE_DELIVERY", "base64")
+        monkeypatch.setattr(repo_mod.settings, "S3_ENDPOINT_URL", None)
+        assert repo_mod.should_inline_vlm_image() is True
+
+        monkeypatch.setattr(repo_mod.settings, "VLM_IMAGE_DELIVERY", "presigned_url")
+        monkeypatch.setattr(repo_mod.settings, "S3_ENDPOINT_URL", "http://127.0.0.1:9000")
+        monkeypatch.setattr(repo_mod.settings, "VLM_PROVIDER_URL", None)
+        assert repo_mod.should_inline_vlm_image() is False
+
+
+@pytest.mark.anyio
 class TestInspectImageService:
     async def test_cloud_mode_uses_presigned_url_and_returns_analysis(
         self,
@@ -36,12 +119,17 @@ class TestInspectImageService:
         mock_model_client: MagicMock,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(repo_mod.settings, "RUNNING_LOCALLY", False)
+        monkeypatch.setattr(repo_mod.settings, "VLM_IMAGE_DELIVERY", "auto")
         monkeypatch.setattr(
             repo_mod.settings,
             "S3_ENDPOINT_URL",
             "https://example.storage.supabase.co/storage/v1/s3",
         )
+        monkeypatch.setattr(repo_mod.settings, "S3_PUBLIC_ENDPOINT_URL", None)
+        monkeypatch.setattr(
+            repo_mod.settings, "LLM_PROVIDER_URL", "https://openrouter.ai/api/v1"
+        )
+        monkeypatch.setattr(repo_mod.settings, "VLM_PROVIDER_URL", None)
         mock_model_client.chat.completions.create = AsyncMock(
             return_value=_make_vlm_completion("Bar Q3 is 42.5M and Q4 is 51.0M.")
         )
@@ -82,7 +170,7 @@ class TestInspectImageService:
         mock_model_client: MagicMock,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(repo_mod.settings, "RUNNING_LOCALLY", True)
+        monkeypatch.setattr(repo_mod.settings, "VLM_IMAGE_DELIVERY", "base64")
         png_bytes = b"\x89PNG\r\n\x1a\nfake-image-payload"
         mock_body = MagicMock()
         mock_body.read = AsyncMock(return_value=png_bytes)
@@ -119,7 +207,7 @@ class TestInspectImageService:
         mock_model_client: MagicMock,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(repo_mod.settings, "RUNNING_LOCALLY", True)
+        monkeypatch.setattr(repo_mod.settings, "VLM_IMAGE_DELIVERY", "base64")
         monkeypatch.setattr(repo_mod, "_MAX_IMAGE_BYTES", 10)
         mock_body = MagicMock()
         mock_body.read = AsyncMock(return_value=b"0123456789ABCDEF")
@@ -172,7 +260,7 @@ class TestInspectImageService:
         mock_model_client: MagicMock,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(repo_mod.settings, "RUNNING_LOCALLY", False)
+        monkeypatch.setattr(repo_mod.settings, "VLM_IMAGE_DELIVERY", "presigned_url")
         monkeypatch.setattr(
             repo_mod.settings,
             "S3_ENDPOINT_URL",
@@ -207,12 +295,17 @@ class TestInspectImageMCPTool:
         mock_model_client: MagicMock,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(repo_mod.settings, "RUNNING_LOCALLY", False)
+        monkeypatch.setattr(repo_mod.settings, "VLM_IMAGE_DELIVERY", "auto")
         monkeypatch.setattr(
             repo_mod.settings,
             "S3_ENDPOINT_URL",
             "https://example.storage.supabase.co/storage/v1/s3",
         )
+        monkeypatch.setattr(repo_mod.settings, "S3_PUBLIC_ENDPOINT_URL", None)
+        monkeypatch.setattr(
+            repo_mod.settings, "LLM_PROVIDER_URL", "https://openrouter.ai/api/v1"
+        )
+        monkeypatch.setattr(repo_mod.settings, "VLM_PROVIDER_URL", None)
         mock_model_client.chat.completions.create = AsyncMock(
             return_value=_make_vlm_completion("Architecture diagram shows 3 layers.")
         )

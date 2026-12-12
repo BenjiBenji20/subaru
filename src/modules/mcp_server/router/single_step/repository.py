@@ -1,6 +1,7 @@
 import base64
 from datetime import date, datetime, time
 from decimal import Decimal
+import ipaddress
 import json
 import logging
 import mimetypes
@@ -41,7 +42,19 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap for inline VLM base64
-_LOCAL_S3_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "minio"})
+_PRIVATE_DNS_SUFFIXES: tuple[str, ...] = (
+    ".localhost",
+    ".local",
+    ".localdomain",
+    ".internal",
+    ".lan",
+    ".home",
+    ".arpa",
+    ".corp",
+    ".intranet",
+    ".svc",
+    ".cluster.local",
+)
 _VLM_SYSTEM_INSTRUCTION = (
     "Inspect the provided image and answer the question strictly from what is "
     "visibly present. Be concise and factual. Never guess or fabricate unreadable "
@@ -49,11 +62,57 @@ _VLM_SYSTEM_INSTRUCTION = (
 )
 
 
-def _is_local_s3_endpoint(endpoint_url: str | None) -> bool:
-    if not endpoint_url:
+def is_private_or_local_url(endpoint_url: str | None) -> bool:
+    """Return True when ``endpoint_url`` targets loopback, private/RFC1918 IPs,
+    single-label container hostnames, or internal DNS suffixes.
+
+    ``None`` or blank returns False (e.g., native public AWS S3).
+    """
+    cleaned = (endpoint_url or "").strip()
+    if not cleaned:
         return False
-    host = (urlparse(endpoint_url).hostname or "").lower()
-    return host in _LOCAL_S3_HOSTS
+
+    parsed = urlparse(cleaned if "://" in cleaned else f"http://{cleaned}")
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return True
+
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            return not ip.ipv4_mapped.is_global
+        return not ip.is_global
+
+    if "." not in host:
+        return True
+
+    return any(host.endswith(suffix) for suffix in _PRIVATE_DNS_SUFFIXES)
+
+
+def should_inline_vlm_image() -> bool:
+    """Resolve whether VLM images should be sent as inline base64 or presigned URLs.
+
+    - ``"base64"``: always inline.
+    - ``"presigned_url"``: always send presigned URLs.
+    - ``"auto"``: inline when the external S3 endpoint (``S3_PUBLIC_ENDPOINT_URL``
+      or ``S3_ENDPOINT_URL``) is private/loopback/RFC1918/internal DNS while the
+      VLM endpoint (``resolved_vlm_provider_url``) is publicly hosted; otherwise
+      send presigned URLs.
+    """
+    mode = settings.VLM_IMAGE_DELIVERY
+    if mode == "base64":
+        return True
+    if mode == "presigned_url":
+        return False
+
+    external_s3_url = settings.resolved_s3_public_endpoint_url
+    vlm_url = settings.resolved_vlm_provider_url
+    return is_private_or_local_url(external_s3_url) and not is_private_or_local_url(
+        vlm_url
+    )
 
 
 def _serialize_cell(value: Any) -> Any:
@@ -337,10 +396,7 @@ class SingleStepRepository:
         if self._s3_service is None:
             raise RuntimeError("S3StorageService was not provided to SingleStepRepository.")
 
-        use_inline_b64 = settings.RUNNING_LOCALLY or _is_local_s3_endpoint(
-            settings.S3_ENDPOINT_URL
-        )
-        if use_inline_b64:
+        if should_inline_vlm_image():
             raw_bytes, content_type = await self._s3_service.download_bytes(object_key)
             if not raw_bytes:
                 raise ValueError(f"Image asset '{object_key}' is empty.")

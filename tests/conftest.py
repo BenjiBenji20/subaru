@@ -305,6 +305,8 @@ def mock_s3_client(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
     monkeypatch.setattr(s3_module, "_s3_client_ctx", mock_ctx)
     monkeypatch.setattr(s3_module, "_s3_client", mock_client)
+    monkeypatch.setattr(s3_module, "_s3_presigner_ctx", None)
+    monkeypatch.setattr(s3_module, "_s3_presigner_client", None)
     return mock_client
 
 

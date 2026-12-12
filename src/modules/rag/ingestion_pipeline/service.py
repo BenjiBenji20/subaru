@@ -1,9 +1,11 @@
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from io import BytesIO
 import logging
 from pathlib import Path
-from typing import Literal
+import tempfile
+from typing import AsyncIterator, Literal
 from uuid import UUID, uuid4
 
 from fastapi import Depends, HTTPException
@@ -29,7 +31,7 @@ from modules.rag.ingestion_pipeline.schema import (
     UploadUrlRequest,
     UploadUrlResponse,
 )
-from modules.rag.ingestions.loader import FileLoader
+from modules.rag.ingestions.loader import FileLoader, LoadedFile
 
 logger = logging.getLogger(__name__)
 
@@ -220,12 +222,7 @@ class IngestionPipelineService:
             chunking_strategy: str | None = None
 
             try:
-                target = (
-                    await self.s3.generate_download_url(object_key=doc.storage_key)
-                    if doc.storage_key
-                    else doc.source
-                )
-                with self.loader.load(target) as loaded_files:
+                async with self._load_document(doc) as loaded_files:
                     for file in loaded_files:
                         file.source = doc.source
                         content_hash = file.content_hash
@@ -485,6 +482,55 @@ class IngestionPipelineService:
         )
     
     
+    def _resolve_doc_suffix(self, doc: DocumentResponse) -> str:
+        for candidate in (doc.filename, doc.storage_key):
+            if candidate:
+                suffix = Path(candidate).suffix
+                if suffix:
+                    return suffix
+        if doc.file_type and doc.file_type.lower() != "unknown":
+            return f".{doc.file_type.lstrip('.')}"
+        return self.loader._resolve_suffix(doc.source, doc.mime_type)
+
+    @asynccontextmanager
+    async def _load_document(
+        self, doc: DocumentResponse
+    ) -> AsyncIterator[list[LoadedFile]]:
+        """Stream stored S3 objects directly to a temp file, or delegate non-S3 sources to FileLoader."""
+        if doc.storage_key:
+            suffix = self._resolve_doc_suffix(doc)
+            temp_dir = self.loader.temp_dir
+            if temp_dir is not None:
+                temp_dir.mkdir(parents=True, exist_ok=True)
+            temp_path: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    delete=False,
+                    suffix=suffix,
+                    dir=temp_dir,
+                ) as tmp:
+                    temp_path = Path(tmp.name)
+
+                content_hash, _ = await self.s3.download_to_file(
+                    object_key=doc.storage_key,
+                    destination=temp_path,
+                )
+                yield [
+                    LoadedFile(
+                        local_path=temp_path,
+                        source=doc.source,
+                        content_hash=content_hash,
+                        is_temp=True,
+                    )
+                ]
+            finally:
+                if temp_path is not None:
+                    temp_path.unlink(missing_ok=True)
+            return
+
+        with self.loader.load(doc.source) as loaded_files:
+            yield loaded_files
+
     def _generate_obj_key(self, filename: str, time_series: str) -> str:
         return f"rag/document/{time_series}/{Path(filename).name}"
 
