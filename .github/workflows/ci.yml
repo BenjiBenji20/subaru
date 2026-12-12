@@ -49,7 +49,7 @@ jobs:
     # secrets are unavailable on PRs from forks anyway.
     env:
       # App settings
-      APP_NAME: hybrid-agentic-rag
+      APP_NAME: subaru_prototype
       ENVIRONMENT: test
       DEBUG: "true"
       LOG_LEVEL: INFO
@@ -127,11 +127,11 @@ jobs:
           file: ./Dockerfile
           push: false
           load: true
-          tags: hybrid-agentic-rag:ci
+          tags: subaru_prototype:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Smoke test container imports, Alembic CLI, and static assets
         run: |
-          docker run --rm --entrypoint "" hybrid-agentic-rag:ci \
+          docker run --rm --entrypoint "" subaru_prototype:ci \
             sh -c "alembic --help > /dev/null && python -c \"import main; from modules.rag.ingestions.loader import FileLoader; from modules.rag.chunkings.schema import DocumentChunk; from modules.rag.router.query_router import GREETINGS_SET; from core.settings import settings; assert len(GREETINGS_SET) > 0, 'greetings.txt missing or empty'; print(f'Container OK (greetings={len(GREETINGS_SET)}).')\""

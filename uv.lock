@@ -2288,7 +2288,7 @@ wheels = [
 ]
 
 [[package]]
-name = "hybrid-agentic-rag"
+name = "subaru_prototype"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

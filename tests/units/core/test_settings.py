@@ -19,7 +19,7 @@ def test_settings_default_values(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("APP_NAME", raising=False)
     monkeypatch.delenv("ENVIRONMENT", raising=False)
     settings = Settings(_env_file=None)
-    assert settings.APP_NAME == "hybrid-agentic-rag"
+    assert settings.APP_NAME == "subaru_prototype"
     assert settings.ENVIRONMENT in ["dev", "prod", "test"]
 
 
@@ -66,9 +66,9 @@ def test_qdrant_collection_prefix_and_user_collection_name(monkeypatch: pytest.M
     settings = Settings(_env_file=None)
     user_id = uuid4()
 
-    assert settings.QDRANT_COLLECTION_PREFIX == "hybrid-agentic-rag"
-    assert settings.user_collection_name(user_id) == f"hybrid-agentic-rag_user_{user_id}"
-    assert settings.user_collection_name(str(user_id).upper()) == f"hybrid-agentic-rag_user_{user_id}"
+    assert settings.QDRANT_COLLECTION_PREFIX == "subaru_prototype"
+    assert settings.user_collection_name(user_id) == f"subaru_prototype_user_{user_id}"
+    assert settings.user_collection_name(str(user_id).upper()) == f"subaru_prototype_user_{user_id}"
 
 
 def test_user_collection_name_respects_custom_prefix(monkeypatch: pytest.MonkeyPatch):

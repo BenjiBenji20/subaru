@@ -157,7 +157,7 @@ class TestAssetHydrator:
             document_id=pdf_doc_id,
             chunk_type="image",
             content="Fig. 8 heatmap",
-            asset_key=f"s3://hybrid-agentic-rag/{object_key}",
+            asset_key=f"s3://subaru_prototype/{object_key}",
         )
         tbl_part1 = make_chunk(
             document_id=xlsx_doc_id,

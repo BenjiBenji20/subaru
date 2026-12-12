@@ -148,7 +148,7 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
-    APP_NAME: str = "hybrid-agentic-rag"
+    APP_NAME: str = "subaru_prototype"
     DEBUG: bool = True
     ENVIRONMENT: Literal["dev", "prod", "test"] = "dev"
     LOG_LEVEL: str = "INFO"
@@ -246,7 +246,7 @@ class Settings(BaseSettings):
     QDRANT_CLUSTER_ENDPOINT: OptionalStr = None
     QDRANT_LOCAL_PATH: OptionalStr = None
     QDRANT_PREFER_GRPC: bool = False
-    QDRANT_COLLECTION_PREFIX: str = "hybrid-agentic-rag"
+    QDRANT_COLLECTION_PREFIX: str = "subaru_prototype"
 
     def user_collection_name(self, user_id: UUID | str) -> str:
         """Derive a per-user Qdrant collection name from the owning user ID.

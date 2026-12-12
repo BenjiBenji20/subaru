@@ -22,7 +22,7 @@
     "projectSlug": "ai-engineering-stuffs",
     "category": "AI Engineering",
     "articleTitle": "Hybrid Agentic RAG",
-    "articleSlug": "hybrid-agentic-rag",
+    "articleSlug": "subaru_prototype",
     "ignoreDirectory": [
         "tests/fixtures",
         "docs/legacy",
