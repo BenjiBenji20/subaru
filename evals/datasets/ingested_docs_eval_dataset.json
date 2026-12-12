@@ -1,0 +1,290 @@
+{
+  "dataset_name": "ingested_docs_hybrid_retrieval_and_reranker_eval",
+  "description": "Golden on-topic and off-topic evaluation dataset grounded in the three ingested documents: Copy of 1804.01189v2.pdf, payment-&-admin-dashboard-system.md, and schema_aware_chunking_test_data.xlsx.",
+  "ingested_documents": [
+    {
+      "id": "outage_paper",
+      "filename": "Copy of 1804.01189v2.pdf",
+      "source_pattern": "1804.01189v2",
+      "file_type": "pdf"
+    },
+    {
+      "id": "casamento_payment",
+      "filename": "payment-&-admin-dashboard-system.md",
+      "source_pattern": "payment-&-admin-dashboard-system",
+      "file_type": "md"
+    },
+    {
+      "id": "sales_crm_xlsx",
+      "filename": "schema_aware_chunking_test_data.xlsx",
+      "source_pattern": "schema_aware_chunking_test_data",
+      "file_type": "xlsx"
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q01",
+      "is_on_topic": true,
+      "category": "semantic",
+      "target_doc": "Copy of 1804.01189v2.pdf",
+      "expected_source_pattern": "1804.01189v2",
+      "query": "What probability distribution does the paper use to model unplanned power outage durations, and which output activation function ensures its parameters stay strictly positive?",
+      "expected_evidence_any": ["gamma", "softplus"],
+      "min_evidence_matches": 2,
+      "reference_note": "Section III-A (p. 3): Gamma distribution p(d|k, theta) with softplus(x) = log(1 + exp x) ensuring k, theta > 0."
+    },
+    {
+      "id": "Q02",
+      "is_on_topic": true,
+      "category": "lexical_exact_id",
+      "target_doc": "Copy of 1804.01189v2.pdf",
+      "expected_source_pattern": "1804.01189v2",
+      "query": "In Table I of the outage paper, what happened on Feeder 2184 near 123 Cherry St and how many customers were affected?",
+      "expected_evidence_any": ["2184", "113", "cherry st", "lightning arrestor"],
+      "min_evidence_matches": 2,
+      "reference_note": "Table I (p. 2): Feeder 2184, Underground, Equipment Failure, 113 customers, blown N phase lightning arrestor near 123 Cherry St."
+    },
+    {
+      "id": "Q03",
+      "is_on_topic": true,
+      "category": "semantic",
+      "target_doc": "Copy of 1804.01189v2.pdf",
+      "expected_source_pattern": "1804.01189v2",
+      "query": "How many onset features are available at the start of a power outage, and how are they categorized across time, weather, location difficulty, and crew busyness?",
+      "expected_evidence_any": ["19 features", "nine weather", "five features", "overhead or underground", "busyness"],
+      "min_evidence_matches": 2,
+      "reference_note": "Section III-B (p. 3-4): 19 onset features = 5 date/time, 9 weather, 2 location difficulty, 3 outage size/crew busyness."
+    },
+    {
+      "id": "Q04",
+      "is_on_topic": true,
+      "category": "multimodal_figure_table",
+      "target_doc": "Copy of 1804.01189v2.pdf",
+      "expected_source_pattern": "1804.01189v2",
+      "query": "In Table II, what NLL, RMSE, and Pearson correlation did the initial outage predictor achieve for All Onset Features compared to Cause + Onset Features?",
+      "expected_evidence_any": ["2.66", "4.25", "32.0", "2.57", "4.02", "45.1", "all onset features"],
+      "min_evidence_matches": 2,
+      "reference_note": "Table II (p. 6): All Onset Features (NLL 2.66, RMSE 4.25, Corr 32.0) vs Cause + Onset Features (NLL 2.57, RMSE 4.02, Corr 45.1)."
+    },
+    {
+      "id": "Q05",
+      "is_on_topic": true,
+      "category": "multimodal_figure_table",
+      "target_doc": "Copy of 1804.01189v2.pdf",
+      "expected_source_pattern": "1804.01189v2",
+      "query": "In the Seattle City Light case study, when do crow-caused outages happen most often, and how did identifying a dead crow in the third repair report change the predicted outage duration?",
+      "expected_evidence_any": ["crow", "summer", "dead crow", "3rd report", "early morning"],
+      "min_evidence_matches": 2,
+      "reference_note": "Fig. 2 (p. 2) & Fig. 8-9 (p. 7): crows cause outages mainly in summer early morning/late afternoon; dead crow in report 3 sharply improves the 3.0-hour outage prediction."
+    },
+    {
+      "id": "Q06",
+      "is_on_topic": true,
+      "category": "lexical_exact_id",
+      "target_doc": "Copy of 1804.01189v2.pdf",
+      "expected_source_pattern": "1804.01189v2",
+      "query": "According to Table IV, what are the top repair-log bigrams attended to by Head #1 and Head #2, and what does the <CL> marker indicate?",
+      "expected_evidence_any": ["26kv cables", "<cl>", "duty supervisor", "need nurd", "head #1", "head #2"],
+      "min_evidence_matches": 2,
+      "reference_note": "Table IV (p. 8): Head #1 focuses on 26kv cables (185), duty supervisor (139); Head #2 focuses on <CL><END> (209), to investigate (120)."
+    },
+    {
+      "id": "Q07",
+      "is_on_topic": true,
+      "category": "semantic",
+      "target_doc": "payment-&-admin-dashboard-system.md",
+      "expected_source_pattern": "payment-&-admin-dashboard-system",
+      "query": "How is a booking balance calculated in Casamento's payment model, and why should a booking never require a price before accepting a payment?",
+      "expected_evidence_any": ["agreed_total", "derived", "never stored", "negotiated outside"],
+      "min_evidence_matches": 2,
+      "reference_note": "Business model: pricing is negotiated outside the system; balance = agreed_total - sum(paid payments) is derived, never stored."
+    },
+    {
+      "id": "Q08",
+      "is_on_topic": true,
+      "category": "lexical_exact_id",
+      "target_doc": "payment-&-admin-dashboard-system.md",
+      "expected_source_pattern": "payment-&-admin-dashboard-system",
+      "query": "What is the Varchar limit for Dragonpay's email request field, what plain-text response must the postback endpoint return, and which Dragonpay status code is treated as paid?",
+      "expected_evidence_any": ["varchar(40)", "result=ok", "dragonpay", "only treat"],
+      "min_evidence_matches": 2,
+      "reference_note": "Provider facts: email is Varchar(40), postback returns plain text result=OK, only status S is treated as paid."
+    },
+    {
+      "id": "Q09",
+      "is_on_topic": true,
+      "category": "semantic",
+      "target_doc": "payment-&-admin-dashboard-system.md",
+      "expected_source_pattern": "payment-&-admin-dashboard-system",
+      "query": "How does Casamento prevent duplicate payment confirmation emails on repeated webhooks, and why must the PDF receipt avoid the label 'Official Receipt'?",
+      "expected_evidence_any": ["confirmation_sent_at", "idempotency", "official receipt", "bir", "@react-pdf/renderer"],
+      "min_evidence_matches": 2,
+      "reference_note": "Payment Confirmation Flow: atomic confirmation_sent_at / Resend idempotency key; PDF via @react-pdf/renderer not labeled 'Official Receipt' due to BIR rules."
+    },
+    {
+      "id": "Q10",
+      "is_on_topic": true,
+      "category": "semantic",
+      "target_doc": "payment-&-admin-dashboard-system.md",
+      "expected_source_pattern": "payment-&-admin-dashboard-system",
+      "query": "How should the return page determine when to show the payment success modal instead of using a fixed 5-second delay, and what message appears if still unconfirmed after 30 seconds?",
+      "expected_evidence_any": ["poll", "30s", "csm-", "fixed delay", "2–3s", "2-3s"],
+      "min_evidence_matches": 2,
+      "reference_note": "Modal timing: poll status endpoint every ~2-3s; if unconfirmed after ~30s show reference CSM-XXXX confirmation notice."
+    },
+    {
+      "id": "Q11",
+      "is_on_topic": true,
+      "category": "lexical_exact_id",
+      "target_doc": "payment-&-admin-dashboard-system.md",
+      "expected_source_pattern": "payment-&-admin-dashboard-system",
+      "query": "What server-side verification and cross-check steps are required after a Dragonpay postback or PayPal webhook before marking a payment paid?",
+      "expected_evidence_any": ["/api/collect/v1/txnid/", "digest", "compare amount", "verified webhook", "paypal"],
+      "min_evidence_matches": 2,
+      "reference_note": "Security & Provider facts: verify signature/digest, cross-check via Dragonpay GET /api/collect/v1/txnid/{txnid} or PayPal order lookup, compare amount and currency."
+    },
+    {
+      "id": "Q12",
+      "is_on_topic": true,
+      "category": "semantic",
+      "target_doc": "payment-&-admin-dashboard-system.md",
+      "expected_source_pattern": "payment-&-admin-dashboard-system",
+      "query": "How does Casamento handle bounced confirmation emails in Resend to prevent the 'paid but unreachable' failure case?",
+      "expected_evidence_any": ["bounce", "resend", "paid but unreachable", "phone", "libphonenumber-js"],
+      "min_evidence_matches": 2,
+      "reference_note": "Email logic: subscribe to Resend bounce webhook, flag booking in dashboard as 'email bounced, call client', use PH phone validated via libphonenumber-js."
+    },
+    {
+      "id": "Q13",
+      "is_on_topic": true,
+      "category": "tabular_summary",
+      "target_doc": "schema_aware_chunking_test_data.xlsx",
+      "expected_source_pattern": "schema_aware_chunking_test_data",
+      "query": "In the Dashboard_Summary sheet of the Sales & CRM dataset, what are the total transactions, total completed revenue, active customers, and total CRM interactions?",
+      "expected_evidence_any": ["220", "1166475", "1,166,475", "15", "45"],
+      "min_evidence_matches": 2,
+      "reference_note": "Dashboard_Summary: 220 total transactions, 1,166,475 completed revenue, 15 active customers, 45 CRM interactions."
+    },
+    {
+      "id": "Q14",
+      "is_on_topic": true,
+      "category": "tabular_summary",
+      "target_doc": "schema_aware_chunking_test_data.xlsx",
+      "expected_source_pattern": "schema_aware_chunking_test_data",
+      "query": "How does completed revenue compare across Enterprise, Mid-Market, and SMB customer tiers in the Sales & CRM dataset?",
+      "expected_evidence_any": ["enterprise", "755402", "755,402", "mid-market", "298842", "298,842", "smb", "112230", "112,230"],
+      "min_evidence_matches": 3,
+      "reference_note": "Dashboard_Summary Performance by Customer Tier: Enterprise 755,402.5, Mid-Market 298,842.5, SMB 112,230."
+    },
+    {
+      "id": "Q15",
+      "is_on_topic": true,
+      "category": "tabular_entity",
+      "target_doc": "schema_aware_chunking_test_data.xlsx",
+      "expected_source_pattern": "schema_aware_chunking_test_data",
+      "query": "Who is the account manager for CUST-002 (Vanguard Logistics), what industry and region are they in, and what is their completed revenue?",
+      "expected_evidence_any": ["cust-002", "vanguard logistics", "elena vance", "supply chain", "237265", "237,265"],
+      "min_evidence_matches": 3,
+      "reference_note": "Customers sheet: CUST-002 Vanguard Logistics, Enterprise, Supply Chain, North America, account manager Elena Vance, 31 txns, 237,265 completed revenue."
+    },
+    {
+      "id": "Q16",
+      "is_on_topic": true,
+      "category": "lexical_exact_id",
+      "target_doc": "schema_aware_chunking_test_data.xlsx",
+      "expected_source_pattern": "schema_aware_chunking_test_data",
+      "query": "What are the details for transaction TXN-2026-0004 including customer, amount, status, and why it was refunded?",
+      "expected_evidence_any": ["txn-2026-0004", "cust-008", "6750", "6,750", "refunded", "duplicate po"],
+      "min_evidence_matches": 3,
+      "reference_note": "Transactions sheet: TXN-2026-0004, CUST-008, PROD-011, net_amount 6750, Refunded, duplicate PO."
+    },
+    {
+      "id": "Q17",
+      "is_on_topic": true,
+      "category": "tabular_entity",
+      "target_doc": "schema_aware_chunking_test_data.xlsx",
+      "expected_source_pattern": "schema_aware_chunking_test_data",
+      "query": "What technical issue did Jordan Ellis (CTO at CUST-006) report in interaction INT-0023 and how was it resolved?",
+      "expected_evidence_any": ["int-0023", "jordan ellis", "cust-006", "latency spike", "vector index dedicated node"],
+      "min_evidence_matches": 3,
+      "reference_note": "Contacts_Interactions: INT-0023, CUST-006, Jordan Ellis (CTO), Support Ticket — latency spike during bulk PDF ingestion resolved by upgrading Vector Index Dedicated Node."
+    },
+    {
+      "id": "Q18",
+      "is_on_topic": true,
+      "category": "tabular_entity",
+      "target_doc": "schema_aware_chunking_test_data.xlsx",
+      "expected_source_pattern": "schema_aware_chunking_test_data",
+      "query": "What is the list price, billing cycle, and completed revenue for PROD-003 (RAG Search Engine Add-on) and PROD-009 (Architecture Implementation)?",
+      "expected_evidence_any": ["prod-003", "rag search engine", "3200", "3,200", "114720", "114,720", "prod-009", "6000", "6,000", "194100", "194,100"],
+      "min_evidence_matches": 3,
+      "reference_note": "Products sheet: PROD-003 ($3,200 Annual, $114,720 completed revenue), PROD-009 ($6,000 One-Time, $194,100 completed revenue)."
+    },
+    {
+      "id": "Q19",
+      "is_on_topic": false,
+      "category": "off_topic_near_domain",
+      "target_doc": null,
+      "expected_source_pattern": null,
+      "query": "How do you rotate Stripe webhook signing secrets and configure Apple Pay merchant certificates in Casamento?",
+      "expected_evidence_any": [],
+      "min_evidence_matches": 0,
+      "reference_note": "Near-domain trap: Casamento integrates Dragonpay and PayPal only; Stripe and Apple Pay are not in the corpus."
+    },
+    {
+      "id": "Q20",
+      "is_on_topic": false,
+      "category": "off_topic_near_domain",
+      "target_doc": null,
+      "expected_source_pattern": null,
+      "query": "What was the 2028 revenue forecast and annual churn rate for customer CUST-099 (Quantum Horizon Corp)?",
+      "expected_evidence_any": [],
+      "min_evidence_matches": 0,
+      "reference_note": "Near-domain trap: dataset only has CUST-001 through CUST-015 for 2026 with no 2028 forecast or churn rate."
+    },
+    {
+      "id": "Q21",
+      "is_on_topic": false,
+      "category": "off_topic_near_domain",
+      "target_doc": null,
+      "expected_source_pattern": null,
+      "query": "How does transformer-based solar irradiance forecasting optimize residential lithium battery dispatch in California microgrids?",
+      "expected_evidence_any": [],
+      "min_evidence_matches": 0,
+      "reference_note": "Near-domain trap: power-grid adjacent terminology, but the ingested paper is about Seattle City Light outage duration via RNNs."
+    },
+    {
+      "id": "Q22",
+      "is_on_topic": false,
+      "category": "off_topic_unrelated",
+      "target_doc": null,
+      "expected_source_pattern": null,
+      "query": "What is the ideal hydration percentage and bulk fermentation temperature for baking country sourdough bread?",
+      "expected_evidence_any": [],
+      "min_evidence_matches": 0,
+      "reference_note": "Completely unrelated culinary query; must be pruned to 0 surviving chunks."
+    },
+    {
+      "id": "Q23",
+      "is_on_topic": false,
+      "category": "off_topic_unrelated",
+      "target_doc": null,
+      "expected_source_pattern": null,
+      "query": "Which planets in the solar system have retrograde rotation and how long is a sidereal day on Venus?",
+      "expected_evidence_any": [],
+      "min_evidence_matches": 0,
+      "reference_note": "Completely unrelated astronomy query; must be pruned to 0 surviving chunks."
+    },
+    {
+      "id": "Q24",
+      "is_on_topic": false,
+      "category": "off_topic_unrelated",
+      "target_doc": null,
+      "expected_source_pattern": null,
+      "query": "Explain the offside rule in FIFA football and how VAR determines whether an attacking player interferes with play.",
+      "expected_evidence_any": [],
+      "min_evidence_matches": 0,
+      "reference_note": "Completely unrelated sports query; must be pruned to 0 surviving chunks."
+    }
+  ]
+}

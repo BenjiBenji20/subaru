@@ -1,0 +1,85 @@
+{
+  "dataset_name": "two_column_ingestion_factory_eval",
+  "description": "Evaluation dataset for Test Suite 3: verifying FactoryChunker routing (expected: docling_layout_only), reading order, section hierarchy, and downstream reranker calibration & pruning on Two-Column Section Hierarchy Document-1.pdf.",
+  "test_document_path": "C:\\Users\\imper\\Documents\\AI-ENG\\documents\\Two-Column Section Hierarchy Document-1.pdf",
+  "expected_routing": {
+    "file_type": "pdf",
+    "pdf_triage": "fast_chunking",
+    "is_multi_column_pdf": true,
+    "selected_chunker_attr": "docling_layout_only"
+  },
+  "expected_reading_order_markers": [
+    "Introduction to Column Segmentation",
+    "Bounding-Box Clustering",
+    "Cross-Column Continuity",
+    "Hierarchical Section Detection",
+    "Numbered Heading Conventions",
+    "Chunking Implications for Retrieval",
+    "Conclusion"
+  ],
+  "questions": [
+    {
+      "id": "TC01",
+      "is_on_topic": true,
+      "category": "left_column",
+      "query": "Why does a text extractor that sorts lines strictly by vertical coordinate fail on two-column documents?",
+      "expected_evidence_any": ["vertical", "central gutter", "merging", "left-column sentence"],
+      "min_evidence_matches": 2,
+      "reference_note": "Section 1 (left column): vertical sorting reads across the central gutter, merging the end of a left-column sentence with an unrelated right-column sentence."
+    },
+    {
+      "id": "TC02",
+      "is_on_topic": true,
+      "category": "left_column_sub",
+      "query": "How do layout-aware parsers separate left-column and right-column blocks, and what does cross-column continuity preserve?",
+      "expected_evidence_any": ["horizontal projection", "midpoint", "wrap onto the first line", "disconnected fragments"],
+      "min_evidence_matches": 2,
+      "reference_note": "Sections 1.1 & 1.2 (left column): horizontal projection profiles / learned object detectors cluster around page midpoint; continuity preserves wrapped sentences across column breaks."
+    },
+    {
+      "id": "TC03",
+      "is_on_topic": true,
+      "category": "right_column_sub",
+      "query": "In documents without embedded outline metadata, how must structural depth be inferred from headings?",
+      "expected_evidence_any": ["typography", "numbering patterns", "single integers", "dot-delimited", "2.1"],
+      "min_evidence_matches": 2,
+      "reference_note": "Section 2.1 (right column): inferred from typography and numbering patterns — top-level single integers, subsections dot-delimited (2.1, 2.2)."
+    },
+    {
+      "id": "TC04",
+      "is_on_topic": true,
+      "category": "right_column_sub",
+      "query": "What retrieval problem occurs when a parser jumps columns prematurely in a two-column document?",
+      "expected_evidence_any": ["jumps columns prematurely", "misattributed", "earlier left-column heading"],
+      "min_evidence_matches": 2,
+      "reference_note": "Section 2.2 (right column): right-column paragraphs may be misattributed to an earlier left-column heading."
+    },
+    {
+      "id": "TC05",
+      "is_on_topic": false,
+      "category": "off_topic_near_domain",
+      "query": "How does OCR deskewing process handwritten medical prescriptions and blurry QR barcodes?",
+      "expected_evidence_any": [],
+      "min_evidence_matches": 0,
+      "reference_note": "Near-domain PDF/OCR trap: benchmark document is clean text-only prose with no OCR, handwriting, or barcodes."
+    },
+    {
+      "id": "TC06",
+      "is_on_topic": false,
+      "category": "off_topic_unrelated",
+      "query": "What is the recommended engine oil viscosity and tire pressure for a 2024 Toyota Corolla hybrid?",
+      "expected_evidence_any": [],
+      "min_evidence_matches": 0,
+      "reference_note": "Completely unrelated automotive query; must be pruned to 0 surviving chunks."
+    },
+    {
+      "id": "TC07",
+      "is_on_topic": false,
+      "category": "off_topic_unrelated",
+      "query": "Summarize the diplomatic terms of the Peace of Westphalia that ended the Thirty Years' War in 1648.",
+      "expected_evidence_any": [],
+      "min_evidence_matches": 0,
+      "reference_note": "Completely unrelated history query; must be pruned to 0 surviving chunks."
+    }
+  ]
+}
