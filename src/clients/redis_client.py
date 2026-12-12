@@ -13,14 +13,11 @@ async def init_redis_client() -> None:
     if _redis_client is not None:
         await close_redis_connection()
 
-    password = (
-        settings.REDIS_KEY.get_secret_value()
-        if settings.REDIS_KEY else None
-    )
+    password = settings.get_secret(settings.REDIS_KEY)
 
     pool = ConnectionPool.from_url(
         url=settings.REDIS_URL,
-        password=password or None,
+        password=password,
         max_connections=20,
         decode_responses=True,
         socket_timeout=5.0,

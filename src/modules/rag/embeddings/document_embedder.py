@@ -1,7 +1,7 @@
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 
 from core.settings import settings
-from clients.embedder_client import embedder_model
+from clients.embedder_client import get_embedder_client
 from modules.rag.embeddings.schema import EmbeddedChunk
 from tenacity import retry, retry_if_exception_type, wait_random_exponential, stop_after_attempt
 from modules.rag.chunkings.schema import DocumentChunk
@@ -36,7 +36,7 @@ class DocumentEmbedder:
     )
     async def _embed(self, texts: list[str]) -> list[list[float]] | None:
         """Idempotency embedding."""
-        embeddings = await embedder_model.embeddings.create(
+        embeddings = await get_embedder_client().embeddings.create(
             input=texts,
             encoding_format="float",
             dimensions=self.dimensions,

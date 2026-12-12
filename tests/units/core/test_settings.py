@@ -3,6 +3,7 @@ import sys
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 
 # Ensure src is in sys.path for IDEs and test runners
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")))
@@ -88,3 +89,96 @@ def test_user_collection_name_rejects_blank_prefix(monkeypatch: pytest.MonkeyPat
     settings = Settings(_env_file=None, QDRANT_COLLECTION_PREFIX="   ")
     with pytest.raises(ValueError, match="QDRANT_COLLECTION_PREFIX"):
         settings.user_collection_name(uuid4())
+
+
+def test_secret_fields_default_to_none_not_placeholder(monkeypatch: pytest.MonkeyPatch):
+    for var in (
+        "LLM_API_KEY",
+        "VLM_API_KEY",
+        "EMBEDDING_MODEL_API_KEY",
+        "RERANKER_MODEL_API_KEY",
+        "QDRANT_API_KEY",
+        "S3_ACCESS_KEY",
+        "S3_SECRET_KEY",
+        "REDIS_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    s = Settings(_env_file=None)
+    assert s.LLM_API_KEY is None
+    assert s.VLM_API_KEY is None
+    assert s.EMBEDDING_MODEL_API_KEY is None
+    assert s.RERANKER_MODEL_API_KEY is None
+    assert s.QDRANT_API_KEY is None
+    assert s.S3_ACCESS_KEY is None
+    assert s.S3_SECRET_KEY is None
+    assert s.REDIS_KEY is None
+
+
+def test_empty_and_whitespace_secrets_and_optional_urls_normalize_to_none(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("LLM_API_KEY", "")
+    monkeypatch.setenv("VLM_API_KEY", "   ")
+    monkeypatch.setenv("EMBEDDING_MODEL_API_KEY", "")
+    monkeypatch.setenv("QDRANT_API_KEY", "")
+    monkeypatch.setenv("S3_ACCESS_KEY", "  ")
+    monkeypatch.setenv("S3_SECRET_KEY", "")
+    monkeypatch.setenv("S3_ENDPOINT_URL", "")
+    monkeypatch.setenv("VLM_PROVIDER_URL", "   ")
+    monkeypatch.setenv("REDIS_KEY", "")
+
+    s = Settings(_env_file=None)
+    assert s.LLM_API_KEY is None
+    assert s.VLM_API_KEY is None
+    assert s.EMBEDDING_MODEL_API_KEY is None
+    assert s.QDRANT_API_KEY is None
+    assert s.S3_ACCESS_KEY is None
+    assert s.S3_SECRET_KEY is None
+    assert s.S3_ENDPOINT_URL is None
+    assert s.VLM_PROVIDER_URL is None
+    assert s.REDIS_KEY is None
+
+    # Programmatic blank SecretStr also normalizes to None
+    s2 = Settings(_env_file=None, QDRANT_API_KEY=SecretStr(""), LLM_API_KEY=SecretStr("   "))
+    assert s2.QDRANT_API_KEY is None
+    assert s2.LLM_API_KEY is None
+    assert Settings.get_secret(SecretStr("  my-key  ")) == "my-key"
+    assert Settings.get_secret(SecretStr("   ")) is None
+    assert Settings.get_secret(None) is None
+
+
+def test_resolved_vlm_provider_inherits_or_isolates_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    for var in ("LLM_PROVIDER_URL", "LLM_API_KEY", "VLM_PROVIDER_URL", "VLM_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    # Shared provider: VLM inherits LLM URL and API key
+    shared = Settings(
+        _env_file=None,
+        LLM_PROVIDER_URL="https://openrouter.ai/api/v1",
+        LLM_API_KEY=SecretStr("sk-shared"),
+    )
+    assert shared.resolved_vlm_provider_url == "https://openrouter.ai/api/v1"
+    assert shared.resolved_vlm_api_key == "sk-shared"
+
+    # Mixed provider: separate VLM URL must NOT inherit/leak cloud LLM_API_KEY
+    mixed = Settings(
+        _env_file=None,
+        LLM_PROVIDER_URL="https://openrouter.ai/api/v1",
+        LLM_API_KEY=SecretStr("sk-cloud-only"),
+        VLM_PROVIDER_URL="http://localhost:11434/v1",
+        VLM_API_KEY=None,
+    )
+    assert mixed.resolved_vlm_provider_url == "http://localhost:11434/v1"
+    assert mixed.resolved_vlm_api_key is None
+
+    # Dedicated VLM key overrides LLM key even on the same provider
+    dedicated = Settings(
+        _env_file=None,
+        LLM_PROVIDER_URL="https://openrouter.ai/api/v1",
+        LLM_API_KEY=SecretStr("sk-llm"),
+        VLM_API_KEY=SecretStr("sk-vlm"),
+    )
+    assert dedicated.resolved_vlm_api_key == "sk-vlm"

@@ -6,11 +6,8 @@ _qdrant_client: AsyncQdrantClient = None
 async def init_qdrant_client():
     global _qdrant_client
     _qdrant_client = AsyncQdrantClient(
-        url=settings.QDRANT_CLUSTER_ENDPOINT,
-        api_key=(
-            settings.QDRANT_API_KEY.get_secret_value()
-            if settings.QDRANT_API_KEY else "no-api-key"
-        )
+        url=(settings.QDRANT_CLUSTER_ENDPOINT or "").strip() or None,
+        api_key=settings.get_secret(settings.QDRANT_API_KEY),
     )
 
 async def close_qdrant_connection():

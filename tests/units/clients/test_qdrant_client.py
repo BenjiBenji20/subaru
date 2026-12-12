@@ -130,13 +130,13 @@ class TestQdrantClientLifecycleAndConfig:
         await qdrant_module.close_qdrant_connection()
         client.close.assert_awaited_once()
 
-    async def test_edge_init_falls_back_to_placeholder_key_when_api_key_is_none(
+    async def test_edge_init_passes_none_api_key_when_unset_or_blank(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(qdrant_module, "_qdrant_client", None)
         monkeypatch.setattr(qdrant_module, "AsyncQdrantClient", FakeAsyncQdrantClient)
         monkeypatch.setattr(
-            settings, "QDRANT_CLUSTER_ENDPOINT", "https://cluster.qdrant.test:6333"
+            settings, "QDRANT_CLUSTER_ENDPOINT", "http://localhost:6333"
         )
         monkeypatch.setattr(settings, "QDRANT_API_KEY", None)
 
@@ -144,8 +144,13 @@ class TestQdrantClientLifecycleAndConfig:
         client = qdrant_module.qdrant_client()
 
         assert isinstance(client, FakeAsyncQdrantClient)
-        assert client.url == "https://cluster.qdrant.test:6333"
-        assert client.api_key == "no-api-key"
+        assert client.url == "http://localhost:6333"
+        assert client.api_key is None
+
+        # Blank SecretStr("") must also normalize to None (no bogus api-key header)
+        monkeypatch.setattr(settings, "QDRANT_API_KEY", SecretStr("   "))
+        await qdrant_module.init_qdrant_client()
+        assert qdrant_module.qdrant_client().api_key is None
 
     async def test_edge_init_with_none_endpoint_passes_none_without_network(
         self, monkeypatch: pytest.MonkeyPatch
@@ -160,7 +165,7 @@ class TestQdrantClientLifecycleAndConfig:
 
         assert isinstance(client, FakeAsyncQdrantClient)
         assert client.url is None
-        assert client.api_key == "no-api-key"
+        assert client.api_key is None
 
     async def test_edge_reinit_replaces_existing_singleton(
         self, monkeypatch: pytest.MonkeyPatch

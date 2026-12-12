@@ -47,8 +47,7 @@ def make_embed_response(vectors: list[list[float]], indices: list[int] | None = 
 
 @pytest.fixture
 def patched_embedder_model(mock_embedder_model: MagicMock, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    """Bind mock_embedder_model onto document_embedder's module-level import and disable retry sleep."""
-    monkeypatch.setattr(embedder_mod, "embedder_model", mock_embedder_model)
+    """Use mock_embedder_model via get_embedder_client() and disable retry sleep."""
     monkeypatch.setattr(DocumentEmbedder._embed.retry, "wait", wait_none())
     return mock_embedder_model
 

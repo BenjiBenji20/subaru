@@ -1,12 +1,16 @@
 import hashlib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import get_args, get_origin, get_type_hints
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
+from PIL import Image
 
-from modules.rag.chunkings.base import BaseChunker
+import modules.rag.chunkings.base as base_mod
+from modules.rag.chunkings.base import BaseChunker, ImageTask
 from modules.rag.chunkings.schema import DocumentChunk, DocumentMetadata
 
 
@@ -183,3 +187,90 @@ def test_extract_content_hash_priority_and_return_type():
         c.extract_content_hash(plain_node, {}, "hello")
         == hashlib.sha256(b"hello").hexdigest()
     )
+
+
+@pytest.mark.anyio
+async def test_describe_image_chunks_uses_create_vlm_client_and_closes_owned_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[SimpleNamespace] = []
+
+    def _fake_create_vlm_client() -> SimpleNamespace:
+        client = SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(
+                    create=AsyncMock(
+                        return_value=SimpleNamespace(
+                            choices=[
+                                SimpleNamespace(
+                                    message=SimpleNamespace(
+                                        content="Bar chart showing quarterly revenue growth."
+                                    )
+                                )
+                            ]
+                        )
+                    )
+                )
+            ),
+            close=AsyncMock(return_value=None),
+        )
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(base_mod, "create_vlm_client", _fake_create_vlm_client)
+
+    chunk = DocumentChunk(
+        id=uuid4(),
+        document_id=uuid4(),
+        type="image",
+        content="",
+        embed_text="",
+        metadata=DocumentMetadata(source="report.pdf", path="Revenue"),
+    )
+    img = Image.new("RGB", (200, 150), color=(40, 100, 200))
+    task = ImageTask(chunk=chunk, image=img)
+
+    chunker = ConcreteChunker()
+    results = await chunker.describe_image_chunks([task])
+
+    assert len(created) == 1
+    assert len(results) == 1
+    assert results[0][0].content == "Bar chart showing quarterly revenue growth."
+    created[0].close.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_describe_image_chunks_does_not_close_injected_vlm_client() -> None:
+    injected = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(
+                create=AsyncMock(
+                    return_value=SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                message=SimpleNamespace(content="Injected VLM description.")
+                            )
+                        ]
+                    )
+                )
+            )
+        ),
+        close=AsyncMock(return_value=None),
+    )
+
+    chunk = DocumentChunk(
+        id=uuid4(),
+        document_id=uuid4(),
+        type="image",
+        content="",
+        embed_text="",
+        metadata=DocumentMetadata(source="report.pdf"),
+    )
+    img = Image.new("RGB", (200, 150), color=(40, 100, 200))
+    chunker = ConcreteChunker()
+
+    results = await chunker.describe_image_chunks([ImageTask(chunk=chunk, image=img)], vlm_client=injected)
+
+    assert len(results) == 1
+    assert results[0][0].content == "Injected VLM description."
+    injected.close.assert_not_awaited()

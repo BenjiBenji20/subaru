@@ -182,7 +182,7 @@ class TestS3ClientLifecycleAndConfig:
         await s3_module.close_s3_connection()
         fake_ctx.__aexit__.assert_awaited_once_with(None, None, None)
 
-    async def test_edge_init_passes_none_endpoint_and_fallback_keys_when_unset(
+    async def test_edge_init_passes_none_endpoint_and_none_credentials_for_iam_chain(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fake_client = MagicMock()
@@ -195,14 +195,14 @@ class TestS3ClientLifecycleAndConfig:
         monkeypatch.setattr(s3_module.aioboto3, "Session", lambda: fake_session)
         monkeypatch.setattr(settings, "S3_ENDPOINT_URL", "")
         monkeypatch.setattr(settings, "S3_ACCESS_KEY", None)
-        monkeypatch.setattr(settings, "S3_SECRET_KEY", None)
+        monkeypatch.setattr(settings, "S3_SECRET_KEY", SecretStr(""))
 
         await s3_module.init_s3_client()
 
         _, kwargs = fake_session.calls[0]
         assert kwargs["endpoint_url"] is None
-        assert kwargs["aws_access_key_id"] == "provide-access-key"
-        assert kwargs["aws_secret_access_key"] == "provide-secret-key"
+        assert kwargs["aws_access_key_id"] is None
+        assert kwargs["aws_secret_access_key"] is None
 
         await s3_module.close_s3_connection()
 

@@ -49,6 +49,12 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "init_duckdb_client", record("init_duckdb")
         )
+        monkeypatch.setattr(
+            main_module, "init_model_clients", record("init_models")
+        )
+        monkeypatch.setattr(
+            main_module, "init_embedder_client", record("init_embedder")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
             main_module, "close_qdrant_connection", record("close_qdrant")
@@ -91,6 +97,8 @@ class TestAppLifespan:
                 "calibrate_reranker",
                 "init_redis",
                 "init_duckdb",
+                "init_models",
+                "init_embedder",
                 "mcp_lifespan_enter",
             ]
 
@@ -102,6 +110,8 @@ class TestAppLifespan:
             "calibrate_reranker",
             "init_redis",
             "init_duckdb",
+            "init_models",
+            "init_embedder",
             "mcp_lifespan_enter",
             "mcp_lifespan_exit",
             "close_s3",
@@ -238,6 +248,12 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "init_duckdb_client", record("init_duckdb")
         )
+        monkeypatch.setattr(
+            main_module, "init_model_clients", record("init_models")
+        )
+        monkeypatch.setattr(
+            main_module, "init_embedder_client", record("init_embedder")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
             main_module, "close_qdrant_connection", fail_qdrant_close
@@ -282,6 +298,8 @@ class TestAppLifespan:
             "calibrate_reranker",
             "init_redis",
             "init_duckdb",
+            "init_models",
+            "init_embedder",
             "mcp_lifespan_enter",
             "mcp_lifespan_exit",
             "close_s3",

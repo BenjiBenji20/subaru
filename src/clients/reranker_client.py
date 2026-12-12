@@ -1,3 +1,5 @@
+from typing import Any
+
 import httpx
 from litellm import RerankResponse, arerank
 
@@ -35,21 +37,20 @@ async def reranker_client(
     timeout: float = 30.0,
 ) -> RerankResponse:
     try:
-        return await arerank(
-            model=settings.RERANKER_MODEL_MODEL_NAME,
-            custom_llm_provider=settings.RERANKER_PROVIDER,
-            api_base=settings.RERANKER_MODEL_PROVIDER_URL,
-            api_key=(
-                settings.RERANKER_MODEL_API_KEY.get_secret_value()
-                if settings.RERANKER_MODEL_API_KEY
-                else "provide-secret-key"
-            ),
-            query=query,
-            documents=documents,
-            top_n=top_k,
-            return_documents=False,
-            timeout=timeout,
-        )
+        api_key = settings.get_secret(settings.RERANKER_MODEL_API_KEY)
+        kwargs: dict[str, Any] = {
+            "model": settings.RERANKER_MODEL_MODEL_NAME,
+            "custom_llm_provider": settings.RERANKER_PROVIDER,
+            "api_base": settings.RERANKER_MODEL_PROVIDER_URL,
+            "query": query,
+            "documents": documents,
+            "top_n": top_k,
+            "return_documents": False,
+            "timeout": timeout,
+        }
+        if api_key is not None:
+            kwargs["api_key"] = api_key
+        return await arerank(**kwargs)
     except Exception as exc:
         if _is_transient_reranker_error(exc):
             raise RerankerTransientError(str(exc)) from exc

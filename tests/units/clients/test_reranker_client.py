@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 import clients.reranker_client as rc_mod
 from clients.reranker_client import (
@@ -47,6 +48,21 @@ class TestRerankerClient:
         assert kwargs["top_n"] == 3
         assert kwargs["return_documents"] is False
         assert kwargs["timeout"] == 30.0
+
+    async def test_omits_api_key_when_unset_or_blank_and_forwards_when_set(
+        self, mock_arerank: AsyncMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "RERANKER_MODEL_API_KEY", None)
+        await reranker_client(query="test", documents=["doc 1"])
+        assert "api_key" not in mock_arerank.await_args.kwargs
+
+        monkeypatch.setattr(settings, "RERANKER_MODEL_API_KEY", SecretStr("   "))
+        await reranker_client(query="test", documents=["doc 1"])
+        assert "api_key" not in mock_arerank.await_args.kwargs
+
+        monkeypatch.setattr(settings, "RERANKER_MODEL_API_KEY", SecretStr("rerank-secret"))
+        await reranker_client(query="test", documents=["doc 1"])
+        assert mock_arerank.await_args.kwargs["api_key"] == "rerank-secret"
 
     @pytest.mark.parametrize(
         "exc",

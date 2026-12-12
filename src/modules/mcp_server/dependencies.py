@@ -211,4 +211,4 @@ def get_document_reranker() -> "_AsyncValueContext[DocumentReranker]":
 
 def get_vlm_client() -> _AsyncValueContext[AsyncOpenAI]:
     """Shared OpenAI-compatible async client used for VLM image inspection."""
-    return _AsyncValueContext(openai_client_module.model_client)
+    return _AsyncValueContext(openai_client_module.get_vlm_client())

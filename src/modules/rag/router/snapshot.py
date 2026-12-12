@@ -16,7 +16,7 @@ from tenacity import (
     wait_random_exponential,
 )
 
-from clients.openai_client import model_client
+from clients.openai_client import get_llm_client
 from core.settings import settings
 from modules.rag.router.schema import SnapshotRequest, SnapshotResponse
 
@@ -45,7 +45,7 @@ class SnapshotRouter:
         timeout: float = 15.0,
         client: AsyncOpenAI | None = None,
     ):
-        self.client = client or model_client
+        self.client = client if client is not None else get_llm_client()
         self.model_name = model_name
         self.temperature = temperature
         self.max_tokens = max_tokens

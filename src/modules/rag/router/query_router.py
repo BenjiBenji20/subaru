@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 from core.settings import settings
 from openai import AsyncOpenAI
-from clients.openai_client import model_client
+from clients.openai_client import get_llm_client
 
 logger = logging.getLogger(__name__)
 
@@ -25,18 +25,11 @@ GREETINGS_SET: set[str] = load_greetings(_PROJECT_ROOT / "public" / "greetings.t
 class QueryRouter:
     def __init__(
         self,
-        model_name: str = settings.MAIN_LLM_MODEL_NAME,
-        client: AsyncOpenAI | None = model_client
+        model_name: str | None = None,
+        client: AsyncOpenAI | None = None,
     ):
-        self.client = client if client else (
-            AsyncOpenAI(
-                base_url=settings.LLM_PROVIDER_URL,
-                api_key=(
-                    settings.LLM_API_KEY.get_secret_value()
-                    if settings.LLM_API_KEY else "no-api-key"
-                )
-            )
-        )
+        self.model_name = model_name or settings.MAIN_LLM_MODEL_NAME
+        self.client = client if client is not None else get_llm_client()
     
     def _normalize_text(self, text: str) -> str:
         stripped = _PUNCT_STRIP_RE.sub("", text.strip().lower())

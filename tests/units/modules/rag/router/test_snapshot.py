@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from tenacity import wait_none
 
 import modules.rag.router.snapshot as snapshot_mod
+from modules.rag.router.query_router import QueryRouter
 from modules.rag.router.schema import PipelineRoute, SnapshotRequest, SnapshotResponse
 from modules.rag.router.snapshot import _BASE_INSTRUCTION, _FALLBACK_REPLY, SnapshotRouter
 
@@ -82,11 +83,17 @@ class TestSnapshotSchemas:
 @pytest.mark.anyio
 class TestSnapshotRouter:
     def test_default_constructor_reuses_shared_model_client_and_valid_temperature(
-        self,
+        self, mock_model_client
     ) -> None:
         router = SnapshotRouter()
-        assert router.client is snapshot_mod.model_client
+        assert router.client is mock_model_client
         assert 0.0 <= router.temperature <= 2.0
+
+    def test_query_router_reuses_shared_llm_client_without_duplication(
+        self, mock_model_client
+    ) -> None:
+        qr = QueryRouter()
+        assert qr.client is mock_model_client
 
     async def test_happy_turn_one_without_history_omits_history_block(
         self,

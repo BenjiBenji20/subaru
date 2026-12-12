@@ -8,8 +8,8 @@ from fastapi import FastAPI
 
 # import clients
 from clients.duckdb_client import close_duckdb_connection, init_duckdb_client
-from clients.embedder_client import close_embedder_connection
-from clients.openai_client import close_model_connection
+from clients.embedder_client import close_embedder_connection, init_embedder_client
+from clients.openai_client import close_model_connection, init_model_clients
 from clients.postgres_client import (
     close_postgres_connection,
     init_postgres_client,
@@ -90,6 +90,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
             await init_duckdb_client()
             logger.info(" Startup -> DuckDB initialized successfully.")
+
+            await init_model_clients()
+            logger.info(" Startup -> LLM/VLM clients initialized successfully.")
+
+            await init_embedder_client()
+            logger.info(" Startup -> Embedder client initialized successfully.")
         
         except Exception:
             logger.exception("Failed during application startup.")

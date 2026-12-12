@@ -1,4 +1,3 @@
-import importlib
 from unittest.mock import MagicMock
 
 import pytest
@@ -6,6 +5,13 @@ from openai import AsyncOpenAI, OpenAIError
 from pydantic import SecretStr
 
 import clients.embedder_client as embedder_module
+from clients.embedder_client import (
+    close_embedder_connection,
+    create_embedder_client,
+    get_embedder_client,
+    init_embedder_client,
+)
+from clients.openai_client import LOCAL_NO_AUTH_API_KEY
 from core.settings import settings
 
 
@@ -20,11 +26,12 @@ class TestMockedEmbedderClient:
         self, mock_embedder_model: MagicMock
     ) -> None:
         assert embedder_module.embedder_model is mock_embedder_model
+        assert get_embedder_client() is mock_embedder_model
 
     async def test_happy_default_embedding_creation(
         self, mock_embedder_model: MagicMock
     ) -> None:
-        response = await embedder_module.embedder_model.embeddings.create(
+        response = await get_embedder_client().embeddings.create(
             model=settings.EMBEDDING_MODEL_NAME,
             input="Hybrid RAG chunk text",
         )
@@ -46,7 +53,7 @@ class TestMockedEmbedderClient:
         mock_embedder_model.embeddings.create.return_value = batch_response
 
         inputs = ["first chunk", "second chunk"]
-        response = await embedder_module.embedder_model.embeddings.create(
+        response = await get_embedder_client().embeddings.create(
             model=settings.EMBEDDING_MODEL_NAME,
             input=inputs,
         )
@@ -65,7 +72,7 @@ class TestMockedEmbedderClient:
         )
 
         with pytest.raises(OpenAIError, match="Embedding provider unavailable"):
-            await embedder_module.embedder_model.embeddings.create(
+            await get_embedder_client().embeddings.create(
                 model=settings.EMBEDDING_MODEL_NAME,
                 input="Trigger failure",
             )
@@ -82,58 +89,71 @@ class TestEmbedderClientConfig:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            settings, "EMBEDDING_MODEL_PROVIDER_URL", "https://embed.example.test/v1"
+            settings, "EMBEDDING_MODEL_PROVIDER_URL", "https://openrouter.ai/api/v1"
         )
         monkeypatch.setattr(
             settings, "EMBEDDING_MODEL_API_KEY", SecretStr("embed-secret-key")
         )
+        monkeypatch.setattr(settings, "EMBEDDING_AUTH_REQUIRED", None)
 
-        reloaded = None
         try:
-            reloaded = importlib.reload(embedder_module)
-            assert isinstance(reloaded.embedder_model, AsyncOpenAI)
-            assert (
-                str(reloaded.embedder_model.base_url).rstrip("/")
-                == "https://embed.example.test/v1"
-            )
-            assert reloaded.embedder_model.api_key == "embed-secret-key"
+            await init_embedder_client()
+            client = get_embedder_client()
+            assert isinstance(client, AsyncOpenAI)
+            assert str(client.base_url).rstrip("/") == "https://openrouter.ai/api/v1"
+            assert client.api_key == "embed-secret-key"
         finally:
-            if reloaded is not None:
-                await reloaded.embedder_model.close()
-            monkeypatch.undo()
-            importlib.reload(embedder_module)
+            await close_embedder_connection()
+            assert embedder_module.embedder_model is None
 
-    async def test_edge_falls_back_to_placeholder_key_when_api_key_is_none(
+    async def test_edge_local_endpoint_uses_sentinel_when_api_key_is_none(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.setattr(
+            settings, "EMBEDDING_MODEL_PROVIDER_URL", "http://localhost:11434/v1"
+        )
         monkeypatch.setattr(settings, "EMBEDDING_MODEL_API_KEY", None)
+        monkeypatch.setattr(settings, "EMBEDDING_AUTH_REQUIRED", None)
 
-        reloaded = None
         try:
-            reloaded = importlib.reload(embedder_module)
-            assert isinstance(reloaded.embedder_model, AsyncOpenAI)
-            assert reloaded.embedder_model.api_key == "no-api-key"
+            await init_embedder_client()
+            client = get_embedder_client()
+            assert isinstance(client, AsyncOpenAI)
+            assert client.api_key == LOCAL_NO_AUTH_API_KEY
         finally:
-            if reloaded is not None:
-                await reloaded.embedder_model.close()
-            monkeypatch.undo()
-            importlib.reload(embedder_module)
+            await close_embedder_connection()
+
+    async def test_sad_cloud_endpoint_without_api_key_fails_fast(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.setattr(
+            settings, "EMBEDDING_MODEL_PROVIDER_URL", "https://openrouter.ai/api/v1"
+        )
+        monkeypatch.setattr(settings, "EMBEDDING_MODEL_API_KEY", None)
+        monkeypatch.setattr(settings, "EMBEDDING_AUTH_REQUIRED", None)
+        monkeypatch.setattr(embedder_module, "embedder_model", None)
+
+        with pytest.raises(ValueError, match="EMBEDDING_MODEL_API_KEY is required"):
+            await init_embedder_client()
+
+        assert embedder_module.embedder_model is None
 
     async def test_edge_does_not_leak_llm_api_key_into_embedder(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         monkeypatch.setattr(settings, "LLM_API_KEY", SecretStr("llm-only-secret"))
+        monkeypatch.setattr(
+            settings, "EMBEDDING_MODEL_PROVIDER_URL", "http://localhost:11434/v1"
+        )
         monkeypatch.setattr(settings, "EMBEDDING_MODEL_API_KEY", None)
+        monkeypatch.setattr(settings, "EMBEDDING_AUTH_REQUIRED", None)
 
-        reloaded = None
+        client = create_embedder_client()
         try:
-            reloaded = importlib.reload(embedder_module)
-            assert isinstance(reloaded.embedder_model, AsyncOpenAI)
-            assert reloaded.embedder_model.api_key == "no-api-key"
+            assert isinstance(client, AsyncOpenAI)
+            assert client.api_key == LOCAL_NO_AUTH_API_KEY
         finally:
-            if reloaded is not None:
-                await reloaded.embedder_model.close()
-            monkeypatch.undo()
-            importlib.reload(embedder_module)
+            await client.close()
