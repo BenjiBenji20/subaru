@@ -19,6 +19,9 @@ from openpyxl.chartsheet.chartsheet import Chartsheet
 from openpyxl.worksheet.worksheet import Worksheet
 from PIL import Image, UnidentifiedImageError
 
+from clients.duckdb_client import duckdb_client, duckdb_write_cursor
+from core.settings import settings
+from database.s3_service import S3StorageService
 from modules.rag.chunkings.base import BaseChunker, ImageTask
 from modules.rag.chunkings.schema import (
     AssetMetadata,
@@ -828,64 +831,120 @@ class TabularChunker(BaseChunker):
         if self.duckdb_path is None:
             return {}
 
-        self.duckdb_path.parent.mkdir(parents=True, exist_ok=True)
         short_hash = re.sub(r"[^a-z0-9]", "", file_hash.lower())[:12]
         persisted: dict[str, _PersistedDuckDBTable] = {}
-        con = duckdb.connect(str(self.duckdb_path))
-        try:
-            for blk in table_blocks:
-                if blk.df is None or blk.df.empty:
-                    continue
+        prepared_tables: list[
+            tuple[DetectedBlock, str, pd.DataFrame, list[dict[str, Any]], dict[str, str]]
+        ] = []
 
-                base_name = (
-                    source_slug
-                    if blk.table_name == source_slug
-                    else f"{source_slug}__{blk.table_name}"
-                )
-                if short_hash:
-                    sql_table = f"{base_name[:240]}__{short_hash}"
+        for blk in table_blocks:
+            if blk.df is None or blk.df.empty:
+                continue
+
+            base_name = (
+                source_slug
+                if blk.table_name == source_slug
+                else f"{source_slug}__{blk.table_name}"
+            )
+            if short_hash:
+                sql_table = f"{base_name[:240]}__{short_hash}"
+            else:
+                sql_table = base_name[:255]
+
+            clean_df = blk.df.copy()
+            orig_cols = [str(c) for c in clean_df.columns]
+            # Deduplicate columns after slugifying so DuckDB never sees duplicate names
+            seen_sql_cols: dict[str, int] = {}
+            sql_cols: list[str] = []
+            for c in orig_cols:
+                col_slug = self._slugify(c, fallback="col")
+                if col_slug in seen_sql_cols:
+                    seen_sql_cols[col_slug] += 1
+                    sql_cols.append(f"{col_slug}_{seen_sql_cols[col_slug]}")
                 else:
-                    sql_table = base_name[:255]
+                    seen_sql_cols[col_slug] = 0
+                    sql_cols.append(col_slug)
+            clean_df.columns = sql_cols
 
-                clean_df = blk.df.copy()
-                orig_cols = [str(c) for c in clean_df.columns]
-                # Deduplicate columns after slugifying so DuckDB never sees duplicate names
-                seen_sql_cols: dict[str, int] = {}
-                sql_cols: list[str] = []
-                for c in orig_cols:
-                    col_slug = self._slugify(c, fallback="col")
-                    if col_slug in seen_sql_cols:
-                        seen_sql_cols[col_slug] += 1
-                        sql_cols.append(f"{col_slug}_{seen_sql_cols[col_slug]}")
-                    else:
-                        seen_sql_cols[col_slug] = 0
-                        sql_cols.append(col_slug)
-                clean_df.columns = sql_cols
+            col_name_map = dict(zip(orig_cols, sql_cols))
+            columns_schema = [
+                {
+                    "name": col_slug,
+                    "original_name": orig_col,
+                    "dtype": str(clean_df[col_slug].dtype),
+                    "nullable": bool(clean_df[col_slug].isna().any()),
+                }
+                for orig_col, col_slug in zip(orig_cols, sql_cols)
+            ]
+            prepared_tables.append(
+                (blk, sql_table, clean_df, columns_schema, col_name_map)
+            )
 
-                col_name_map = dict(zip(orig_cols, sql_cols))
-                columns_schema = [
-                    {
-                        "name": col_slug,
-                        "original_name": orig_col,
-                        "dtype": str(clean_df[col_slug].dtype),
-                        "nullable": bool(clean_df[col_slug].isna().any()),
-                    }
-                    for orig_col, col_slug in zip(orig_cols, sql_cols)
-                ]
+        if not prepared_tables:
+            return {}
 
-                safe_table = sql_table.replace('"', '""')
-                con.register("_tmp_df", clean_df)
-                con.execute(f'CREATE OR REPLACE TABLE "{safe_table}" AS SELECT * FROM _tmp_df')
-                con.unregister("_tmp_df")
+        if settings.DUCKDB_BACKEND == "s3_parquet":
+            s3 = S3StorageService()
+            prefix = settings.DUCKDB_S3_PARQUET_PREFIX.strip().strip("/") or "rag/tabular"
+            for blk, sql_table, clean_df, columns_schema, col_name_map in prepared_tables:
+                parquet_bytes = self._export_df_to_parquet_bytes(clean_df)
+                object_key = f"{prefix}/{sql_table}.parquet"
+                s3_uri = self.run_async(
+                    s3.upload_bytes(
+                        object_key=object_key,
+                        data=parquet_bytes,
+                        content_type="application/vnd.apache.parquet",
+                    )
+                )
+                if duckdb_client() is not None:
+                    safe_table = sql_table.replace('"', '""')
+                    safe_uri = s3_uri.replace("'", "''")
+                    with duckdb_write_cursor() as con:
+                        con.execute(
+                            f'CREATE OR REPLACE VIEW "{safe_table}" AS '
+                            f"SELECT * FROM read_parquet('{safe_uri}')"
+                        )
                 persisted[blk.table_name] = _PersistedDuckDBTable(
-                    asset_key=f"duckdb://{self.duckdb_path.as_posix()}#{sql_table}",
+                    asset_key=f"{s3_uri}#{sql_table}",
                     sql_table=sql_table,
                     columns_schema=columns_schema,
                     col_name_map=col_name_map,
                 )
-        finally:
-            con.close()
+            return persisted
+
+        with duckdb_write_cursor(self.duckdb_path) as con:
+            for blk, sql_table, clean_df, columns_schema, col_name_map in prepared_tables:
+                safe_table = sql_table.replace('"', '""')
+                con.register("_tmp_df", clean_df)
+                try:
+                    con.execute(
+                        f'CREATE OR REPLACE TABLE "{safe_table}" AS SELECT * FROM _tmp_df'
+                    )
+                finally:
+                    con.unregister("_tmp_df")
+                persisted[blk.table_name] = _PersistedDuckDBTable(
+                    asset_key=f"duckdb://default#{sql_table}",
+                    sql_table=sql_table,
+                    columns_schema=columns_schema,
+                    col_name_map=col_name_map,
+                )
         return persisted
+
+    @staticmethod
+    def _export_df_to_parquet_bytes(df: pd.DataFrame) -> bytes:
+        """Serialize a DataFrame into Parquet bytes using an isolated in-memory DuckDB instance."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            pq_path = Path(tmp_dir) / "table.parquet"
+            escaped_path = pq_path.as_posix().replace("'", "''")
+            mem_con = duckdb.connect(":memory:")
+            try:
+                mem_con.register("_pq_df", df)
+                mem_con.execute(
+                    f"COPY _pq_df TO '{escaped_path}' (FORMAT PARQUET)"
+                )
+            finally:
+                mem_con.close()
+            return pq_path.read_bytes()
 
     # ------------------------------------------------------------------
     # Stage 4: Schema-Aware Chunking & Token-Capped Emission

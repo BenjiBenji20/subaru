@@ -22,6 +22,10 @@ def create_test_app():
     async def health():
         return {"status": "healthy"}
 
+    @app.get("/ready")
+    async def ready():
+        return {"status": "ready"}
+
     @app.post("/api/public/auth/registration")
     async def public_route():
         return {"message": "public ok"}
@@ -61,9 +65,41 @@ async def test_jwt_validator_public_route_bypass():
         assert res1.status_code == 200
         assert res1.json()["status"] == "healthy"
 
+        res_ready = await client.get("/ready")
+        assert res_ready.status_code == 200
+        assert res_ready.json()["status"] == "ready"
+
         res2 = await client.post("/api/public/auth/registration")
         assert res2.status_code == 200
         assert res2.json()["message"] == "public ok"
+
+
+@pytest.mark.asyncio
+async def test_jwt_validator_filters_none_docs_urls_and_respects_disable_flag(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(settings, "API_DOCS_URL", None)
+    monkeypatch.setattr(settings, "API_REDOC_URL", None)
+    monkeypatch.setattr(settings, "OPENAPI_URL", None)
+    middleware = JWTValidator(app=FastAPI())
+    assert None not in middleware.public_excluded_paths
+    assert "/ready" in middleware.public_excluded_paths
+    assert "/health" in middleware.public_excluded_paths
+
+    # When ENABLE_AUTH_MIDDLEWARE=False, private routes bypass JWT validation
+    monkeypatch.setattr(settings, "ENABLE_AUTH_MIDDLEWARE", False)
+    app = FastAPI()
+    app.add_middleware(JWTValidator)
+
+    @app.get("/api/private/ping")
+    async def ping():
+        return {"pong": True}
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.get("/api/private/ping")
+        assert res.status_code == 200
+        assert res.json() == {"pong": True}
 
 
 @pytest.mark.asyncio

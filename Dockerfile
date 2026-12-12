@@ -29,17 +29,26 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # =======================================================
 FROM python:3.13-slim AS runtime
 
+ARG PRELOAD_MODELS=false
+
 WORKDIR /app
 
-# Create a non-root user and a mount point for read-only target repositories (-v /repo:/workspace:ro)
+# Create a non-root user, data/cache directories, and a mount point for read-only workspaces
 RUN groupadd --system appgroup \
     && useradd --system --gid appgroup --create-home appuser \
-    && mkdir -p /workspace /app/data \
-    && chown appuser:appgroup /app /app/data /workspace
+    && mkdir -p \
+        /workspace \
+        /app/data \
+        /app/.cache/huggingface \
+        /app/.cache/fastembed \
+        /app/.cache/tiktoken \
+        /app/.cache/docling \
+    && chown -R appuser:appgroup /app /workspace
 
-# Copy only the built virtualenv, application source, migrations, and entrypoint (never host .venv or .env)
+# Copy built virtualenv, application source, static public assets, migrations, and entrypoint
 COPY --from=builder --chown=appuser:appgroup /app/.venv /app/.venv
 COPY --from=builder --chown=appuser:appgroup /app/src /app/src
+COPY --chown=appuser:appgroup public/ ./public/
 COPY --chown=appuser:appgroup alembic/ ./alembic/
 COPY --chown=appuser:appgroup alembic.ini entrypoint.sh ./
 
@@ -50,10 +59,26 @@ RUN sed -i 's/\r$//' /app/entrypoint.sh \
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH="/app/src" \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOST="0.0.0.0" \
+    PORT="8000" \
+    WORKERS="1" \
+    RUN_MIGRATIONS_ON_START="true" \
+    HF_HOME="/app/.cache/huggingface" \
+    FASTEMBED_CACHE_PATH="/app/.cache/fastembed" \
+    TIKTOKEN_CACHE_DIR="/app/.cache/tiktoken" \
+    DOCLING_ARTIFACTS_PATH="/app/.cache/docling"
 
 USER appuser
 
+# Optional air-gapped build hook: bake tiktoken + FastEmbed BM25 caches into the image
+RUN if [ "$PRELOAD_MODELS" = "true" ]; then \
+        python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); from fastembed.sparse.sparse_text_embedding import SparseTextEmbedding; SparseTextEmbedding(model_name='Qdrant/bm25', cache_dir='/app/.cache/fastembed')"; \
+    fi
+
 EXPOSE 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+    CMD python -c "import os, urllib.request; port = os.getenv('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3)"
 
 ENTRYPOINT ["/app/entrypoint.sh"]

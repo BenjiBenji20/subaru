@@ -23,11 +23,19 @@ class JWTValidator(BaseHTTPMiddleware):
     def __init__(self, app):
         super().__init__(app)
         self.cache_utils = MaintainCacheKeyUtils()
+        configured_docs = {
+            path
+            for path in (
+                settings.API_DOCS_URL,
+                settings.API_REDOC_URL,
+                settings.OPENAPI_URL,
+            )
+            if path
+        }
         self.public_excluded_paths = {
-            settings.API_DOCS_URL,
-            settings.API_REDOC_URL,
-            settings.OPENAPI_URL,
+            *configured_docs,
             "/health",
+            "/ready",
             "/docs",
             "/redoc",
             "/openapi.json",
@@ -42,6 +50,9 @@ class JWTValidator(BaseHTTPMiddleware):
         return JSONResponse(status_code=status_code, content=content)
 
     async def dispatch(self, request: Request, call_next):
+        if not settings.ENABLE_AUTH_MIDDLEWARE:
+            return await call_next(request)
+
         req_path = request.url.path
 
         # ----------------------------------------------------------------------

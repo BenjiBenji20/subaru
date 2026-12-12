@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    profiles: ["local-infra"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -21,6 +22,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    profiles: ["local-infra"]
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
@@ -37,6 +39,7 @@ services:
 
   qdrant:
     image: qdrant/qdrant:latest
+    profiles: ["local-infra"]
     restart: unless-stopped
     ports:
       - "${QDRANT_PORT:-6333}:6333"
@@ -54,6 +57,7 @@ services:
 
   minio:
     image: minio/minio:latest
+    profiles: ["local-infra"]
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -75,6 +79,7 @@ services:
 
   minio-init:
     image: minio/mc:latest
+    profiles: ["local-infra"]
     restart: "no"
     depends_on:
       minio:
@@ -88,6 +93,17 @@ services:
     networks:
       - p6_network
 
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-models"]
+    restart: unless-stopped
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - p6_ollama_data:/root/.ollama
+    networks:
+      - p6_network
+
   api:
     build:
       context: .
@@ -97,21 +113,22 @@ services:
     env_file:
       - .env
     environment:
-      # Override host-side localhost/cloud URLs from .env for Docker container networking
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_dev}
-      TEST_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_TEST_DB:-app_test}
-      REDIS_URL: redis://redis:6379/0
-      TEST_REDIS_URL: redis://redis:6379/1
-      REDIS_KEY: ""
-      QDRANT_CLUSTER_ENDPOINT: http://qdrant:6333
-      QDRANT_API_KEY: ""
-      S3_ENDPOINT_URL: http://minio:9000
+      # Respect .env / shell overrides for cloud or mixed setups while defaulting to local-infra containers
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_dev}}
+      TEST_DATABASE_URL: ${TEST_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_TEST_DB:-app_test}}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      TEST_REDIS_URL: ${TEST_REDIS_URL:-redis://redis:6379/1}
+      REDIS_KEY: ${REDIS_KEY:-}
+      QDRANT_CLUSTER_ENDPOINT: ${QDRANT_CLUSTER_ENDPOINT:-http://qdrant:6333}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
       S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:${MINIO_API_PORT:-9000}}
-      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
-      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-minioadmin}}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-minioadmin}}
       S3_BUCKET_NAME: ${S3_BUCKET_NAME:-project-storage}
       S3_REGION: ${S3_REGION:-local}
-      DUCKDB_NAME: /app/data/tabular_store.duckdb
+      DUCKDB_NAME: ${DUCKDB_NAME:-/app/data/tabular_store.duckdb}
+      RUN_MIGRATIONS_ON_START: ${RUN_MIGRATIONS_ON_START:-true}
     volumes:
       - p6_duckdb_data:/app/data
     ports:
@@ -119,21 +136,26 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
       redis:
         condition: service_healthy
+        required: false
       qdrant:
         condition: service_healthy
+        required: false
       minio:
         condition: service_healthy
+        required: false
       minio-init:
         condition: service_completed_successfully
+        required: false
     healthcheck:
       test:
         [
           "CMD",
           "python",
           "-c",
-          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)",
+          "import os, urllib.request; port = os.getenv('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3)",
         ]
       interval: 15s
       timeout: 5s
@@ -149,15 +171,16 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_dev}
-      TEST_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_TEST_DB:-app_test}
-      REDIS_URL: redis://redis:6379/0
-      TEST_REDIS_URL: redis://redis:6379/1
-      REDIS_KEY: ""
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_dev}}
+      TEST_DATABASE_URL: ${TEST_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_TEST_DB:-app_test}}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      TEST_REDIS_URL: ${TEST_REDIS_URL:-redis://redis:6379/1}
+      REDIS_KEY: ${REDIS_KEY:-}
     entrypoint: ["python", "alembic/seeds/run_seeds.py", "--type", "system"]
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
     networks:
       - p6_network
 
@@ -167,6 +190,7 @@ volumes:
   p6_qdrant_data:
   p6_minio_data:
   p6_duckdb_data:
+  p6_ollama_data:
 
 networks:
   p6_network:

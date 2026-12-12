@@ -11,7 +11,7 @@ from alembic import context
 # Ensure src is in sys.path so clean imports work seamlessly
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
 
-from core.settings import settings
+from core.settings import parse_sync_database_url, settings
 from base.postgres_base import Base
 
 # Import all module models so Base.metadata is fully populated for autogenerate
@@ -45,15 +45,7 @@ elif env_name == "test" and test_url:
 else:
     db_url = default_url or ""
 
-if "?schema=" in db_url:
-    db_url = db_url.split("?schema=")[0]
-
-if db_url.startswith("postgresql+asyncpg://"):
-    db_url = db_url.replace("postgresql+asyncpg://", "postgresql+psycopg://", 1)
-elif db_url.startswith("postgresql://"):
-    db_url = db_url.replace("postgresql://", "postgresql+psycopg://", 1)
-elif db_url.startswith("postgres://"):
-    db_url = db_url.replace("postgres://", "postgresql+psycopg://", 1)
+db_url = parse_sync_database_url(db_url)
 
 config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 

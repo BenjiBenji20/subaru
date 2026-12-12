@@ -288,3 +288,33 @@ class TestAssetHydrator:
         assert res[0].image_url is None
         assert res[1].image_url == "https://s3.example.test/rag/assets/good.png"
         assert res[2].tabular_schema is None
+
+    async def test_happy_hydrates_logical_duckdb_and_s3_parquet_tabular_asset_keys(
+        self, mock_repo: MagicMock, mock_s3: MagicMock
+    ) -> None:
+        doc_id = uuid4()
+        t1 = "sales__summary__111111111111"
+        t2 = "orders__lines__222222222222"
+        c1 = make_chunk(
+            document_id=doc_id,
+            chunk_type="table",
+            asset_key=f"duckdb://default#{t1}",
+        )
+        c2 = make_chunk(
+            document_id=doc_id,
+            chunk_type="table",
+            asset_key=f"s3://project-storage/rag/tabular/{t2}.parquet#{t2}",
+        )
+        mock_repo.get_tabular_tables_by_names.return_value = [
+            make_tabular_row(document_id=doc_id, duckdb_table_name=t1),
+            make_tabular_row(document_id=doc_id, duckdb_table_name=t2),
+        ]
+
+        hydrator = AssetHydrator(retriever_repo=mock_repo, s3=mock_s3)
+        res = await hydrator.hydrate([c1, c2])
+
+        assert res[0].tabular_schema is not None
+        assert res[0].tabular_schema.duckdb_table_name == t1
+        assert res[1].tabular_schema is not None
+        assert res[1].tabular_schema.duckdb_table_name == t2
+        mock_s3.generate_download_url.assert_not_awaited()

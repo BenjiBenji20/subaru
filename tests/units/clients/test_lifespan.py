@@ -395,3 +395,133 @@ def test_app_wires_lifespan_context() -> None:
 
 def test_app_mounts_mcp_server_route() -> None:
     assert any(getattr(route, "path", None) == "/mcp" for route in main_module.app.routes)
+
+
+def test_resolve_docs_urls_disables_docs_in_prod_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main_module.settings, "API_DOCS_URL", None)
+    monkeypatch.setattr(main_module.settings, "API_REDOC_URL", None)
+    monkeypatch.setattr(main_module.settings, "OPENAPI_URL", None)
+
+    assert main_module.resolve_docs_urls("prod") == (None, None, None)
+    assert main_module.resolve_docs_urls("dev") == ("/docs", "/redoc", "/openapi.json")
+
+    monkeypatch.setattr(main_module.settings, "API_DOCS_URL", "/internal-docs")
+    assert main_module.resolve_docs_urls("prod") == ("/internal-docs", None, None)
+
+
+@pytest.mark.anyio
+class TestCapabilityTogglesAndReadiness:
+    async def test_lifespan_skips_disabled_optional_backends(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events: list[str] = []
+
+        def record(name: str):
+            async def _step() -> None:
+                events.append(name)
+
+            return _step
+
+        class FakeSessionCtx:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                return None
+
+        class FakeRBACRepository:
+            def __init__(self, db):
+                self.db = db
+
+            async def sync_enums_to_db(self) -> dict:
+                events.append("sync_rbac_enums")
+                return {}
+
+        class FakeMCPLifespan:
+            def __call__(self, app):
+                return self
+
+            async def __aenter__(self) -> None:
+                events.append("mcp_enter")
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                events.append("mcp_exit")
+
+        monkeypatch.setattr(main_module.settings, "ENABLE_QDRANT", False)
+        monkeypatch.setattr(main_module.settings, "ENABLE_S3", False)
+        monkeypatch.setattr(main_module.settings, "ENABLE_REDIS", False)
+        monkeypatch.setattr(main_module.settings, "ENABLE_DUCKDB", False)
+        monkeypatch.setattr(main_module.settings, "RERANKER_CALIBRATE_ON_STARTUP", False)
+
+        monkeypatch.setattr(main_module, "init_postgres_client", record("init_postgres"))
+        monkeypatch.setattr(
+            main_module, "postgres_session", lambda: (lambda: FakeSessionCtx())
+        )
+        monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
+        monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
+        monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
+        monkeypatch.setattr(main_module, "init_redis_client", record("init_redis"))
+        monkeypatch.setattr(main_module, "init_duckdb_client", record("init_duckdb"))
+        monkeypatch.setattr(main_module, "init_model_clients", record("init_models"))
+        monkeypatch.setattr(main_module, "init_embedder_client", record("init_embedder"))
+        monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
+        monkeypatch.setattr(main_module, "close_qdrant_connection", record("close_qdrant"))
+        monkeypatch.setattr(main_module, "close_postgres_connection", record("close_postgres"))
+        monkeypatch.setattr(main_module, "close_embedder_connection", record("close_embedder"))
+        monkeypatch.setattr(main_module, "close_model_connection", record("close_openai"))
+        monkeypatch.setattr(main_module, "close_redis_connection", record("close_redis"))
+        monkeypatch.setattr(main_module, "close_duckdb_connection", record("close_duckdb"))
+        monkeypatch.setattr(
+            main_module,
+            "mcp_http_app",
+            type("FakeMCPApp", (), {"lifespan": FakeMCPLifespan()})(),
+        )
+
+        async with main_module.lifespan(main_module.app):
+            assert events == [
+                "init_postgres",
+                "sync_rbac_enums",
+                "init_models",
+                "init_embedder",
+                "mcp_enter",
+            ]
+
+    async def test_ready_endpoint_returns_200_when_healthy_and_503_when_backend_fails(
+        self,
+        mock_postgres_client,
+        mock_redis_client,
+        mock_qdrant_client,
+        mock_s3_client,
+        mock_duckdb_client,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from httpx import ASGITransport, AsyncClient
+
+        monkeypatch.setattr(main_module.settings, "ENABLE_REDIS", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_QDRANT", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_S3", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_DUCKDB", True)
+
+        transport = ASGITransport(app=main_module.app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            res_ok = await client.get("/ready")
+            assert res_ok.status_code == 200
+            body_ok = res_ok.json()
+            assert body_ok["status"] == "ready"
+            assert all(v["status"] == "ok" for v in body_ok["checks"].values())
+
+            # Disabled optional backend reports "disabled" and keeps 200 ready
+            monkeypatch.setattr(main_module.settings, "ENABLE_DUCKDB", False)
+            res_partial = await client.get("/ready")
+            assert res_partial.status_code == 200
+            assert res_partial.json()["checks"]["duckdb"]["status"] == "disabled"
+
+            # Enabled backend failure produces 503 not_ready
+            mock_qdrant_client.get_collections.side_effect = RuntimeError("Qdrant down")
+            res_fail = await client.get("/ready")
+            assert res_fail.status_code == 503
+            body_fail = res_fail.json()
+            assert body_fail["status"] == "not_ready"
+            assert body_fail["checks"]["qdrant"]["status"] == "error"

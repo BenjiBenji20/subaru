@@ -164,10 +164,14 @@ class AssetHydrator:
 
     @staticmethod
     def _extract_duckdb_table_name(asset_key: str) -> str | None:
-        if not asset_key.startswith("duckdb://") or "#" not in asset_key:
+        if "#" not in asset_key:
             return None
-        _, table_name = asset_key.split("#", 1)
-        return table_name or None
+        if asset_key.startswith("duckdb://") or (
+            asset_key.startswith("s3://") and ".parquet#" in asset_key
+        ):
+            _, table_name = asset_key.split("#", 1)
+            return table_name or None
+        return None
 
 
     @staticmethod

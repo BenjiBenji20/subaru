@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -10,9 +11,18 @@ from core.settings import settings
 class FakeAsyncQdrantClient:
     """Offline stand-in for AsyncQdrantClient that records constructor args with zero network calls."""
 
-    def __init__(self, *, url: str | None = None, api_key: str | None = None):
+    def __init__(
+        self,
+        *,
+        url: str | None = None,
+        api_key: str | None = None,
+        path: str | None = None,
+        prefer_grpc: bool = False,
+    ):
         self.url = url
         self.api_key = api_key
+        self.path = path
+        self.prefer_grpc = prefer_grpc
         self.close = AsyncMock(return_value=None)
 
 
@@ -188,6 +198,39 @@ class TestQdrantClientLifecycleAndConfig:
         second_client = qdrant_module.qdrant_client()
 
         assert second_client is not first_client
+        first_client.close.assert_awaited_once()
         assert isinstance(second_client, FakeAsyncQdrantClient)
         assert second_client.url == "https://second.qdrant.test:6333"
         assert second_client.api_key == "second-key"
+
+    async def test_happy_embedded_local_path_and_prefer_grpc_modes(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setattr(qdrant_module, "_qdrant_client", None)
+        monkeypatch.setattr(qdrant_module, "AsyncQdrantClient", FakeAsyncQdrantClient)
+        local_dir = tmp_path / "embedded_qdrant"
+        monkeypatch.setattr(settings, "QDRANT_CLUSTER_ENDPOINT", None)
+        monkeypatch.setattr(settings, "QDRANT_LOCAL_PATH", str(local_dir))
+        monkeypatch.setattr(settings, "QDRANT_PREFER_GRPC", False)
+
+        await qdrant_module.init_qdrant_client()
+        embedded = qdrant_module.qdrant_client()
+        assert isinstance(embedded, FakeAsyncQdrantClient)
+        assert embedded.path == str(local_dir)
+        assert embedded.url is None
+        assert local_dir.exists()
+
+        # In-memory embedded path works without creating a directory
+        monkeypatch.setattr(settings, "QDRANT_LOCAL_PATH", ":memory:")
+        await qdrant_module.init_qdrant_client()
+        mem_client = qdrant_module.qdrant_client()
+        assert mem_client.path == ":memory:"
+
+        # Remote endpoint with prefer_grpc=True
+        monkeypatch.setattr(settings, "QDRANT_CLUSTER_ENDPOINT", "http://qdrant:6333")
+        monkeypatch.setattr(settings, "QDRANT_PREFER_GRPC", True)
+        await qdrant_module.init_qdrant_client()
+        grpc_client = qdrant_module.qdrant_client()
+        assert grpc_client.url == "http://qdrant:6333"
+        assert grpc_client.prefer_grpc is True
+        await qdrant_module.close_qdrant_connection()

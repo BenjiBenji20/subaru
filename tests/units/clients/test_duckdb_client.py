@@ -102,3 +102,70 @@ class TestDuckDBClientLifecycle:
 
         assert broken.closed is True
         assert duckdb_client() is None
+
+    async def test_write_cursor_reuses_singleton_without_reopening_file_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_file = tmp_path / "shared.duckdb"
+        monkeypatch.setattr(duckdb_mod.settings, "DUCKDB_BACKEND", "local")
+        monkeypatch.setattr(duckdb_mod.settings, "DUCKDB_NAME", str(db_file))
+        monkeypatch.setattr(duckdb_mod, "_duckdb_conn", None)
+        monkeypatch.setattr(duckdb_mod, "_duckdb_target", None)
+
+        await init_duckdb_client()
+        try:
+            # Ensure duckdb.connect is NOT called when writing to the active singleton file
+            def _forbid_second_connect(*args, **kwargs):
+                raise AssertionError("Must reuse singleton connection instead of opening a second lock")
+
+            monkeypatch.setattr(duckdb_mod.duckdb, "connect", _forbid_second_connect)
+            with duckdb_mod.duckdb_write_cursor(db_file) as cur:
+                cur.execute("CREATE TABLE metrics (k VARCHAR, v INT)")
+                cur.execute("INSERT INTO metrics VALUES ('ok', 7)")
+
+            assert duckdb_client().execute("SELECT k, v FROM metrics").fetchall() == [
+                ("ok", 7)
+            ]
+        finally:
+            await close_duckdb_connection()
+
+    async def test_init_supports_s3_parquet_and_motherduck_backends(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from pydantic import SecretStr
+
+        # s3_parquet backend opens in-memory coordinator
+        monkeypatch.setattr(duckdb_mod, "_duckdb_conn", None)
+        monkeypatch.setattr(duckdb_mod, "_duckdb_target", None)
+        monkeypatch.setattr(duckdb_mod.settings, "DUCKDB_BACKEND", "s3_parquet")
+        monkeypatch.setattr(duckdb_mod, "_configure_s3_httpfs", lambda _conn: None)
+
+        await init_duckdb_client()
+        try:
+            assert duckdb_client() is not None
+            assert duckdb_mod._duckdb_target == "s3_parquet"
+        finally:
+            await close_duckdb_connection()
+
+        # motherduck backend prefixes md: and passes motherduck_token config
+        recorded: list[tuple[tuple, dict]] = []
+        fake_md_conn = duckdb.connect(":memory:")
+
+        def _fake_connect(*args, **kwargs):
+            recorded.append((args, kwargs))
+            return fake_md_conn
+
+        monkeypatch.setattr(duckdb_mod.duckdb, "connect", _fake_connect)
+        monkeypatch.setattr(duckdb_mod.settings, "DUCKDB_BACKEND", "motherduck")
+        monkeypatch.setattr(duckdb_mod.settings, "DUCKDB_NAME", "analytics_db")
+        monkeypatch.setattr(
+            duckdb_mod.settings, "DUCKDB_MOTHERDUCK_TOKEN", SecretStr("md-secret-token")
+        )
+
+        await init_duckdb_client()
+        try:
+            assert recorded == [
+                (("md:analytics_db",), {"config": {"motherduck_token": "md-secret-token"}})
+            ]
+        finally:
+            await close_duckdb_connection()

@@ -167,7 +167,8 @@ def test_csv_large_table_grouping_summaries_and_duckdb_persistence(
     assert schema_chunks[0].asset_metadata is not None
     assert BUCKET_SAFE_ASSET_ID_RE.match(schema_chunks[0].asset_metadata.asset_id)
     assert schema_chunks[0].asset_metadata.asset_key is not None
-    assert schema_chunks[0].asset_metadata.asset_key.startswith("duckdb://")
+    assert schema_chunks[0].asset_metadata.asset_key.startswith("duckdb://default#")
+    assert str(tmp_path.as_posix()) not in schema_chunks[0].asset_metadata.asset_key
 
     con = duckdb.connect(str(db_path))
     try:
@@ -177,6 +178,35 @@ def test_csv_large_table_grouping_summaries_and_duckdb_persistence(
         assert "sales_usd" in cols and "sales_usd_1" in cols
     finally:
         con.close()
+
+
+def test_s3_parquet_backend_uploads_parquet_and_emits_logical_s3_asset_key(
+    tmp_path: Path,
+    mock_s3_client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.settings import settings
+
+    csv_file = tmp_path / "orders.csv"
+    csv_file.write_text("order_id,amount\n1,100.5\n2,250.0\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "DUCKDB_BACKEND", "s3_parquet")
+    monkeypatch.setattr(settings, "DUCKDB_S3_PARQUET_PREFIX", "rag/tabular")
+
+    chunker = TabularChunker(duckdb_path=tmp_path / "unused.duckdb")
+    result = chunker.chunk_with_assets(document_id=uuid4(), path=csv_file)
+
+    assert len(result.tabular_tables) == 1
+    table_name = result.tabular_tables[0].duckdb_table_name
+    table_chunks = [c for c in result.chunks if c.type == "table"]
+    assert table_chunks[0].asset_metadata is not None
+    assert table_chunks[0].asset_metadata.asset_key == (
+        f"s3://{settings.S3_BUCKET_NAME}/rag/tabular/{table_name}.parquet#{table_name}"
+    )
+    mock_s3_client.put_object.assert_awaited_once()
+    put_kwargs = mock_s3_client.put_object.await_args.kwargs
+    assert put_kwargs["Key"] == f"rag/tabular/{table_name}.parquet"
+    assert put_kwargs["ContentType"] == "application/vnd.apache.parquet"
+    assert put_kwargs["Body"].startswith(b"PAR1")
 
 
 def test_tsv_and_html_table_format(tmp_path: Path) -> None:

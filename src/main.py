@@ -1,51 +1,94 @@
+import asyncio
+from contextlib import asynccontextmanager
+from typing import Any, AsyncGenerator
+
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from loguru import logger
-from core.settings import settings
+from sqlalchemy import text
 
 from core.logging import setup_logging
-from contextlib import asynccontextmanager
-from typing import AsyncGenerator
-from fastapi import FastAPI
+from core.settings import settings
 
 # import clients
-from clients.duckdb_client import close_duckdb_connection, init_duckdb_client
+from clients.duckdb_client import (
+    close_duckdb_connection,
+    duckdb_client,
+    init_duckdb_client,
+)
 from clients.embedder_client import close_embedder_connection, init_embedder_client
 from clients.openai_client import close_model_connection, init_model_clients
 from clients.postgres_client import (
     close_postgres_connection,
+    get_db_engine,
     init_postgres_client,
     postgres_session,
 )
-from clients.qdrant_client import close_qdrant_connection, init_qdrant_client
+from clients.qdrant_client import (
+    close_qdrant_connection,
+    init_qdrant_client,
+    qdrant_client,
+)
+from clients.redis_client import (
+    close_redis_connection,
+    init_redis_client,
+    redis_client,
+)
 from clients.reranker_client import is_reranker_active
-from clients.s3_client import close_s3_connection, init_s3_client
-from clients.redis_client import init_redis_client, close_redis_connection
+from clients.s3_client import (
+    close_s3_connection,
+    init_s3_client,
+    s3_client,
+)
 
-from modules.system.rbac.rbac_repository import RBACRepository
 from modules.rag.retriever.calibration import calibrate_reranker
+from modules.system.rbac.rbac_repository import RBACRepository
 
 # import models
-from modules.rag.ingestion_pipeline import *
+from modules.rag.ingestion_pipeline import *  # noqa: F401, F403
+from modules.system.audit_trail import audit_trail_model  # noqa: F401
 from modules.system.authentication import auth_model  # noqa: F401
 from modules.system.profile import user_profile_model  # noqa: F401
 from modules.system.rbac import rbac_model  # noqa: F401
 from modules.system.session import session_model  # noqa: F401
-from modules.system.audit_trail import audit_trail_model  # noqa: F401
 
 # import routers & MCP server
 from modules.mcp_server.server import mcp_http_app
 from modules.rag.ingestion_pipeline.router import router as ingestion_router
-from modules.system.authentication.auth_router import router as auth_router
-from modules.system.session.session_router import router as session_router
-from modules.system.rbac.rbac_router import router as rbac_router
 from modules.system.audit_trail.audit_trail_router import router as audit_trail_router
+from modules.system.authentication.auth_router import router as auth_router
+from modules.system.rbac.rbac_router import router as rbac_router
+from modules.system.session.session_router import router as session_router
 
 # import Middlewares
-from exceptions.exception_handlers import register_exception_handlers
 from core.logging_middleware import LoggingMiddleware
+from exceptions.exception_handlers import register_exception_handlers
 from middlewares.jwt_validator import JWTValidator
 
 # Initialize Loguru logger configuration and intercept standard logging
 setup_logging()
+
+
+def resolve_docs_urls(
+    environment: str | None = None,
+) -> tuple[str | None, str | None, str | None]:
+    """Return ``(docs_url, redoc_url, openapi_url)`` for the given environment.
+
+    In ``prod``, OpenAPI/Swagger/ReDoc routes default to ``None`` (disabled)
+    unless explicitly configured via ``API_DOCS_URL`` / ``API_REDOC_URL`` / ``OPENAPI_URL``.
+    """
+    env = environment if environment is not None else settings.ENVIRONMENT
+    if env == "prod":
+        return (
+            settings.API_DOCS_URL,
+            settings.API_REDOC_URL,
+            settings.OPENAPI_URL,
+        )
+    return (
+        settings.API_DOCS_URL or "/docs",
+        settings.API_REDOC_URL or "/redoc",
+        settings.OPENAPI_URL or "/openapi.json",
+    )
 
 
 @asynccontextmanager
@@ -72,13 +115,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 sync_result = await rbac_repo.sync_enums_to_db()
                 logger.info(f"RBAC enum sync on startup completed: {sync_result}")
 
-            await init_qdrant_client()
-            logger.info(" Startup -> Qdrant initialized successfully.")
-            # Per-user Qdrant collections are created on-demand during ingestion;
-            # there is no default collection to index at startup.
+            if settings.ENABLE_QDRANT:
+                await init_qdrant_client()
+                logger.info(" Startup -> Qdrant initialized successfully.")
+            else:
+                logger.info(" Startup -> Qdrant disabled by configuration (ENABLE_QDRANT=False).")
 
-            await init_s3_client()
-            logger.info(" Startup -> S3 initialized successfully.")
+            if settings.ENABLE_S3:
+                await init_s3_client()
+                logger.info(" Startup -> S3 initialized successfully.")
+            else:
+                logger.info(" Startup -> S3 disabled by configuration (ENABLE_S3=False).")
 
             if is_reranker_active() and settings.RERANKER_CALIBRATE_ON_STARTUP:
                 anchors = await calibrate_reranker()
@@ -90,19 +137,30 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 logger.info(
                     " Startup -> Skipping reranker startup calibration (disabled by configuration)."
                 )
-                
-            await init_redis_client()
-            logger.info(" Startup -> Redis initialized successfully.")
 
-            await init_duckdb_client()
-            logger.info(" Startup -> DuckDB initialized successfully.")
+            if settings.ENABLE_REDIS:
+                await init_redis_client()
+                logger.info(" Startup -> Redis initialized successfully.")
+            else:
+                if settings.ENABLE_AUTH_MIDDLEWARE:
+                    logger.warning(
+                        " Startup -> ENABLE_REDIS=False while ENABLE_AUTH_MIDDLEWARE=True; "
+                        "JWT session checks require Redis."
+                    )
+                logger.info(" Startup -> Redis disabled by configuration (ENABLE_REDIS=False).")
+
+            if settings.ENABLE_DUCKDB:
+                await init_duckdb_client()
+                logger.info(" Startup -> DuckDB initialized successfully.")
+            else:
+                logger.info(" Startup -> DuckDB disabled by configuration (ENABLE_DUCKDB=False).")
 
             await init_model_clients()
             logger.info(" Startup -> LLM/VLM clients initialized successfully.")
 
             await init_embedder_client()
             logger.info(" Startup -> Embedder client initialized successfully.")
-        
+
         except Exception:
             logger.exception("Failed during application startup.")
             raise
@@ -129,10 +187,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 # Conditionally disable Swagger UI (/docs), ReDoc (/redoc), and OpenAPI schema (/openapi.json) in production
-is_prod = settings.ENVIRONMENT == "prod"
-docs_url = settings.API_DOCS_URL if is_prod else "/docs"
-redoc_url = settings.API_REDOC_URL if is_prod else "/redoc"
-openapi_url = settings.OPENAPI_URL if is_prod else "/openapi.json"
+docs_url, redoc_url, openapi_url = resolve_docs_urls()
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -145,7 +200,8 @@ app = FastAPI(
 
 # Register global middleware (logging & request tracking)
 app.add_middleware(LoggingMiddleware)
-app.add_middleware(JWTValidator)
+if settings.ENABLE_AUTH_MIDDLEWARE:
+    app.add_middleware(JWTValidator)
 
 # Register global exception handlers
 register_exception_handlers(app)
@@ -162,10 +218,103 @@ app.mount("/mcp", mcp_http_app)
 
 @app.get("/health", tags=["System"])
 async def health_check():
-    """Health check endpoint for system readiness and liveness."""
+    """Liveness check endpoint verifying the application process is responsive."""
     return {
         "status": "healthy",
         "app_name": settings.APP_NAME,
         "environment": settings.ENVIRONMENT,
     }
-    
+
+
+async def _check_postgres_ready() -> dict[str, str]:
+    engine = get_db_engine()
+    if engine is None:
+        return {"status": "error", "detail": "Postgres engine is not initialized."}
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        return {"status": "ok"}
+    except Exception as exc:
+        return {"status": "error", "detail": f"{type(exc).__name__}: {exc}"}
+
+
+async def _check_redis_ready() -> dict[str, str]:
+    if not settings.ENABLE_REDIS:
+        return {"status": "disabled"}
+    client = redis_client()
+    if client is None:
+        return {"status": "error", "detail": "Redis client is not initialized."}
+    try:
+        await client.ping()
+        return {"status": "ok"}
+    except Exception as exc:
+        return {"status": "error", "detail": f"{type(exc).__name__}: {exc}"}
+
+
+async def _check_qdrant_ready() -> dict[str, str]:
+    if not settings.ENABLE_QDRANT:
+        return {"status": "disabled"}
+    client = qdrant_client()
+    if client is None:
+        return {"status": "error", "detail": "Qdrant client is not initialized."}
+    try:
+        await client.get_collections()
+        return {"status": "ok"}
+    except Exception as exc:
+        return {"status": "error", "detail": f"{type(exc).__name__}: {exc}"}
+
+
+async def _check_s3_ready() -> dict[str, str]:
+    if not settings.ENABLE_S3:
+        return {"status": "disabled"}
+    client = s3_client()
+    if client is None:
+        return {"status": "error", "detail": "S3 client is not initialized."}
+    try:
+        await client.head_bucket(Bucket=settings.S3_BUCKET_NAME)
+        return {"status": "ok"}
+    except Exception as exc:
+        return {"status": "error", "detail": f"{type(exc).__name__}: {exc}"}
+
+
+async def _check_duckdb_ready() -> dict[str, str]:
+    if not settings.ENABLE_DUCKDB:
+        return {"status": "disabled"}
+    conn = duckdb_client()
+    if conn is None:
+        return {"status": "error", "detail": "DuckDB client is not initialized."}
+    try:
+        await asyncio.to_thread(conn.execute, "SELECT 1")
+        return {"status": "ok"}
+    except Exception as exc:
+        return {"status": "error", "detail": f"{type(exc).__name__}: {exc}"}
+
+
+@app.get("/ready", tags=["System"])
+async def readiness_check():
+    """Readiness probe verifying live connectivity across all enabled infrastructure backends."""
+    postgres_res, redis_res, qdrant_res, s3_res, duckdb_res = await asyncio.gather(
+        _check_postgres_ready(),
+        _check_redis_ready(),
+        _check_qdrant_ready(),
+        _check_s3_ready(),
+        _check_duckdb_ready(),
+    )
+    checks: dict[str, Any] = {
+        "postgres": postgres_res,
+        "redis": redis_res,
+        "qdrant": qdrant_res,
+        "s3": s3_res,
+        "duckdb": duckdb_res,
+    }
+    all_ready = all(c["status"] in ("ok", "disabled") for c in checks.values())
+    status_code = 200 if all_ready else 503
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "status": "ready" if all_ready else "not_ready",
+            "app_name": settings.APP_NAME,
+            "environment": settings.ENVIRONMENT,
+            "checks": checks,
+        },
+    )

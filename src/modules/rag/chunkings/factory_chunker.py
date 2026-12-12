@@ -49,15 +49,10 @@ class FactoryChunker:
         self._docling_table_only: PDFChunker | None = None
         self._docling_layout_only: PDFChunker | None = None
         self._txt_chunker: TXTChunker | None = None
+        self._tabular_chunker: TabularChunker | None = None
 
         self.md_chunker = MDChunker()
         self.code_chunker = CodeChunker()
-        self.tabular_chunker = TabularChunker(
-            max_tokens=max_tokens,
-            table_format="markdown",
-            duckdb_path=settings.DUCKDB_NAME,
-            extract_images=True,
-        )
 
     @property
     def docling_image_table(self) -> PDFChunker:
@@ -138,6 +133,22 @@ class FactoryChunker:
     @txt_chunker.setter
     def txt_chunker(self, value: TXTChunker | None) -> None:
         self._txt_chunker = value
+
+    @property
+    def tabular_chunker(self) -> TabularChunker:
+        if self._tabular_chunker is None:
+            duckdb_path = settings.DUCKDB_NAME if settings.ENABLE_DUCKDB else None
+            self._tabular_chunker = TabularChunker(
+                max_tokens=self.max_tokens,
+                table_format="markdown",
+                duckdb_path=duckdb_path,
+                extract_images=True,
+            )
+        return self._tabular_chunker
+
+    @tabular_chunker.setter
+    def tabular_chunker(self, value: TabularChunker | None) -> None:
+        self._tabular_chunker = value
 
     def detect_file_type(self, file: Path | str) -> str:
         """Detect file type from extension."""

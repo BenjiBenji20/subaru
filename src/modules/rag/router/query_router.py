@@ -7,9 +7,17 @@ from clients.openai_client import get_llm_client
 
 logger = logging.getLogger(__name__)
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_PROJECT_ROOT = Path(__file__).resolve().parents[4]
 _PUNCT_STRIP_RE = re.compile(r"^[\s!?.:;,'\"-]+|[\s!?.:;,'\"-]+$")
 _WHITESPACE_RE = re.compile(r"\s+")
+
+
+def get_greetings_path() -> Path:
+    """Resolve the greetings wordlist path (GREETINGS_FILE_PATH override or repo/public/greetings.txt)."""
+    if settings.GREETINGS_FILE_PATH:
+        return Path(settings.GREETINGS_FILE_PATH)
+    return _PROJECT_ROOT / "public" / "greetings.txt"
+
 
 def load_greetings(path: Path) -> set[str]:
     if not path.exists():
@@ -19,7 +27,7 @@ def load_greetings(path: Path) -> set[str]:
         return {line.strip().lower() for line in f if line.strip()}
 
 
-GREETINGS_SET: set[str] = load_greetings(_PROJECT_ROOT / "public" / "greetings.txt")
+GREETINGS_SET: set[str] = load_greetings(get_greetings_path())
 
 
 class QueryRouter:

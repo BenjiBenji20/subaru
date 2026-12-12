@@ -24,14 +24,19 @@ async def init_postgres_client() -> None:
         await close_postgres_connection()
 
     logger.info("Initializing PostgreSQL database connection pool...")
-    _engine = create_async_engine(
-        settings.async_database_url,
-        echo=False,
-        pool_size=5,
-        max_overflow=10,
-        pool_pre_ping=True,  # Verify connections before using
-        pool_recycle=3600,   # Recycle connections every hour
-    )
+    engine_kwargs: dict[str, object] = {
+        "echo": False,
+        "pool_size": 5,
+        "max_overflow": 10,
+        "pool_pre_ping": True,  # Verify connections before using
+        "pool_recycle": 3600,   # Recycle connections every hour
+    }
+    db_url = settings.async_database_url
+    connect_args = settings.async_database_connect_args
+    if connect_args:
+        engine_kwargs["connect_args"] = connect_args
+
+    _engine = create_async_engine(db_url, **engine_kwargs)
     session_factory = async_sessionmaker(_engine, expire_on_commit=False)
 
     try:

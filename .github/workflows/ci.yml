@@ -131,7 +131,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke test container imports
+      - name: Smoke test container imports, Alembic CLI, and static assets
         run: |
           docker run --rm --entrypoint "" hybrid-agentic-rag:ci \
-            python -c "from modules.rag.ingestions.loader import FileLoader; from modules.rag.chunkings.schema import DocumentChunk; from core.settings import settings; print('Container is FINE.')"
+            sh -c "alembic --help > /dev/null && python -c \"import main; from modules.rag.ingestions.loader import FileLoader; from modules.rag.chunkings.schema import DocumentChunk; from modules.rag.router.query_router import GREETINGS_SET; from core.settings import settings; assert len(GREETINGS_SET) > 0, 'greetings.txt missing or empty'; print(f'Container OK (greetings={len(GREETINGS_SET)}).')\""

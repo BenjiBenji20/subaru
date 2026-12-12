@@ -274,6 +274,41 @@ class TestPostgresClientLifecycleAndConfig:
         assert postgres_module.get_db_engine() is None
         assert postgres_module.postgres_session() is None
 
+    async def test_happy_init_forwards_ssl_and_pgbouncer_connect_args(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        created_engines: list[FakeAsyncEngine] = []
+
+        def fake_create_engine(url: str, **kwargs) -> FakeAsyncEngine:
+            engine = FakeAsyncEngine(url, **kwargs)
+            created_engines.append(engine)
+            return engine
+
+        monkeypatch.setattr(postgres_module, "_engine", None)
+        monkeypatch.setattr(postgres_module, "session_factory", None)
+        monkeypatch.setattr(postgres_module, "create_async_engine", fake_create_engine)
+        monkeypatch.setattr(
+            postgres_module, "async_sessionmaker", lambda *a, **kw: MagicMock()
+        )
+        monkeypatch.setattr(settings, "ENVIRONMENT", "prod")
+        monkeypatch.setattr(settings, "DB_DISABLE_PREPARED_STATEMENTS", False)
+        monkeypatch.setattr(
+            settings,
+            "DATABASE_URL",
+            "postgresql://u:p@aws-0.pooler.supabase.com:6543/postgres?schema=public&sslmode=require&pgbouncer=true",
+        )
+
+        await postgres_module.init_postgres_client()
+
+        assert len(created_engines) == 1
+        engine = created_engines[0]
+        assert engine.url == "postgresql+asyncpg://u:p@aws-0.pooler.supabase.com:6543/postgres"
+        assert engine.kwargs["connect_args"] == {
+            "ssl": "require",
+            "statement_cache_size": 0,
+        }
+        await postgres_module.close_postgres_connection()
+
 
 # =======================================================
 # Settings async_database_url Normalization Tests

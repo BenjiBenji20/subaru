@@ -1,4 +1,5 @@
 from typing import Annotated, Any, Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 from pydantic import BeforeValidator, SecretStr
@@ -39,7 +40,105 @@ def _parse_verify_ssl(value: Any) -> bool | str:
 OptionalStr = Annotated[str | None, BeforeValidator(_empty_str_to_none)]
 OptionalInt = Annotated[int | None, BeforeValidator(_empty_str_to_none)]
 OptionalSecretStr = Annotated[SecretStr | None, BeforeValidator(_empty_str_to_none)]
+OptionalRedisCertReqs = Annotated[
+    Literal["required", "optional", "none"] | None,
+    BeforeValidator(_empty_str_to_none),
+]
 VerifySSL = Annotated[bool | str, BeforeValidator(_parse_verify_ssl)]
+
+_VALID_ASYNCPG_SSL_MODES: frozenset[str] = frozenset(
+    {"allow", "prefer", "require", "verify-ca", "verify-full"}
+)
+
+
+def parse_async_database_config(
+    raw_url: str,
+    *,
+    disable_prepared_statements: bool = False,
+) -> tuple[str, dict[str, Any]]:
+    """Normalize a PostgreSQL URL for ``asyncpg`` and extract ``connect_args``.
+
+    - Converts ``postgres://``, ``postgresql://``, and ``postgresql+psycopg://``
+      schemes to ``postgresql+asyncpg://``.
+    - Removes driver-incompatible query parameters (``schema``, ``pgbouncer``,
+      ``sslmode``) without dropping unrelated query parameters.
+    - Translates ``sslmode`` into ``asyncpg``-compatible ``connect_args["ssl"]``.
+    - Disables ``asyncpg`` prepared statements (``statement_cache_size=0``) when
+      requested explicitly, when ``pgbouncer=true`` is present, or when targeting
+      the standard Supabase/PgBouncer transaction pooler port ``6543``.
+    """
+    url = raw_url.strip()
+    if url.startswith("postgresql+psycopg://"):
+        url = url.replace("postgresql+psycopg://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+
+    parsed = urlsplit(url)
+    remaining_params: list[tuple[str, str]] = []
+    connect_args: dict[str, Any] = {}
+    pgbouncer_detected = False
+
+    for key, val in parse_qsl(parsed.query, keep_blank_values=True):
+        lowered = key.lower()
+        if lowered == "schema":
+            continue
+        if lowered == "pgbouncer":
+            if val.strip().lower() in {"true", "1", "yes", "on"}:
+                pgbouncer_detected = True
+            continue
+        if lowered == "sslmode":
+            mode = val.strip().lower()
+            if mode == "disable":
+                connect_args["ssl"] = False
+            elif mode in _VALID_ASYNCPG_SSL_MODES:
+                connect_args["ssl"] = mode
+            continue
+        remaining_params.append((key, val))
+
+    if disable_prepared_statements or pgbouncer_detected or parsed.port == 6543:
+        connect_args["statement_cache_size"] = 0
+
+    cleaned_url = urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(remaining_params),
+            parsed.fragment,
+        )
+    )
+    return cleaned_url, connect_args
+
+
+def parse_sync_database_url(raw_url: str) -> str:
+    """Normalize a PostgreSQL URL for sync ``psycopg`` (Alembic), preserving ``sslmode``."""
+    url = raw_url.strip()
+    if not url:
+        return ""
+    if url.startswith("postgresql+asyncpg://"):
+        url = url.replace("postgresql+asyncpg://", "postgresql+psycopg://", 1)
+    elif url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+    elif url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+psycopg://", 1)
+
+    parsed = urlsplit(url)
+    remaining_params = [
+        (key, val)
+        for key, val in parse_qsl(parsed.query, keep_blank_values=True)
+        if key.lower() not in {"schema", "pgbouncer"}
+    ]
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(remaining_params),
+            parsed.fragment,
+        )
+    )
 
 
 class Settings(BaseSettings):
@@ -54,9 +153,17 @@ class Settings(BaseSettings):
     ENVIRONMENT: Literal["dev", "prod", "test"] = "dev"
     LOG_LEVEL: str = "INFO"
     
-    API_DOCS_URL: str =  "/something"
-    API_REDOC_URL: str =  "/something"
-    OPENAPI_URL: str =  "/something.json"
+    API_DOCS_URL: OptionalStr = None
+    API_REDOC_URL: OptionalStr = None
+    OPENAPI_URL: OptionalStr = None
+
+    # CAPABILITY / OPTIONAL BACKEND TOGGLES
+    ENABLE_QDRANT: bool = True
+    ENABLE_S3: bool = True
+    ENABLE_DUCKDB: bool = True
+    ENABLE_REDIS: bool = True
+    ENABLE_AUTH_MIDDLEWARE: bool = True
+    GREETINGS_FILE_PATH: OptionalStr = None
     
     # SYSTEM
     # SECURITY
@@ -128,11 +235,17 @@ class Settings(BaseSettings):
     RERANKER_MIN_SCORE: float = 0.30
     RERANKER_RELATIVE_RATIO: float = 0.50
     
+    # ANALYTICAL TABULAR STORAGE (DuckDB)
+    DUCKDB_BACKEND: Literal["local", "s3_parquet", "motherduck"] = "local"
     DUCKDB_NAME: str = "tabular_store.duckdb"
+    DUCKDB_MOTHERDUCK_TOKEN: OptionalSecretStr = None
+    DUCKDB_S3_PARQUET_PREFIX: str = "rag/tabular"
     
     # QDrant db
     QDRANT_API_KEY: OptionalSecretStr = None
     QDRANT_CLUSTER_ENDPOINT: OptionalStr = None
+    QDRANT_LOCAL_PATH: OptionalStr = None
+    QDRANT_PREFER_GRPC: bool = False
     QDRANT_COLLECTION_PREFIX: str = "hybrid-agentic-rag"
 
     def user_collection_name(self, user_id: UUID | str) -> str:
@@ -165,6 +278,7 @@ class Settings(BaseSettings):
     # Postgres - Supabase or cloud-based compatible
     DATABASE_URL: OptionalStr = None
     TEST_DATABASE_URL: OptionalStr = None
+    DB_DISABLE_PREPARED_STATEMENTS: bool = False
     DB_IO_SESSION_THROTTLING_TIME_S: int = 300  # 5mins
     
     # STORAGE - compatible to local s3 (via MinIo) and Supabase cloud or self hosted
@@ -183,6 +297,7 @@ class Settings(BaseSettings):
     REDIS_URL: OptionalStr = None
     TEST_REDIS_URL: OptionalStr = None
     REDIS_KEY: OptionalSecretStr = None
+    REDIS_SSL_CERT_REQS: OptionalRedisCertReqs = None
     
     EXPIRES_IN: int = 3600
 
@@ -235,7 +350,13 @@ class Settings(BaseSettings):
         return (self.S3_PUBLIC_ENDPOINT_URL or "").strip() or self.resolved_s3_endpoint_url
 
     @property
-    def async_database_url(self) -> str:
+    def active_redis_url(self) -> str | None:
+        """Return TEST_REDIS_URL when ENVIRONMENT == 'test' and set, else REDIS_URL."""
+        if self.ENVIRONMENT == "test" and self.TEST_REDIS_URL:
+            return self.TEST_REDIS_URL
+        return self.REDIS_URL
+
+    def _raw_database_url(self) -> str:
         url = (
             self.TEST_DATABASE_URL
             if self.ENVIRONMENT == "test" and self.TEST_DATABASE_URL
@@ -243,14 +364,23 @@ class Settings(BaseSettings):
         )
         if not url:
             raise ValueError("DATABASE_URL is not configured.")
-        if url.startswith("postgresql://"):
-            url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
-        elif url.startswith("postgres://"):
-            url = url.replace("postgres://", "postgresql+asyncpg://", 1)
-        # Strip ?schema=... if present to avoid driver issues with asyncpg
-        if "?schema=" in url:
-            url = url.split("?schema=")[0]
         return url
+
+    @property
+    def async_database_url(self) -> str:
+        cleaned_url, _ = parse_async_database_config(
+            self._raw_database_url(),
+            disable_prepared_statements=self.DB_DISABLE_PREPARED_STATEMENTS,
+        )
+        return cleaned_url
+
+    @property
+    def async_database_connect_args(self) -> dict[str, Any]:
+        _, connect_args = parse_async_database_config(
+            self._raw_database_url(),
+            disable_prepared_statements=self.DB_DISABLE_PREPARED_STATEMENTS,
+        )
+        return connect_args
 
 
 settings = Settings()

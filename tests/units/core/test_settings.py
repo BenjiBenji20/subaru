@@ -8,7 +8,11 @@ from pydantic import SecretStr
 # Ensure src is in sys.path for IDEs and test runners
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")))
 
-from core.settings import Settings
+from core.settings import (
+    Settings,
+    parse_async_database_config,
+    parse_sync_database_url,
+)
 
 
 def test_settings_default_values(monkeypatch: pytest.MonkeyPatch):
@@ -313,3 +317,86 @@ def test_section_c_model_reranker_tokenizer_and_docling_settings(
     assert configured.EMBEDDING_SEND_DIMENSIONS is True
     assert configured.RERANKER_BACKEND == "tei_http"
     assert configured.SEMANTIC_CHUNKING_BACKEND == "disabled"
+
+
+def test_section_d_and_e_settings_defaults_and_url_parsers(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    for var in (
+        "API_DOCS_URL",
+        "API_REDOC_URL",
+        "OPENAPI_URL",
+        "ENABLE_QDRANT",
+        "ENABLE_S3",
+        "ENABLE_DUCKDB",
+        "ENABLE_REDIS",
+        "ENABLE_AUTH_MIDDLEWARE",
+        "DUCKDB_BACKEND",
+        "QDRANT_LOCAL_PATH",
+        "QDRANT_PREFER_GRPC",
+        "DB_DISABLE_PREPARED_STATEMENTS",
+        "REDIS_URL",
+        "TEST_REDIS_URL",
+        "REDIS_SSL_CERT_REQS",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    s = Settings(_env_file=None)
+    assert s.API_DOCS_URL is None
+    assert s.API_REDOC_URL is None
+    assert s.OPENAPI_URL is None
+    assert s.ENABLE_QDRANT is True
+    assert s.ENABLE_S3 is True
+    assert s.ENABLE_DUCKDB is True
+    assert s.ENABLE_REDIS is True
+    assert s.ENABLE_AUTH_MIDDLEWARE is True
+    assert s.DUCKDB_BACKEND == "local"
+    assert s.QDRANT_LOCAL_PATH is None
+    assert s.QDRANT_PREFER_GRPC is False
+    assert s.DB_DISABLE_PREPARED_STATEMENTS is False
+    assert s.REDIS_SSL_CERT_REQS is None
+
+    # active_redis_url prefers TEST_REDIS_URL in test environment
+    test_s = Settings(
+        _env_file=None,
+        ENVIRONMENT="test",
+        REDIS_URL="redis://dev:6379/0",
+        TEST_REDIS_URL="redis://test:6379/1",
+        REDIS_SSL_CERT_REQS="",
+    )
+    assert test_s.active_redis_url == "redis://test:6379/1"
+    assert test_s.REDIS_SSL_CERT_REQS is None
+
+    dev_s = Settings(
+        _env_file=None,
+        ENVIRONMENT="dev",
+        REDIS_URL="redis://dev:6379/0",
+        TEST_REDIS_URL="redis://test:6379/1",
+    )
+    assert dev_s.active_redis_url == "redis://dev:6379/0"
+
+    # parse_async_database_config strips schema/pgbouncer/sslmode without losing other params
+    url, args = parse_async_database_config(
+        "postgresql://u:p@pooler.supabase.com:6543/postgres?schema=public&sslmode=require&application_name=rag"
+    )
+    assert url == "postgresql+asyncpg://u:p@pooler.supabase.com:6543/postgres?application_name=rag"
+    assert args == {"ssl": "require", "statement_cache_size": 0}
+
+    url2, args2 = parse_async_database_config(
+        "postgres://u:p@db.example.com:5432/app?sslmode=disable&pgbouncer=true"
+    )
+    assert url2 == "postgresql+asyncpg://u:p@db.example.com:5432/app"
+    assert args2 == {"ssl": False, "statement_cache_size": 0}
+
+    url3, args3 = parse_async_database_config(
+        "postgresql://u:p@localhost:5432/app?sslmode=verify-full",
+        disable_prepared_statements=True,
+    )
+    assert url3 == "postgresql+asyncpg://u:p@localhost:5432/app"
+    assert args3 == {"ssl": "verify-full", "statement_cache_size": 0}
+
+    # parse_sync_database_url preserves sslmode while stripping schema/pgbouncer
+    sync_url = parse_sync_database_url(
+        "postgresql+asyncpg://u:p@db.neon.tech:5432/neondb?schema=public&sslmode=require&pgbouncer=true"
+    )
+    assert sync_url == "postgresql+psycopg://u:p@db.neon.tech:5432/neondb?sslmode=require"
