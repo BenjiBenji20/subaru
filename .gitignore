@@ -1,3 +1,4 @@
+evals/results/
 notebook_tests/
 agent_plan/
 *.duckdb

@@ -104,6 +104,18 @@ Instead of a hardcoded count, the reranker trims normalized, descending-sorted c
 | **Relative Drop-Off** | `50%` (`RERANKER_RELATIVE_RATIO`) | Adapts per query by cutting off sharp relevance cliffs (e.g., if the top match scores `0.90`, chunks below `0.45` are discarded). |
 | **Token Budget & Upper Cap** | `3,000` tokens / `max_k=8` | Keeps prompt context focused regardless of chunk length, while always preserving at least the `#1` qualifying chunk even if it exceeds the token budget alone. |
 
+### Evaluation Results (RRF Baseline vs. Reranker + Dynamic Top-K Pruning)
+
+<img width="1807" height="260" alt="Screenshot 2026-12-12 210256" src="https://github.com/user-attachments/assets/00ae4214-da14-41cb-809e-d00bb62d9113" />
+
+- 92.7% Token Reduction: Pruning low-value tail candidates cut context consumption by over 90% compared to passing the unpruned candidate pool.
+
+- Higher Ranking Precision (MRR: 0.9037 → 0.9444): Trimming irrelevant chunks didn't hurt retrieval accuracy—17/18 on-topic queries still landed at rank #1 (+0.0407 MRR uplift over RRF).
+
+- 100% Off-Topic Rejection (6/6): The 0.30 minimum relevance floor blocked every out-of-scope query—including 3/3 near-domain adversarial prompts—with a +0.1069 separation margin between relevant and off-topic top scores.
+
+Dynamic pruning successfully decouples context size from a hardcoded top_k, keeping prompts lean while filtering out off-topic noise before generation.
+
 ---
 
 ## 6. Resilient Fallback to RRF Ranking
