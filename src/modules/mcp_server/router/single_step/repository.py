@@ -40,7 +40,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_COLLECTION_NAME = f"{settings.APP_NAME}_prototype"
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap for inline VLM base64
 _LOCAL_S3_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "minio"})
 _VLM_SYSTEM_INSTRUCTION = (
@@ -133,11 +132,24 @@ class SingleStepRepository:
         self._reranker = reranker
         self._s3_service = s3_service
         self._vlm_client = vlm_client
-        self._collection_name = (
-            collection_name
-            or (getattr(retriever, "collection_name", None) if retriever else None)
-            or _DEFAULT_COLLECTION_NAME
+        self._collection_name = collection_name or (
+            getattr(retriever, "collection_name", None) if retriever else None
         )
+
+    @property
+    def collection_name(self) -> str | None:
+        """Configured fallback Qdrant collection name, if any."""
+        return self._collection_name
+
+    def _resolve_collection_name(self, collection_name: str | None) -> str:
+        raw = collection_name if collection_name is not None else self._collection_name
+        coll = raw.strip() if isinstance(raw, str) else ""
+        if not coll:
+            raise RuntimeError(
+                "No Qdrant collection name configured. Pass collection_name or "
+                "configure the repository with one."
+            )
+        return coll
 
     # ------------------------------------------------------------------
     # DuckDB
@@ -168,25 +180,47 @@ class SingleStepRepository:
     async def get_qdrant_chunks_by_ids(
         self,
         chunk_ids: list[UUID],
+        user_id: UUID | None = None,
+        collection_name: str | None = None,
     ) -> list[RetrievedChunk]:
-        """Batch-fetch chunks from Qdrant by point ID while preserving requested order."""
+        """Batch-fetch chunks from Qdrant by point ID while preserving requested order.
+
+        User isolation is enforced primarily via the per-user ``collection_name``.
+        When ``user_id`` is also provided, any record whose payload carries a
+        conflicting ``user_id`` is rejected as defense-in-depth.
+        """
         if not chunk_ids:
             return []
         if self._qdrant is None:
             raise RuntimeError("Qdrant client was not provided to SingleStepRepository.")
+        coll = self._resolve_collection_name(collection_name)
 
-        if not await self._qdrant.collection_exists(self._collection_name):
-            logger.warning("Qdrant collection '%s' does not exist.", self._collection_name)
+        if not await self._qdrant.collection_exists(coll):
+            logger.warning("Qdrant collection '%s' does not exist.", coll)
             return []
 
         records = await self._qdrant.retrieve(
-            collection_name=self._collection_name,
+            collection_name=coll,
             ids=[str(cid) for cid in chunk_ids],
             with_payload=True,
             with_vectors=False,
         )
         by_id: dict[UUID, RetrievedChunk] = {}
+        expected_uid = str(user_id) if user_id is not None else None
         for rec in records:
+            payload = rec.payload or {}
+            rec_uid = payload.get("user_id")
+            if (
+                expected_uid is not None
+                and rec_uid is not None
+                and str(rec_uid) != expected_uid
+            ):
+                logger.warning(
+                    "Skipping chunk '%s' from collection '%s' due to user_id mismatch.",
+                    rec.id,
+                    coll,
+                )
+                continue
             chunk = _parse_qdrant_record(rec)
             by_id[chunk.chunk_id] = chunk
 
@@ -198,10 +232,17 @@ class SingleStepRepository:
         top_k: int,
         document_ids: list[UUID] | None = None,
         chunk_types: list[str] | None = None,
+        collection_name: str | None = None,
     ) -> list[RetrievedChunk]:
-        """Run Hybrid Search (dense + BM25 + RRF) with oversampling for deduplication."""
+        """Run Hybrid Search (dense + BM25 + RRF) with oversampling for deduplication.
+
+        ``collection_name`` is derived from ``user_id`` at the service layer
+        (per-user collection isolation). The repository does not generate
+        user_id or collection_name internally.
+        """
         if self._retriever is None:
             raise RuntimeError("DocumentRetriever was not provided to SingleStepRepository.")
+        coll = self._resolve_collection_name(collection_name)
 
         candidate_limit = max(top_k * 3, 15)
         return await self._retriever.retrieve(
@@ -210,6 +251,7 @@ class SingleStepRepository:
             prefetch_limit=candidate_limit,
             document_ids=document_ids,
             chunk_types=chunk_types,
+            collection_name=coll,
         )
 
     async def rerank_chunks(

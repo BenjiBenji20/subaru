@@ -117,6 +117,7 @@ class ChunkAssetResponse(BaseSchema):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    user_id: UUID | None = None
     document_id: UUID
     chunk_id: UUID
     asset_id: str
@@ -142,6 +143,7 @@ class TabularTableResponse(BaseSchema):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    user_id: UUID | None = None
     document_id: UUID
     chunk_id: UUID | None = None
     sheet_name: str | None = None
@@ -168,6 +170,7 @@ class DocumentResponse(BaseSchema):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    user_id: UUID | None = None
     source: str
     filename: str
     file_type: str
@@ -184,6 +187,7 @@ class IngestedDocumentResponse(BaseSchema):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    user_id: UUID | None = None
     document_id: UUID
     collection_name: str
     content_hash: str

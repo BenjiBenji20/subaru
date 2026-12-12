@@ -9,6 +9,10 @@ from modules.rag.retriever.schema import RetrievedChunk
 class ToolRequestScope(BaseModel):
     """Per-request security and deduplication scope shared with MCP tool services."""
 
+    user_id: UUID | None = Field(
+        default=None,
+        description="Owning user ID used to scope document retrieval and tool execution.",
+    )
     thread_id: str | None = Field(
         default=None,
         description="Active conversation thread ID used to isolate turn memory lookups.",

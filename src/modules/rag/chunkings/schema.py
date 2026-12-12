@@ -16,6 +16,7 @@ class DocumentMetadata(BaseModel):
     prev_id: UUID | None = Field(default=None, description="Previous chunk neighbor for context expansion")
     next_id: UUID | None = Field(default=None, description="Next chunk neighbor for context expansion")
     content_hash: str | None = Field(default=None, description="skip re-ingesting unchanged files")
+    user_id: UUID | None = Field(default=None, description="Owning user ID for vector-level scoping of this chunk.")
 
 
 class AssetMetadata(BaseModel):

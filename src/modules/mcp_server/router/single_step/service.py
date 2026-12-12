@@ -42,11 +42,12 @@ from modules.mcp_server.router.single_step.sql_guardrail import DuckDBSQLGuardra
 from modules.mcp_server.router.single_step.vision_guardrail import VisionGuardrail
 from modules.mcp_server.schema import ToolRequestScope
 
+logger = logging.getLogger(__name__)
+
+
 if TYPE_CHECKING:
     from modules.rag.retriever.document_reranker import DocumentReranker
     from modules.rag.retriever.document_retriever import DocumentRetriever
-
-logger = logging.getLogger(__name__)
 
 
 class SingleStepService:
@@ -67,6 +68,22 @@ class SingleStepService:
         self._memory_guardrail = memory_guardrail
         self._vision_guardrail = vision_guardrail
         self._scope = scope
+
+    def _collection_name_for_scope(self) -> str:
+        """Resolve the Qdrant collection name for the active request scope.
+
+        Uses the user's physically isolated collection ``{prefix}_user_{user_id}``
+        when ``scope.user_id`` is present. Falls back to an explicitly configured
+        repository collection only when no ``user_id`` is in scope; otherwise fails
+        closed with ``GuardrailError``.
+        """
+        if self._scope and self._scope.user_id is not None:
+            return settings.user_collection_name(self._scope.user_id)
+        if self._repo.collection_name:
+            return self._repo.collection_name
+        raise GuardrailError(
+            "No active user_id in request scope to resolve an isolated Qdrant collection."
+        )
 
     # ------------------------------------------------------------------
     # Tool 1: run_duckdb_sql
@@ -120,7 +137,12 @@ class SingleStepService:
             scope=self._scope,
         )
 
-        anchors = await self._repo.get_qdrant_chunks_by_ids([params.chunk_id])
+        coll = self._collection_name_for_scope()
+        anchors = await self._repo.get_qdrant_chunks_by_ids(
+            [params.chunk_id],
+            user_id=self._scope.user_id if self._scope else None,
+            collection_name=coll,
+        )
         if not anchors:
             return ExpandContextResponse(
                 anchor_chunk_id=params.chunk_id,
@@ -151,7 +173,11 @@ class SingleStepService:
                 count=0,
             )
 
-        neighbors = await self._repo.get_qdrant_chunks_by_ids(neighbor_ids)
+        neighbors = await self._repo.get_qdrant_chunks_by_ids(
+            neighbor_ids,
+            user_id=self._scope.user_id if self._scope else None,
+            collection_name=coll,
+        )
         if params.document_ids:
             allowed_docs = set(params.document_ids)
             neighbors = [c for c in neighbors if c.document_id in allowed_docs]
@@ -184,11 +210,13 @@ class SingleStepService:
             scope=self._scope,
         )
 
+        coll = self._collection_name_for_scope()
         candidates = await self._repo.hybrid_search_chunks(
             query=params.query,
             top_k=params.top_k,
             document_ids=params.document_ids,
             chunk_types=params.chunk_types,
+            collection_name=coll,
         )
 
         fresh = [c for c in candidates if c.chunk_id not in params.exclude_chunk_ids]

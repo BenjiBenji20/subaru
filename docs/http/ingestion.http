@@ -1,12 +1,43 @@
-@baseUrl = http://127.0.0.1:8080
+# ==============================================================================
+# RAG DOCUMENT INGESTION PIPELINE API
+# ==============================================================================
+# Flow:
+#   STEP 0 -> Authenticate (sets access_token cookie & captures Bearer token)
+#   STEP 1 -> POST /api/signed-upload-urls  (generate presigned S3 PUT URLs)
+#   STEP 2 -> PUT  {{uploadUrl}}            (upload raw bytes directly to S3/MinIO)
+#   STEP 3 -> POST /api/confirm-uploads     (verify S3 objects, persist Document
+#             rows owned by the authenticated user_id, and trigger background
+#             ingestion into Qdrant collection `{prefix}_user_{user_id}`)
+# ==============================================================================
+
 
 ### =========================================================================
-### STEP 1: Generate Signed S3 Upload URLs (Markdown — ready to run with README.md)
-### Click "Send Request" here first, then run Step 2, then Step 3.
+### STEP 0: Authenticate to obtain access token (sets HTTP-Only cookies too)
+### Uses seeded Super Admin credentials from settings. Run this first.
+### =========================================================================
+# @name login
+POST {{host}}/api/public/auth/login
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+
+{
+  "username": "superadmin1",
+  "plain_password": "Admin@123456"
+}
+
+### Capture access token from Step 0 response (camelCase via BaseSchema)
+@accessToken = {{login.response.body.$.authTokenPayload.accessToken}}
+
+
+### =========================================================================
+### STEP 1: Generate Signed S3 Upload URLs (201 Created)
+### Click "Send Request" here after Step 0, then run Step 2, then Step 3.
 ### =========================================================================
 # @name generateUrls
-POST {{baseUrl}}/api/signed-upload-urls
+POST {{host}}/api/signed-upload-urls
 Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
 
 [
   {
@@ -22,12 +53,12 @@ Content-Type: application/json
 @fileType = {{generateUrls.response.body.$.0.fileType}}
 @mimeType = {{generateUrls.response.body.$.0.mimeType}}
 @storageKey = {{generateUrls.response.body.$.0.storageKey}}
-@expiresIn = {{generateUrls.response.body.$.0.expiresIn}}
 
 
 ### =========================================================================
 ### STEP 2: Upload actual file bytes directly to S3 / MinIO using the signed URL
 ### Content-Type MUST match the contentType requested in Step 1.
+### Do NOT include Authorization or X-Header here (presigned S3 request).
 ### =========================================================================
 PUT {{uploadUrl}}
 Content-Type: {{mimeType}}
@@ -36,10 +67,16 @@ Content-Type: {{mimeType}}
 
 
 ### =========================================================================
-### STEP 3: Confirm uploaded file & trigger background ingestion pipeline
+### STEP 3: Confirm uploaded files & trigger per-user background ingestion (201)
+### Extracts `user_id` from the verified JWT (`get_current_user_id`), persists
+### Document rows scoped to `user_id`, and indexes vectors into the user's
+### isolated Qdrant collection (`{QDRANT_COLLECTION_PREFIX}_user_{user_id}`).
 ### =========================================================================
-POST {{baseUrl}}/api/confirm-uploads
+# @name confirmUploads
+POST {{host}}/api/confirm-uploads
 Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
 
 [
   {
@@ -47,8 +84,7 @@ Content-Type: application/json
     "filename": "{{filename}}",
     "fileType": "{{fileType}}",
     "mimeType": "{{mimeType}}",
-    "storageKey": "{{storageKey}}",
-    "expiresIn": {{expiresIn}}
+    "storageKey": "{{storageKey}}"
   }
 ]
 
@@ -58,37 +94,57 @@ Content-Type: application/json
 ### Replace `< ../../path/to/file` in your PUT requests to upload each file.
 ### =========================================================================
 # @name generateBulkUrls
-POST {{baseUrl}}/api/signed-upload-urls
+POST {{host}}/api/signed-upload-urls
 Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
 
 [
   {
     "filename": "sample.pdf",
-    "contentType": "application/pdf",
-    "expiresIn": 3600
+    "contentType": "application/pdf"
   },
   {
     "filename": "metrics.csv",
-    "contentType": "text/csv",
-    "expiresIn": 3600
+    "contentType": "text/csv"
   },
   {
     "filename": "main.py",
-    "contentType": "text/x-python",
-    "expiresIn": 3600
+    "contentType": "text/x-python"
   }
 ]
 
 
 ### =========================================================================
-### NEGATIVE TEST: Invalid MIME type (expected: 422 Unprocessable Entity)
+### NEGATIVE TEST 1: Invalid MIME type (expected: 422 Unprocessable Entity)
 ### =========================================================================
-POST {{baseUrl}}/api/signed-upload-urls
+POST {{host}}/api/signed-upload-urls
 Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
 
 [
   {
     "filename": "archive.zip",
     "contentType": "application/zip"
+  }
+]
+
+
+### =========================================================================
+### NEGATIVE TEST 2: Invalid / unauthorized token on confirm-uploads (expected: 401)
+### =========================================================================
+POST {{host}}/api/confirm-uploads
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer invalid-token
+
+[
+  {
+    "source": "{{source}}",
+    "filename": "{{filename}}",
+    "fileType": "{{fileType}}",
+    "mimeType": "{{mimeType}}",
+    "storageKey": "{{storageKey}}"
   }
 ]

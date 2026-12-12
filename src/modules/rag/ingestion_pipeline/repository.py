@@ -35,7 +35,9 @@ class IngestionRepository:
         return result.scalar_one_or_none()
 
 
-    async def create_documents(self, documents: list[dict]) -> list[Document]:
+    async def create_documents(
+        self, documents: list[dict], user_id: UUID | None = None
+    ) -> list[Document]:
         if not documents:
             return []
 
@@ -47,6 +49,7 @@ class IngestionRepository:
                 mime_type=document["mime_type"],
                 file_size_bytes=document["file_size_bytes"],
                 storage_key=document["storage_key"],
+                user_id=user_id if user_id is not None else document.get("user_id"),
             )
             for document in documents
         ]
@@ -56,9 +59,10 @@ class IngestionRepository:
         return docs_to_create
 
 
-    async def create_ingested_document(self, data: dict) -> IngestedDocument:
+    async def create_ingested_document(self, data: dict, user_id: UUID | None = None) -> IngestedDocument:
         ingested = IngestedDocument(
             document_id=data["document_id"],
+            user_id=user_id if user_id is not None else data.get("user_id"),
             collection_name=data["collection_name"],
             content_hash=data["content_hash"],
             chunking_strategy=data.get("chunking_strategy"),
@@ -73,13 +77,16 @@ class IngestionRepository:
         return ingested
 
 
-    async def create_chunk_assets(self, assets: list[dict]) -> list[ChunkAsset]:
+    async def create_chunk_assets(
+        self, assets: list[dict], user_id: UUID | None = None
+    ) -> list[ChunkAsset]:
         if not assets:
             return []
 
         rows = [
             ChunkAsset(
                 document_id=asset["document_id"],
+                user_id=user_id if user_id is not None else asset.get("user_id"),
                 chunk_id=asset["chunk_id"],
                 asset_id=asset["asset_id"],
                 asset_type=asset.get("asset_type", AssetType.IMAGE),
@@ -102,13 +109,16 @@ class IngestionRepository:
         return rows
 
 
-    async def create_tabular_tables(self, tables: list[dict]) -> list[TabularTable]:
+    async def create_tabular_tables(
+        self, tables: list[dict], user_id: UUID | None = None
+    ) -> list[TabularTable]:
         if not tables:
             return []
 
         rows = [
             TabularTable(
                 document_id=table["document_id"],
+                user_id=user_id if user_id is not None else table.get("user_id"),
                 chunk_id=table.get("chunk_id"),
                 sheet_name=table.get("sheet_name"),
                 table_title=table.get("table_title"),

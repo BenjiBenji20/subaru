@@ -1,6 +1,7 @@
 from typing import Literal
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from uuid import UUID
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -63,6 +64,24 @@ class Settings(BaseSettings):
     # QDrant db
     QDRANT_API_KEY: SecretStr | None = SecretStr("provide_a_value")
     QDRANT_CLUSTER_ENDPOINT: str | None = None
+    QDRANT_COLLECTION_PREFIX: str = "hybrid-agentic-rag"
+
+    def user_collection_name(self, user_id: UUID | str) -> str:
+        """Derive a per-user Qdrant collection name from the owning user ID.
+
+        Each user gets their own physically isolated Qdrant collection:
+        ``{prefix}_user_{user_id}``. Chunks from one user can never reach
+        another user's collection.
+        """
+        if isinstance(user_id, UUID):
+            normalized_id = str(user_id).strip()
+        else:
+            normalized_id = user_id.strip()
+        
+        if normalized_id is None:
+            raise ValueError("user_id is required to derive a Qdrant collection name.")
+
+        return f"{self.QDRANT_COLLECTION_PREFIX.strip()}_user_{normalized_id}"
     
     # Postgres - Supabase or cloud-based compatible
     DATABASE_URL: str | None = None

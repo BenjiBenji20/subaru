@@ -15,7 +15,6 @@ from modules.rag.embeddings.document_embedder import DocumentEmbedder
 from modules.rag.retriever.schema import RetrievedChunk
 from modules.rag.embeddings.document_vector_store import _build_bm25_encoders
 from clients.qdrant_client import qdrant_client
-from core.settings import settings
 from uuid import UUID
 import asyncio
 import  logging 
@@ -26,7 +25,7 @@ class DocumentRetriever:
     def __init__(
         self,
         embedder: DocumentEmbedder | None = None,
-        collection_name: str = f"{settings.APP_NAME}_prototype",
+        collection_name: str | None = None,
         dense_vector_name: str = "dense",
         sparse_vector_name: str = "bm25",
         sparse_model_name: str = "Qdrant/bm25",
@@ -48,18 +47,31 @@ class DocumentRetriever:
         prefetch_limit: int = 20,
         document_ids: list[UUID] | None = None,
         chunk_types: list[str] | None = None,
+        collection_name: str | None = None,
     ) -> list[RetrievedChunk]:
         """
-        Retrieve document chunk applying Hybrid retrieval[bm25 + semantic] and RRF
+        Retrieve document chunk applying Hybrid retrieval[bm25 + semantic] and RRF.
+
+        ``collection_name`` overrides the instance-level collection for this call,
+        enabling per-user collection isolation without the pipeline generating
+        user_id internally.
         """
         cleaned_query = query.strip()
         if not cleaned_query:
             logger.warning("No query found after stripping the whitespaces.")
             return []
-        
+
+        raw_coll = collection_name if collection_name is not None else self.collection_name
+        coll = raw_coll.strip() if isinstance(raw_coll, str) else ""
+        if not coll:
+            raise ValueError(
+                "No Qdrant collection name configured for retrieval. "
+                "Pass collection_name or configure DocumentRetriever with one."
+            )
+
         client = qdrant_client()
-        if not await client.collection_exists(self.collection_name):
-            logger.warning(f"No found QDrant collection with name: {self.collection_name}")
+        if not await client.collection_exists(coll):
+            logger.warning(f"No found QDrant collection with name: {coll}")
             return []
         
         # encode desnse + bm25 sparse query vectors concurrently
@@ -71,7 +83,7 @@ class DocumentRetriever:
         # optional payload filters (backed by qdrant payload indexes)
         query_filter = self._build_filter(
             document_ids=document_ids, 
-            chunk_types=chunk_types
+            chunk_types=chunk_types,
         )
         
         # single qdrant rpc: dense + bm25 prefetch fused server-side with rrf
@@ -104,7 +116,7 @@ class DocumentRetriever:
                         k=60, weights=[1.3, 0.7] # rely on semantic
                     )
                 ),
-                collection_name=self.collection_name,
+                collection_name=coll,
                 limit=top_k,
                 with_payload=True,
                 with_vectors=False,
@@ -113,7 +125,7 @@ class DocumentRetriever:
             logger.info("Query only with semantic search")
             # fallback if query had only stopwords (empty bm25 vector)
             response = await client.query_points(
-                collection_name=self.collection_name,
+                collection_name=coll,
                 query=dense_vector,
                 using=self.dense_vector_name,
                 query_filter=query_filter,
@@ -126,7 +138,7 @@ class DocumentRetriever:
 
 
     def _build_filter(
-        self, 
+        self,
         document_ids: list[UUID] | None = None,
         chunk_types: list[str] | None = None,
     ) -> Filter | None:

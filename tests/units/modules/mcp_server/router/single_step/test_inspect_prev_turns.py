@@ -1,5 +1,6 @@
 import json
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from fastmcp import Client
@@ -35,7 +36,7 @@ class TestInspectPrevTurnsService:
         # Malformed payload should be skipped gracefully rather than crashing
         mock_redis_client.store["thread:thread-1:turn:turn-bad"] = "{not-valid-json"
 
-        scope = ToolRequestScope(thread_id="thread-1")
+        scope = ToolRequestScope(user_id=uuid4(), thread_id="thread-1")
         service = SingleStepService(
             repo=SingleStepRepository(redis=mock_redis_client),
             memory_guardrail=MemoryGuardrail(max_turns=3),
@@ -68,7 +69,8 @@ class TestInspectPrevTurnsService:
     async def test_blocks_cross_thread_access(
         self, mock_redis_client: SimpleNamespace
     ) -> None:
-        scope = ToolRequestScope(thread_id="thread-owner")
+        user_id = uuid4()
+        scope = ToolRequestScope(user_id=user_id, thread_id="thread-owner")
         service = SingleStepService(
             repo=SingleStepRepository(redis=mock_redis_client),
             memory_guardrail=MemoryGuardrail(),
@@ -105,7 +107,9 @@ class TestInspectPrevTurnsMCPTool:
             tags = set((tool.meta or {}).get("fastmcp", {}).get("tags", []))
             assert {"single_step", "multi_step", "agentic"}.issubset(tags)
 
-            async with tool_request_scope(ToolRequestScope(thread_id="thread-7")):
+            async with tool_request_scope(
+                ToolRequestScope(user_id=uuid4(), thread_id="thread-7")
+            ):
                 result = await client.call_tool(
                     "inspect_prev_turns",
                     {"turn_ids": ["turn-2", "turn-missing"]},
@@ -122,7 +126,9 @@ class TestInspectPrevTurnsMCPTool:
         self, mock_redis_client: SimpleNamespace
     ) -> None:
         async with Client(rag_mcp) as client:
-            async with tool_request_scope(ToolRequestScope(thread_id="thread-a")):
+            async with tool_request_scope(
+                ToolRequestScope(user_id=uuid4(), thread_id="thread-a")
+            ):
                 with pytest.raises(ToolError, match="Cross-thread"):
                     await client.call_tool(
                         "inspect_prev_turns",

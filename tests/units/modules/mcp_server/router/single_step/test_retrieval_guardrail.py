@@ -16,7 +16,10 @@ class TestRetrievalGuardrailSearch:
     def test_validates_clamps_and_applies_scope(self, guardrail: RetrievalGuardrail) -> None:
         doc_id = uuid4()
         seen_id = uuid4()
-        scope = ToolRequestScope(document_ids=[doc_id], seen_chunk_ids={seen_id})
+        user_id = uuid4()
+        scope = ToolRequestScope(
+            user_id=user_id, document_ids=[doc_id], seen_chunk_ids={seen_id}
+        )
 
         params = guardrail.validate_search(
             rewritten_query="  Q4 operating margin breakdown  ",
@@ -51,7 +54,8 @@ class TestRetrievalGuardrailExpand:
     def test_parses_uuid_string_and_enforces_scope(self, guardrail: RetrievalGuardrail) -> None:
         chunk_id = uuid4()
         doc_id = uuid4()
-        scope = ToolRequestScope(document_ids=[doc_id])
+        user_id = uuid4()
+        scope = ToolRequestScope(user_id=user_id, document_ids=[doc_id])
 
         params = guardrail.validate_neighbor_expansion(
             chunk_id=str(chunk_id),

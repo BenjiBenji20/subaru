@@ -63,7 +63,7 @@ def make_scored_point(
 
 def test_init_defaults_and_custom_params() -> None:
     default = Deduplication()
-    assert default.collection_name == f"{settings.APP_NAME}_prototype"
+    assert default.collection_name is None
     assert default.vector_name == "dense"
     assert default.similarity_threshold == 80.0
     assert default.sample_size == 8
@@ -158,7 +158,7 @@ class TestCheckContentMatching:
             None,
         )
 
-        result = await Deduplication().check_content_matching(path=f)
+        result = await Deduplication(collection_name="test_col").check_content_matching(path=f)
 
         assert result.is_duplicate is True
         assert result.content_hash == expected_hash
@@ -169,7 +169,9 @@ class TestCheckContentMatching:
     ) -> None:
         mock_qdrant_client.scroll.return_value = ([], None)
 
-        result = await Deduplication().check_content_matching(content_hash="fresh-hash")
+        result = await Deduplication(collection_name="test_col").check_content_matching(
+            content_hash="fresh-hash"
+        )
 
         assert result.is_duplicate is False
         assert result.match_type == "none"
@@ -182,7 +184,9 @@ class TestCheckContentMatching:
     ) -> None:
         mock_qdrant_client.collection_exists.return_value = False
 
-        result = await Deduplication().check_content_matching(content_hash="hash-1")
+        result = await Deduplication(collection_name="test_col").check_content_matching(
+            content_hash="hash-1"
+        )
 
         assert result.is_duplicate is False
         assert result.content_hash == "hash-1"
@@ -193,7 +197,9 @@ class TestCheckContentMatching:
     ) -> None:
         mock_qdrant_client.scroll.return_value = ([SimpleNamespace(payload=None)], None)
 
-        result = await Deduplication().check_content_matching(content_hash="hash-2")
+        result = await Deduplication(collection_name="test_col").check_content_matching(
+            content_hash="hash-2"
+        )
 
         assert result.is_duplicate is True
         assert result.match_type == "exact"
@@ -203,7 +209,13 @@ class TestCheckContentMatching:
         self, mock_qdrant_client: MagicMock
     ) -> None:
         with pytest.raises(ValueError, match="Provide either 'path' or 'content_hash'"):
-            await Deduplication().check_content_matching()
+            await Deduplication(collection_name="test_col").check_content_matching()
+
+    async def test_sad_missing_collection_name_raises_value_error(
+        self, mock_qdrant_client: MagicMock
+    ) -> None:
+        with pytest.raises(ValueError, match="No Qdrant collection name configured"):
+            await Deduplication().check_content_matching(content_hash="hash-no-col")
 
     async def test_sad_qdrant_scroll_error_propagates(
         self, mock_qdrant_client: MagicMock
@@ -211,7 +223,9 @@ class TestCheckContentMatching:
         mock_qdrant_client.scroll.side_effect = RuntimeError("Qdrant unavailable")
 
         with pytest.raises(RuntimeError, match="Qdrant unavailable"):
-            await Deduplication().check_content_matching(content_hash="hash-err")
+            await Deduplication(collection_name="test_col").check_content_matching(
+                content_hash="hash-err"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +238,7 @@ class TestCheckVectorSimilarity:
     async def test_edge_empty_chunks_or_missing_collection_returns_empty_dict(
         self, mock_qdrant_client: MagicMock
     ) -> None:
-        dedup = Deduplication(vector_name="dense")
+        dedup = Deduplication(collection_name="test_col", vector_name="dense")
 
         assert await dedup.check_vector_similarity([]) == {}
         mock_qdrant_client.collection_exists.assert_not_awaited()
@@ -232,6 +246,14 @@ class TestCheckVectorSimilarity:
         mock_qdrant_client.collection_exists.return_value = False
         assert await dedup.check_vector_similarity([make_embedded_chunk()]) == {}
         mock_qdrant_client.query_points.assert_not_awaited()
+
+    async def test_sad_missing_collection_name_raises_value_error(
+        self, mock_qdrant_client: MagicMock
+    ) -> None:
+        dedup = Deduplication(vector_name="dense")
+        with pytest.raises(ValueError, match="No Qdrant collection name configured"):
+            await dedup.check_vector_similarity([make_embedded_chunk()])
+        mock_qdrant_client.collection_exists.assert_not_awaited()
 
     async def test_happy_scores_candidates_excludes_self_and_dedupes_per_chunk(
         self, mock_qdrant_client: MagicMock
@@ -259,7 +281,7 @@ class TestCheckVectorSimilarity:
             ),
         ]
 
-        dedup = Deduplication(vector_name="dense")
+        dedup = Deduplication(collection_name="test_col", vector_name="dense")
         candidates = await dedup.check_vector_similarity([c1, c2])
 
         assert set(candidates.keys()) == {"doc-A", "doc-B"}
@@ -284,7 +306,7 @@ class TestCheckVectorSimilarity:
         ]
         mock_qdrant_client.query_points.return_value = SimpleNamespace(points=[])
 
-        dedup = Deduplication(vector_name="dense", sample_size=3)
+        dedup = Deduplication(collection_name="test_col", vector_name="dense", sample_size=3)
         await dedup.check_vector_similarity(chunks)
 
         assert mock_qdrant_client.query_points.await_count == 3
@@ -381,10 +403,12 @@ class TestDeduplicateOrchestrator:
         )
 
         embedded = [make_embedded_chunk(source="docs/Q3_Report_v2.pdf", content_hash="h-v2")]
+        user_collection = settings.user_collection_name(uuid4())
         result = await Deduplication(vector_name="dense").deduplicate(
             content_hash="h-v2",
             embedded_chunks=embedded,
             uploader="alice",
+            collection_name=user_collection,
         )
 
         assert result.is_duplicate is True
@@ -392,6 +416,7 @@ class TestDeduplicateOrchestrator:
         assert result.existing_document_id == "doc-B"
         assert result.score >= 80.0
         assert result.content_hash == "h-v2"
+        assert mock_qdrant_client.query_points.call_args.kwargs["collection_name"] == user_collection
 
     async def test_edge_stage2_below_threshold_returns_not_duplicate(
         self, mock_qdrant_client: MagicMock
@@ -408,7 +433,7 @@ class TestDeduplicateOrchestrator:
         )
 
         embedded = [make_embedded_chunk(source="fresh.pdf", content_hash="h-fresh")]
-        result = await Deduplication(vector_name="dense").deduplicate(
+        result = await Deduplication(collection_name="test_col", vector_name="dense").deduplicate(
             embedded_chunks=embedded,
             uploader="alice",
         )
@@ -435,7 +460,7 @@ class TestDeduplicateOrchestrator:
         )
 
         embedded = [make_embedded_chunk(source="report.pdf", content_hash="h-b")]
-        result = await Deduplication(vector_name="dense").deduplicate(
+        result = await Deduplication(collection_name="test_col", vector_name="dense").deduplicate(
             embedded_chunks=embedded,
             uploader="alice",
         )
@@ -449,7 +474,7 @@ class TestDeduplicateOrchestrator:
         self, mock_qdrant_client: MagicMock
     ) -> None:
         mock_qdrant_client.query_points.return_value = SimpleNamespace(points=[])
-        dedup = Deduplication(vector_name="dense")
+        dedup = Deduplication(collection_name="test_col", vector_name="dense")
 
         empty_res = await dedup.deduplicate()
         assert empty_res.is_duplicate is False
@@ -459,3 +484,19 @@ class TestDeduplicateOrchestrator:
         no_cand_res = await dedup.deduplicate(embedded_chunks=[make_embedded_chunk()])
         assert no_cand_res.is_duplicate is False
         assert no_cand_res.match_type == "none"
+
+    async def test_per_call_collection_name_isolates_users(
+        self, mock_qdrant_client: MagicMock
+    ) -> None:
+        col_a = settings.user_collection_name(uuid4())
+        col_b = settings.user_collection_name(uuid4())
+        mock_qdrant_client.query_points.return_value = SimpleNamespace(points=[])
+
+        dedup = Deduplication(collection_name=col_a, vector_name="dense")
+        await dedup.deduplicate(
+            embedded_chunks=[make_embedded_chunk()],
+            collection_name=col_b,
+        )
+
+        mock_qdrant_client.collection_exists.assert_awaited_once_with(col_b)
+        assert mock_qdrant_client.query_points.call_args.kwargs["collection_name"] == col_b

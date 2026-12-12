@@ -15,7 +15,6 @@ from pydantic import BaseModel
 from qdrant_client.http.models import FieldCondition, Filter, MatchValue
 
 from clients.qdrant_client import qdrant_client
-from core.settings import settings
 from modules.rag.embeddings.schema import EmbeddedChunk
 
 logger = logging.getLogger(__name__)
@@ -39,7 +38,7 @@ class Deduplication:
 
     def __init__(
         self,
-        collection_name: str = f"{settings.APP_NAME}_prototype",
+        collection_name: str | None = None,
         vector_name: str | None = "dense",
         similarity_threshold: float = 80.0,
         sample_size: int = 8,
@@ -48,6 +47,17 @@ class Deduplication:
         self.vector_name = vector_name
         self.similarity_threshold = similarity_threshold
         self.sample_size = sample_size
+
+
+    def _resolve_collection_name(self, collection_name: str | None = None) -> str:
+        raw = collection_name if collection_name is not None else self.collection_name
+        cleaned = raw.strip() if isinstance(raw, str) else ""
+        if not cleaned:
+            raise ValueError(
+                "No Qdrant collection name configured for deduplication. "
+                "Pass collection_name or configure Deduplication with one."
+            )
+        return cleaned
 
 
     def compute_file_hash(self, path: Path | str) -> str:
@@ -66,6 +76,7 @@ class Deduplication:
         self,
         path: Path | str | None = None,
         content_hash: str | None = None,
+        collection_name: str | None = None,
     ) -> DedupResult:
         """Stage 1: Exact SHA-256 content_hash lookup in Qdrant (100% match)."""
         if content_hash is None:
@@ -73,12 +84,13 @@ class Deduplication:
                 raise ValueError("Provide either 'path' or 'content_hash'.")
             content_hash = self.compute_file_hash(path)
 
+        coll = self._resolve_collection_name(collection_name)
         client = qdrant_client()
-        if not await client.collection_exists(self.collection_name):
+        if not await client.collection_exists(coll):
             return DedupResult(is_duplicate=False, content_hash=content_hash)
 
         records, _ = await client.scroll(
-            collection_name=self.collection_name,
+            collection_name=coll,
             scroll_filter=Filter(
                 must=[
                     FieldCondition(
@@ -114,13 +126,15 @@ class Deduplication:
     async def check_vector_similarity(
         self,
         embedded_chunks: list[EmbeddedChunk],
+        collection_name: str | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Stage 2 (up to 80%): Query Qdrant with sampled chunk vectors to score candidate docs."""
         if not embedded_chunks:
             return {}
 
+        coll = self._resolve_collection_name(collection_name)
         client = qdrant_client()
-        if not await client.collection_exists(self.collection_name):
+        if not await client.collection_exists(coll):
             return {}
 
         # Evenly sample up to self.sample_size chunks across the document
@@ -137,7 +151,7 @@ class Deduplication:
 
         for emb in sampled:
             response = await client.query_points(
-                collection_name=self.collection_name,
+                collection_name=coll,
                 query=emb.vectors,
                 using=self.vector_name,
                 limit=5,
@@ -228,6 +242,7 @@ class Deduplication:
         embedded_chunks: list[EmbeddedChunk] | None = None,
         source: str | None = None,
         uploader: str | None = None,
+        collection_name: str | None = None,
     ) -> DedupResult:
         """Run Stage 2 near-duplicate weighted scoring (80% content + 15% filename + 5% uploader)."""
         resolved_hash = content_hash
@@ -238,7 +253,10 @@ class Deduplication:
         if resolved_hash is None:
             resolved_hash = embedded_chunks[0].chunk.metadata.content_hash
 
-        candidates = await self.check_vector_similarity(embedded_chunks)
+        candidates = await self.check_vector_similarity(
+            embedded_chunks,
+            collection_name=collection_name,
+        )
         if not candidates:
             return DedupResult(is_duplicate=False, content_hash=resolved_hash)
 

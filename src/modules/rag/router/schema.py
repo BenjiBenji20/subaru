@@ -103,6 +103,10 @@ class ToolCallTrace(BaseModel):
 class SingleStepRequest(BaseModel):
     """Input payload for the single-step grounded RAG + precision tools route."""
     query: str = Field(description="User message to answer.")
+    user_id: UUID | None = Field(
+        default=None,
+        description="Owning user ID used to scope retrieval to this user's documents.",
+    )
     thread_id: str | None = Field(
         default=None,
         description="Active conversation thread ID used to scope previous turn inspection.",

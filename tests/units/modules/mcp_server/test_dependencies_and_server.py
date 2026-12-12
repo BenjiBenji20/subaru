@@ -1,4 +1,5 @@
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import duckdb
 import pytest
@@ -128,7 +129,9 @@ class TestFastMCPServerAndDI:
             tools = await client.list_tools()
             assert [t.name for t in tools] == ["ping_di"]
 
-            with tool_request_scope(ToolRequestScope(thread_id="thread-42")):
+            with tool_request_scope(
+                ToolRequestScope(user_id=uuid4(), thread_id="thread-42")
+            ):
                 res1 = await client.call_tool("ping_di", {"sql": "SELECT 1 LIMIT 1"})
                 res2 = await client.call_tool("ping_di", {"sql": "SELECT 2 LIMIT 1"})
 

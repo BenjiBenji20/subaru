@@ -1,5 +1,6 @@
 import os
 import sys
+from uuid import uuid4
 
 import pytest
 
@@ -52,3 +53,38 @@ def test_database_url_prefers_test_database_url_in_test_environment(monkeypatch:
         TEST_DATABASE_URL="postgresql://user:pass@localhost:5432/testdb?schema=public",
     )
     assert settings.async_database_url == "postgresql+asyncpg://user:pass@localhost:5432/testdb"
+
+
+def test_qdrant_collection_prefix_and_user_collection_name(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("QDRANT_COLLECTION_PREFIX", raising=False)
+    settings = Settings(_env_file=None)
+    user_id = uuid4()
+
+    assert settings.QDRANT_COLLECTION_PREFIX == "hybrid-agentic-rag"
+    assert settings.user_collection_name(user_id) == f"hybrid-agentic-rag_user_{user_id}"
+    assert settings.user_collection_name(str(user_id).upper()) == f"hybrid-agentic-rag_user_{user_id}"
+
+
+def test_user_collection_name_respects_custom_prefix(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    settings = Settings(_env_file=None, QDRANT_COLLECTION_PREFIX="custom-tenant")
+    user_id = uuid4()
+    assert settings.user_collection_name(user_id) == f"custom-tenant_user_{user_id}"
+
+
+@pytest.mark.parametrize("bad_user_id", [None, "", "   ", "not-a-uuid", "None"])
+def test_user_collection_name_rejects_invalid_user_id(
+    monkeypatch: pytest.MonkeyPatch, bad_user_id
+):
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    settings = Settings(_env_file=None)
+    with pytest.raises(ValueError):
+        settings.user_collection_name(bad_user_id)
+
+
+def test_user_collection_name_rejects_blank_prefix(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    settings = Settings(_env_file=None, QDRANT_COLLECTION_PREFIX="   ")
+    with pytest.raises(ValueError, match="QDRANT_COLLECTION_PREFIX"):
+        settings.user_collection_name(uuid4())

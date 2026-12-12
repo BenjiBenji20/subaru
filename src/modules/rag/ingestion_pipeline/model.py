@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import (
@@ -19,6 +19,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from base.postgres_base import Base, TimestampMixin, uuid_pk
 from modules.rag.chunkings.schema import PDFTriage
+
+if TYPE_CHECKING:
+    from modules.system.authentication.auth_model import User
 
 INGESTION_SCHEMA = "ingestion"
 
@@ -46,6 +49,12 @@ class Document(TimestampMixin, Base):
     __table_args__ = {"schema": INGESTION_SCHEMA}
 
     id: Mapped[uuid_pk]
+    user_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("auth.users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     source: Mapped[str] = mapped_column(String(500), nullable=False)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     file_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
@@ -80,6 +89,12 @@ class Document(TimestampMixin, Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    owner: Mapped["User | None"] = relationship(
+        "User",
+        foreign_keys="[Document.user_id]",
+        viewonly=True,
+        back_populates="documents",
+    )
 
 
 class IngestedDocument(TimestampMixin, Base):
@@ -89,6 +104,12 @@ class IngestedDocument(TimestampMixin, Base):
     __table_args__ = {"schema": INGESTION_SCHEMA}
 
     id: Mapped[uuid_pk]
+    user_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("auth.users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     document_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey(f"{INGESTION_SCHEMA}.documents.id", ondelete="CASCADE"),
@@ -125,6 +146,12 @@ class ChunkAsset(TimestampMixin, Base):
     )
 
     id: Mapped[uuid_pk]
+    user_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("auth.users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     document_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey(f"{INGESTION_SCHEMA}.documents.id", ondelete="CASCADE"),
@@ -176,6 +203,12 @@ class TabularTable(TimestampMixin, Base):
     )
 
     id: Mapped[uuid_pk]
+    user_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("auth.users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     document_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey(f"{INGESTION_SCHEMA}.documents.id", ondelete="CASCADE"),

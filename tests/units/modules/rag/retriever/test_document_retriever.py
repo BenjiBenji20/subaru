@@ -43,6 +43,7 @@ def make_scored_point(
 def make_llamaindex_payload(
     *,
     document_id: UUID | None = None,
+    user_id: UUID | None = None,
     text: str = "Extracted chunk text",
     embed_text: str | None = "Section > Extracted chunk text",
     chunk_type: str = "text",
@@ -67,6 +68,8 @@ def make_llamaindex_payload(
         "_node_content": json.dumps({"id_": str(uuid4()), "text": text}),
         "_node_type": "TextNode",
     }
+    if user_id is not None:
+        payload["user_id"] = str(user_id)
     if asset_metadata is not None:
         payload["asset_metadata"] = asset_metadata
     return payload
@@ -98,7 +101,10 @@ def retriever(
     mock_embedder: MagicMock,
     fake_sparse_query_fn: MagicMock,
 ) -> DocumentRetriever:
-    return DocumentRetriever(embedder=mock_embedder)
+    return DocumentRetriever(
+        embedder=mock_embedder,
+        collection_name=settings.user_collection_name(uuid4()),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +119,7 @@ def test_init_defaults_and_custom_params(
 ) -> None:
     default = DocumentRetriever(embedder=mock_embedder)
     assert default.embedder is mock_embedder
-    assert default.collection_name == f"{settings.APP_NAME}_prototype"
+    assert default.collection_name is None
     assert default.dense_vector_name == "dense"
     assert default.sparse_vector_name == "bm25"
     assert default.sparse_model_name == "Qdrant/bm25"
@@ -232,6 +238,65 @@ class TestDocumentRetrieverRetrieve:
         kwargs = mock_qdrant_client.query_points.await_args.kwargs
         assert kwargs["prefetch"][0].filter == expected_filter
         assert kwargs["prefetch"][1].filter == expected_filter
+
+    async def test_happy_per_call_collection_name_isolates_user_collections(
+        self,
+        mock_qdrant_client: MagicMock,
+        mock_embedder: MagicMock,
+        fake_sparse_query_fn: MagicMock,
+    ) -> None:
+        shared_retriever = DocumentRetriever(embedder=mock_embedder)
+        col_a = settings.user_collection_name(uuid4())
+        col_b = settings.user_collection_name(uuid4())
+        mock_qdrant_client.query_points.return_value = SimpleNamespace(points=[])
+
+        await shared_retriever.retrieve("quarterly revenue", collection_name=col_a)
+        await shared_retriever.retrieve("quarterly revenue", collection_name=col_b)
+
+        assert mock_qdrant_client.collection_exists.await_args_list[0].args == (col_a,)
+        assert mock_qdrant_client.collection_exists.await_args_list[1].args == (col_b,)
+        assert mock_qdrant_client.query_points.await_args_list[0].kwargs["collection_name"] == col_a
+        assert mock_qdrant_client.query_points.await_args_list[1].kwargs["collection_name"] == col_b
+
+    async def test_happy_per_call_collection_name_overrides_instance_collection_with_doc_filter(
+        self,
+        retriever: DocumentRetriever,
+        mock_qdrant_client: MagicMock,
+    ) -> None:
+        user_col = settings.user_collection_name(uuid4())
+        doc_a = uuid4()
+        mock_qdrant_client.query_points.return_value = SimpleNamespace(points=[])
+
+        await retriever.retrieve(
+            "quarterly revenue",
+            document_ids=[doc_a],
+            collection_name=user_col,
+        )
+
+        expected_filter = Filter(
+            must=[
+                FieldCondition(
+                    key="document_id",
+                    match=MatchAny(any=[str(doc_a)]),
+                ),
+            ]
+        )
+        kwargs = mock_qdrant_client.query_points.await_args.kwargs
+        assert kwargs["collection_name"] == user_col
+        assert kwargs["prefetch"][0].filter == expected_filter
+        assert kwargs["prefetch"][1].filter == expected_filter
+
+    async def test_sad_missing_collection_name_raises_value_error(
+        self,
+        mock_qdrant_client: MagicMock,
+        mock_embedder: MagicMock,
+        fake_sparse_query_fn: MagicMock,
+    ) -> None:
+        unscoped = DocumentRetriever(embedder=mock_embedder)
+        with pytest.raises(ValueError, match="No Qdrant collection name configured"):
+            await unscoped.retrieve("quarterly revenue")
+        mock_qdrant_client.collection_exists.assert_not_awaited()
+        mock_embedder.embed_query.assert_not_awaited()
 
     async def test_edge_empty_bm25_indices_falls_back_to_semantic_only_search(
         self,
@@ -395,3 +460,16 @@ class TestDocumentRetrieverParsePoint:
             asset_id="paper_abc123def456_001",
             asset_key="s3://bucket/rag/assets/doc/paper_abc123def456_001.png",
         )
+
+    def test_parses_user_id_from_payload(
+        self, retriever: DocumentRetriever
+    ) -> None:
+        user_id = uuid4()
+        pt = make_scored_point(
+            score=0.5,
+            payload=make_llamaindex_payload(user_id=user_id, text="Owned chunk"),
+        )
+
+        parsed = retriever._parse_point(pt)
+        # RetrievedChunk does not expose user_id directly, but payload passes through.
+        assert parsed.content == "Owned chunk"

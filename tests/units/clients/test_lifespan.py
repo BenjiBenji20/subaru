@@ -31,14 +31,6 @@ class TestAppLifespan:
                 events.append("sync_rbac_enums")
                 return {}
 
-        class FakeDocumentVectorStore:
-            def __init__(self, **kwargs):
-                self.kwargs = kwargs
-                events.append(f"vector_store_init:{kwargs.get('vector_name')}")
-
-            async def ensure_payload_indexes(self) -> None:
-                events.append("ensure_payload_indexes")
-
         monkeypatch.setattr(
             main_module, "init_postgres_client", record("init_postgres")
         )
@@ -47,9 +39,6 @@ class TestAppLifespan:
         )
         monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
-        monkeypatch.setattr(
-            main_module, "DocumentVectorStore", FakeDocumentVectorStore
-        )
         monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
         monkeypatch.setattr(
             main_module, "calibrate_reranker", record("calibrate_reranker")
@@ -98,8 +87,6 @@ class TestAppLifespan:
                 "init_postgres",
                 "sync_rbac_enums",
                 "init_qdrant",
-                "vector_store_init:dense",
-                "ensure_payload_indexes",
                 "init_s3",
                 "calibrate_reranker",
                 "init_redis",
@@ -111,8 +98,6 @@ class TestAppLifespan:
             "init_postgres",
             "sync_rbac_enums",
             "init_qdrant",
-            "vector_store_init:dense",
-            "ensure_payload_indexes",
             "init_s3",
             "calibrate_reranker",
             "init_redis",
@@ -138,13 +123,6 @@ class TestAppLifespan:
                 events.append(name)
 
             return _step
-
-        class FakeDocumentVectorStore:
-            def __init__(self, **kwargs):
-                pass
-
-            async def ensure_payload_indexes(self) -> None:
-                events.append("ensure_payload_indexes")
 
         class FakeSessionCtx:
             async def __aenter__(self):
@@ -173,9 +151,6 @@ class TestAppLifespan:
         )
         monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
-        monkeypatch.setattr(
-            main_module, "DocumentVectorStore", FakeDocumentVectorStore
-        )
         monkeypatch.setattr(main_module, "init_s3_client", fail_s3)
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
@@ -205,7 +180,6 @@ class TestAppLifespan:
             "init_postgres",
             "sync_rbac_enums",
             "init_qdrant",
-            "ensure_payload_indexes",
             "init_s3_fail",
             "close_s3",
             "close_qdrant",
@@ -226,13 +200,6 @@ class TestAppLifespan:
                 events.append(name)
 
             return _step
-
-        class FakeDocumentVectorStore:
-            def __init__(self, **kwargs):
-                pass
-
-            async def ensure_payload_indexes(self) -> None:
-                events.append("ensure_payload_indexes")
 
         class FakeSessionCtx:
             async def __aenter__(self):
@@ -261,9 +228,6 @@ class TestAppLifespan:
         )
         monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
-        monkeypatch.setattr(
-            main_module, "DocumentVectorStore", FakeDocumentVectorStore
-        )
         monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
         monkeypatch.setattr(
             main_module, "calibrate_reranker", record("calibrate_reranker")
@@ -314,7 +278,6 @@ class TestAppLifespan:
             "init_postgres",
             "sync_rbac_enums",
             "init_qdrant",
-            "ensure_payload_indexes",
             "init_s3",
             "calibrate_reranker",
             "init_redis",

@@ -1,4 +1,3 @@
-from core.settings import settings
 from fastembed.sparse.sparse_text_embedding import SparseTextEmbedding
 from llama_index.core.schema import TextNode, NodeRelationship, RelatedNodeInfo
 from llama_index.vector_stores.qdrant import QdrantVectorStore
@@ -28,6 +27,7 @@ _EXCLUDED_EMBED_METADATA_KEYS: tuple[str, ...] = (
     "embed_text",
     "document_id",
     "asset_metadata",
+    "user_id",
 )
 
 # Exclude internal graph/hash IDs and duplicate `embed_text` from LLM context.
@@ -38,6 +38,7 @@ _EXCLUDED_LLM_METADATA_KEYS: tuple[str, ...] = (
     "content_hash",
     "embed_text",
     "document_id",
+    "user_id",
 )
 
 _sparse_model_cache: dict[str, SparseTextEmbedding] = {}
@@ -81,12 +82,15 @@ class DocumentVectorStore:
     def __init__(
         self,
         vector_name: str,
-        collection_name: str = f"{settings.APP_NAME}_prototype",
+        collection_name: str,
         text_key: str = "content",
         sparse_vector_name: str = "bm25",
         sparse_model_name: str = "Qdrant/bm25",
     ):
-        self.collection_name = collection_name
+        cleaned_collection = collection_name.strip() if isinstance(collection_name, str) else ""
+        if not cleaned_collection:
+            raise ValueError("collection_name must be a non-empty string.")
+        self.collection_name = cleaned_collection
         self.payload_indexes = [
             {"field_name": "document_id", "field_schema": PayloadSchemaType.UUID},
             {"field_name": "chunk_type", "field_schema": PayloadSchemaType.KEYWORD},
@@ -95,7 +99,7 @@ class DocumentVectorStore:
         sparse_doc_fn, sparse_query_fn = _build_bm25_encoders(sparse_model_name)
         self.vector_store = QdrantVectorStore(
             aclient=qdrant_client(),
-            collection_name=collection_name,
+            collection_name=self.collection_name,
             dense_vector_name=vector_name,
             sparse_vector_name=sparse_vector_name,
             text_key=text_key,
@@ -111,6 +115,8 @@ class DocumentVectorStore:
         """Construct text node to store."""
         chunk = document.chunk
         metadata = document.chunk.metadata.model_dump(mode="json")
+        if metadata.get("user_id") is None:
+            metadata.pop("user_id", None)
         metadata["chunk_type"] = chunk.type
         metadata["embed_text"] = chunk.embed_text
         metadata["document_id"] = str(chunk.document_id) # to trace document origin

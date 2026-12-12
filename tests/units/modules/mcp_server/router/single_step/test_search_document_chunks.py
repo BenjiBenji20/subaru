@@ -5,6 +5,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
 from modules.mcp_server.exceptions import GuardrailError
 from modules.mcp_server.router.single_step import (
@@ -48,6 +49,7 @@ class TestSearchDocumentChunksService:
         self, mock_s3_client: MagicMock
     ) -> None:
         doc_id = uuid4()
+        user_id = uuid4()
         seen_chunk = _chunk("Already in prompt", document_id=doc_id, score=0.9)
         fresh_chunk = _chunk(
             "New relevant table summary",
@@ -65,6 +67,7 @@ class TestSearchDocumentChunksService:
         reranker.rerank = AsyncMock(return_value=[fresh_chunk])
 
         scope = ToolRequestScope(
+            user_id=user_id,
             document_ids=[doc_id],
             seen_chunk_ids={seen_chunk.chunk_id},
         )
@@ -86,13 +89,14 @@ class TestSearchDocumentChunksService:
         assert res.count == 1
         assert res.chunks[0].chunk_id == fresh_chunk.chunk_id
         assert res.chunks[0].image_url == "https://s3.example.test/project-storage/test-key"
-        # Scope enforced document_ids & clamped top_k=6
+        # Scope enforced per-user collection, document_ids & clamped top_k=6
         retriever.retrieve.assert_awaited_once_with(
             query="Q4 operating margin",
             top_k=18,
             prefetch_limit=18,
             document_ids=[doc_id],
             chunk_types=["image", "text"],
+            collection_name=settings.user_collection_name(user_id),
         )
         # Reranker only received unseen chunks
         reranker.rerank.assert_awaited_once_with(
@@ -110,7 +114,9 @@ class TestSearchDocumentChunksService:
         reranker = MagicMock()
         reranker.rerank = AsyncMock()
 
-        scope = ToolRequestScope(seen_chunk_ids={seen.chunk_id})
+        scope = ToolRequestScope(
+            user_id=uuid4(), seen_chunk_ids={seen.chunk_id}
+        )
         service = SingleStepService(
             repo=SingleStepRepository(retriever=retriever, reranker=reranker),
             retrieval_guardrail=RetrievalGuardrail(),
@@ -132,6 +138,39 @@ class TestSearchDocumentChunksService:
                 rewritten_query="revenue", chunk_types=["video"]
             )
 
+    async def test_blocks_search_without_user_id_or_collection(self) -> None:
+        retriever = MagicMock()
+        retriever.collection_name = None
+        retriever.retrieve = AsyncMock(return_value=[])
+        service = SingleStepService(
+            repo=SingleStepRepository(retriever=retriever),
+            retrieval_guardrail=RetrievalGuardrail(),
+            scope=ToolRequestScope(user_id=None),
+        )
+        with pytest.raises(GuardrailError, match="No active user_id"):
+            await service.search_document_chunks(rewritten_query="revenue")
+        retriever.retrieve.assert_not_awaited()
+
+    async def test_isolates_different_users_to_distinct_collections(
+        self, mock_s3_client: MagicMock
+    ) -> None:
+        user_a, user_b = uuid4(), uuid4()
+        chunk_a = _chunk("User A doc")
+        chunk_b = _chunk("User B doc")
+        retriever = MagicMock()
+        retriever.collection_name = None
+        retriever.retrieve = AsyncMock(side_effect=[[chunk_a], [chunk_b]])
+        repo = SingleStepRepository(retriever=retriever)
+
+        svc_a = SingleStepService(repo=repo, scope=ToolRequestScope(user_id=user_a))
+        svc_b = SingleStepService(repo=repo, scope=ToolRequestScope(user_id=user_b))
+
+        await svc_a.search_document_chunks(rewritten_query="revenue")
+        await svc_b.search_document_chunks(rewritten_query="revenue")
+
+        assert retriever.retrieve.await_args_list[0].kwargs["collection_name"] == settings.user_collection_name(user_a)
+        assert retriever.retrieve.await_args_list[1].kwargs["collection_name"] == settings.user_collection_name(user_b)
+
 
 @pytest.mark.anyio
 class TestSearchDocumentChunksMCPTool:
@@ -139,6 +178,7 @@ class TestSearchDocumentChunksMCPTool:
         self, monkeypatch: pytest.MonkeyPatch, mock_s3_client: MagicMock
     ) -> None:
         doc_id = uuid4()
+        user_id = uuid4()
         fresh = _chunk("EBITDA grew 14% YoY", document_id=doc_id, score=0.92)
 
         fake_retriever = MagicMock()
@@ -166,7 +206,9 @@ class TestSearchDocumentChunksMCPTool:
             tags = set((tool.meta or {}).get("fastmcp", {}).get("tags", []))
             assert {"single_step", "multi_step", "agentic"}.issubset(tags)
 
-            async with tool_request_scope(ToolRequestScope(document_ids=[doc_id])):
+            async with tool_request_scope(
+                ToolRequestScope(user_id=user_id, document_ids=[doc_id])
+            ):
                 result = await client.call_tool(
                     "search_document_chunks",
                     {"rewritten_query": "EBITDA YoY growth", "top_k": 3},

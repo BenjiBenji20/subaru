@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 
 from modules.mcp_server.exceptions import GuardrailError
@@ -21,8 +23,10 @@ class TestVisionGuardrail:
         assert params.question == "What are the Q3 bar heights?"
 
     def test_allows_key_present_in_active_scope(self, guardrail: VisionGuardrail) -> None:
+        user_id = uuid4()
         scope = ToolRequestScope(
-            allowed_asset_keys={"s3://bucket/docs/chart.png"}
+            user_id=user_id,
+            allowed_asset_keys={"s3://bucket/docs/chart.png"},
         )
         params = guardrail.validate(
             asset_key="s3://bucket/docs/chart.png",
@@ -32,8 +36,10 @@ class TestVisionGuardrail:
         assert params.object_key == "docs/chart.png"
 
     def test_rejects_key_missing_from_active_scope(self, guardrail: VisionGuardrail) -> None:
+        user_id = uuid4()
         scope = ToolRequestScope(
-            allowed_asset_keys={"s3://bucket/docs/chart_a.png"}
+            user_id=user_id,
+            allowed_asset_keys={"s3://bucket/docs/chart_a.png"},
         )
         with pytest.raises(GuardrailError, match="active retrieved chunks"):
             guardrail.validate(

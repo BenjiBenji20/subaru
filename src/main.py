@@ -20,7 +20,6 @@ from clients.s3_client import close_s3_connection, init_s3_client
 from clients.redis_client import init_redis_client, close_redis_connection
 
 from modules.system.rbac.rbac_repository import RBACRepository
-from modules.rag.embeddings.document_vector_store import DocumentVectorStore
 from modules.rag.retriever.calibration import calibrate_reranker
 
 # import models
@@ -74,11 +73,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
             await init_qdrant_client()
             logger.info(" Startup -> Qdrant initialized successfully.")
-            
-            # index fields
-            store = DocumentVectorStore(vector_name="dense")
-            await store.ensure_payload_indexes()
-            logger.info(" Startup -> Qdrant fields are indexed successfully.")
+            # Per-user Qdrant collections are created on-demand during ingestion;
+            # there is no default collection to index at startup.
 
             await init_s3_client()
             logger.info(" Startup -> S3 initialized successfully.")

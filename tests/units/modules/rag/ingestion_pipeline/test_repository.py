@@ -16,6 +16,7 @@ def _sample_doc_dict(**overrides) -> dict:
         "mime_type": "application/pdf",
         "file_size_bytes": 4096,
         "storage_key": "rag/document/20261205T120000_abcd1234/report.pdf",
+        "user_id": uuid4(),
     }
     data.update(overrides)
     return data
@@ -72,10 +73,12 @@ class TestCreateDocuments:
         assert created[0].mime_type == "application/pdf"
         assert created[0].file_size_bytes == 1024
         assert created[0].storage_key == payload[0]["storage_key"]
+        assert created[0].user_id == payload[0]["user_id"]
         assert created[1].filename == "b.md"
         assert created[1].file_type == "md"
         assert created[1].mime_type == "text/markdown"
         assert created[1].file_size_bytes == 512
+        assert created[1].user_id == payload[1]["user_id"]
 
         mock_db.add_all.assert_called_once_with(created)
         mock_db.flush.assert_awaited_once()
@@ -120,10 +123,12 @@ class TestCreateChunkAssets:
         self, repo: IngestionRepository, mock_db: MagicMock
     ) -> None:
         doc_id = uuid4()
+        user_id = uuid4()
         chunk_id = uuid4()
         payload = [
             {
                 "document_id": doc_id,
+                "user_id": user_id,
                 "chunk_id": chunk_id,
                 "asset_id": "report_abc123def456_001",
                 "asset_type": AssetType.IMAGE,
@@ -145,6 +150,7 @@ class TestCreateChunkAssets:
         assert len(created) == 1
         assert isinstance(created[0], ChunkAsset)
         assert created[0].document_id == doc_id
+        assert created[0].user_id == user_id
         assert created[0].chunk_id == chunk_id
         assert created[0].asset_id == "report_abc123def456_001"
         assert created[0].asset_type == AssetType.IMAGE
@@ -182,10 +188,12 @@ class TestCreateTabularTables:
         self, repo: IngestionRepository, mock_db: MagicMock
     ) -> None:
         doc_id = uuid4()
+        user_id = uuid4()
         chunk_id = uuid4()
         payload = [
             {
                 "document_id": doc_id,
+                "user_id": user_id,
                 "chunk_id": chunk_id,
                 "sheet_name": "Transactions",
                 "table_title": "Transactions",
@@ -215,6 +223,7 @@ class TestCreateTabularTables:
         assert len(created) == 1
         assert isinstance(created[0], TabularTable)
         assert created[0].document_id == doc_id
+        assert created[0].user_id == user_id
         assert created[0].chunk_id == chunk_id
         assert created[0].sheet_name == "Transactions"
         assert created[0].duckdb_table_name == "workbook__transactions__abcdef123456"
@@ -261,3 +270,47 @@ class TestCompareHashContent:
         assert missing is None
         assert mock_db.execute.await_count == 2
         mock_db.commit.assert_not_awaited()
+
+    async def test_explicit_user_id_kwarg_sets_owner_across_repo_creates(
+        self, repo: IngestionRepository, mock_db: MagicMock
+    ) -> None:
+        explicit_uid = uuid4()
+        doc_dict = _sample_doc_dict()
+        doc_dict.pop("user_id")
+        docs = await repo.create_documents([doc_dict], user_id=explicit_uid)
+        assert docs[0].user_id == explicit_uid
+
+        ingested = await repo.create_ingested_document(
+            {
+                "document_id": uuid4(),
+                "collection_name": f"hybrid-agentic-rag_user_{explicit_uid}",
+                "content_hash": "a" * 64,
+            },
+            user_id=explicit_uid,
+        )
+        assert ingested.user_id == explicit_uid
+
+        assets = await repo.create_chunk_assets(
+            [
+                {
+                    "document_id": uuid4(),
+                    "chunk_id": uuid4(),
+                    "asset_id": "a_001",
+                    "storage_bucket": "b",
+                    "storage_key": "k",
+                }
+            ],
+            user_id=explicit_uid,
+        )
+        assert assets[0].user_id == explicit_uid
+
+        tables = await repo.create_tabular_tables(
+            [
+                {
+                    "document_id": uuid4(),
+                    "duckdb_table_name": "tbl_1",
+                }
+            ],
+            user_id=explicit_uid,
+        )
+        assert tables[0].user_id == explicit_uid

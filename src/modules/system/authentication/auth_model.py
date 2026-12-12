@@ -25,6 +25,7 @@ from modules.system.rbac.rbac_model import (
 if TYPE_CHECKING:
     from modules.system.profile.user_profile_model import UserProfile
     from modules.system.session.session_model import UserSession
+    from modules.rag.ingestion_pipeline.model import Document
 
 
 class UserStatus(str, PyEnum):
@@ -91,6 +92,13 @@ class User(Base, TimestampMixin):
         foreign_keys="[UserPermission.user_id]",
         cascade="all, delete-orphan",
         lazy="selectin",
+    )
+    # One-to-Many: User (1) -> ingestion.documents (N)
+    documents: Mapped[List["Document"]] = relationship(
+        "Document",
+        foreign_keys="[Document.user_id]",
+        viewonly=True,
+        back_populates="owner",
     )
 
 

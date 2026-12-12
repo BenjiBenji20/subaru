@@ -58,7 +58,6 @@ class IngestionPipelineService:
         self.loader = FileLoader()
         self._chunker: FactoryChunker | None = None
         self.embedder = DocumentEmbedder()
-        self._vector_store: DocumentVectorStore | None = None
 
 
     @property
@@ -67,12 +66,9 @@ class IngestionPipelineService:
             self._chunker = _get_factory_chunker()
         return self._chunker
 
-
-    @property
-    def vector_store(self) -> DocumentVectorStore:
-        if self._vector_store is None:
-            self._vector_store = DocumentVectorStore(vector_name="dense")
-        return self._vector_store
+    def vector_store_for(self, collection_name: str) -> DocumentVectorStore:
+        """Create a DocumentVectorStore bound to a specific (per-user) collection."""
+        return DocumentVectorStore(vector_name="dense", collection_name=collection_name)
 
 
     # =============================================================================
@@ -138,7 +134,7 @@ class IngestionPipelineService:
     # BULK CONFIRM UPLOADED DOCUMENTS
     # =============================================================================
     async def bulk_confirm_uploads(
-        self, uploads: list[ConfirmUploadRequest]
+        self, uploads: list[ConfirmUploadRequest], user_id: UUID | None = None
     ) -> list[DocumentResponse]:
         """
         Confirm uploaded files in S3 and persist Document records in Postgres.
@@ -173,7 +169,9 @@ class IngestionPipelineService:
             )
 
         try:
-            created_docs = await self.ingestion_repo.create_documents(uploaded_files)
+            created_docs = await self.ingestion_repo.create_documents(
+                uploaded_files, user_id=user_id
+            )
             await self.db.commit()
         except IntegrityError as exc:
             await self.db.rollback()
@@ -193,7 +191,7 @@ class IngestionPipelineService:
     # INGESTION WORKER (as background task)
     # =============================================================================
     async def run_ingestion_pipeline(
-        self, documents: list[DocumentResponse]
+        self, documents: list[DocumentResponse], user_id: UUID | None = None
     ) -> IngestionResponse:
         """
         Run ingestion pipeline as background tasks.
@@ -202,7 +200,15 @@ class IngestionPipelineService:
         Call Embedding service to store chunks in vector store.
         Save changes in the Postgres.
         """
-        collection_name = self.vector_store.collection_name
+        collection_name = settings.user_collection_name(user_id)
+        for doc in documents:
+            if doc.user_id is not None and doc.user_id != user_id:
+                raise ValueError(
+                    f"Document {doc.id} belongs to user {doc.user_id}, "
+                    f"cannot ingest into user {user_id}'s collection."
+                )
+
+        vector_store: DocumentVectorStore | None = None
         results: list[IngestionDocumentResult] = []
         succeeded = 0
         skipped_duplicates = 0
@@ -238,6 +244,7 @@ class IngestionPipelineService:
                                 existing_document_id=str(existing_doc_id),
                                 score=100.0,
                                 match_type="exact",
+                                user_id=user_id,
                             )
                             skipped_duplicates += 1
                             results.append(res)
@@ -266,6 +273,10 @@ class IngestionPipelineService:
                         chunks_with_image = chunk_result.image_assets
                         tabular_tables_meta = chunk_result.tabular_tables
 
+                        # Tag every chunk with the owning user_id for vector-level scoping.
+                        for chunk in chunks:
+                            chunk.metadata.user_id = user_id
+
                         logger.info("Document status update to EMBEDDING")
                         await self._update_document_status(
                             id=doc.id,
@@ -275,11 +286,12 @@ class IngestionPipelineService:
                         # Embed the document chunks
                         embedded_chunks = await self.embedder(chunks)
 
-                        # Compare check the exact SHA 256 against vector stored file
+                        # Compare check near-duplicates within the user's own Qdrant collection
                         run_deduplication = await self.dedup.deduplicate(
                             source=file.source,
                             content_hash=file.content_hash,
                             embedded_chunks=embedded_chunks,
+                            collection_name=collection_name,
                         )
 
                         if run_deduplication.is_duplicate:
@@ -293,6 +305,7 @@ class IngestionPipelineService:
                                 content_hash=content_hash,
                                 chunking_strategy=chunking_strategy,
                                 pdf_triage=pdf_triage,
+                                user_id=user_id,
                             )
                             skipped_duplicates += 1
                             results.append(res)
@@ -327,17 +340,20 @@ class IngestionPipelineService:
                             for meta in tabular_tables_meta
                         ]
 
-                        # save in vector storage
+                        # save in vector storage (per-user collection)
                         logger.info("Document status update to INDEXING")
                         await self._update_document_status(
                             id=doc.id,
                             status=IngestionStatus.INDEXING,
                         )
-                        await self.vector_store.upsert(embedded_chunks)
+                        if vector_store is None:
+                            vector_store = self.vector_store_for(collection_name)
+                        await vector_store.upsert(embedded_chunks)
 
                         # save in postgres
                         ingested = await self._save_ingested_document(
                             doc_id=doc.id,
+                            user_id=user_id,
                             status=IngestionStatus.COMPLETED,
                             collection_name=collection_name,
                             content_hash=content_hash,
@@ -379,6 +395,7 @@ class IngestionPipelineService:
                     if content_hash:
                         ingested = await self._save_ingested_document(
                             doc_id=doc.id,
+                            user_id=user_id,
                             status=IngestionStatus.FAILED,
                             collection_name=collection_name,
                             content_hash=content_hash,
@@ -427,6 +444,7 @@ class IngestionPipelineService:
         is_duplicate: bool = True,
         chunking_strategy: str | None = None,
         pdf_triage: PDFTriage | None = None,
+        user_id: UUID | None = None,
     ) -> IngestionDocumentResult:
         logger.warning(
             "Duplicate found. Skipping the vector upsert for: %s",
@@ -438,6 +456,7 @@ class IngestionPipelineService:
         )
         ingested = await self._save_ingested_document(
             doc_id=doc.id,
+            user_id=user_id,
             status=IngestionStatus.FAILED,
             collection_name=collection_name,
             content_hash=content_hash,
@@ -573,6 +592,7 @@ class IngestionPipelineService:
         self,
         *,
         doc_id: UUID,
+        user_id: UUID | None = None,
         status: IngestionStatus,
         collection_name: str,
         content_hash: str,
@@ -596,12 +616,17 @@ class IngestionPipelineService:
                     "chunk_count": chunk_count,
                     "error_message": error_message,
                     "ingested_at": ingested_at,
-                }
+                },
+                user_id=user_id,
             )
             if chunk_assets:
-                await self.ingestion_repo.create_chunk_assets(chunk_assets)
+                await self.ingestion_repo.create_chunk_assets(
+                    chunk_assets, user_id=user_id
+                )
             if tabular_tables:
-                await self.ingestion_repo.create_tabular_tables(tabular_tables)
+                await self.ingestion_repo.create_tabular_tables(
+                    tabular_tables, user_id=user_id
+                )
             await self.ingestion_repo.update_document_status(id=doc_id, new_status=status)
             await self.db.commit()
             return ingested

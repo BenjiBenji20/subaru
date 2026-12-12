@@ -6,6 +6,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
 from modules.mcp_server.exceptions import GuardrailError
 from modules.mcp_server.router.single_step import (
@@ -23,6 +24,7 @@ def _qdrant_record(
     document_id: UUID,
     content: str,
     *,
+    user_id: UUID | None = None,
     chunk_type: str = "text",
     prev_id: UUID | None = None,
     next_id: UUID | None = None,
@@ -37,6 +39,8 @@ def _qdrant_record(
         "page": 3,
         "path": "Results > Summary",
     }
+    if user_id:
+        payload["user_id"] = str(user_id)
     if prev_id:
         payload["prev_id"] = str(prev_id)
     if next_id:
@@ -59,6 +63,7 @@ class TestExpandChunkContextService:
     ) -> None:
         doc_id = uuid4()
         parent_id, prev_id, anchor_id, next_id = uuid4(), uuid4(), uuid4(), uuid4()
+        user_id = uuid4()
 
         records_by_id = {
             str(parent_id): _qdrant_record(parent_id, doc_id, "Parent section header"),
@@ -85,7 +90,9 @@ class TestExpandChunkContextService:
             ]
         )
 
-        scope = ToolRequestScope(document_ids=[doc_id], seen_chunk_ids={anchor_id})
+        scope = ToolRequestScope(
+            user_id=user_id, document_ids=[doc_id], seen_chunk_ids={anchor_id}
+        )
         repo = SingleStepRepository(qdrant=mock_qdrant_client)
         service = SingleStepService(
             repo=repo,
@@ -104,6 +111,9 @@ class TestExpandChunkContextService:
         assert res.anchor_chunk_id == anchor_id
         assert res.count == 3
         assert [c.chunk_id for c in res.chunks] == [parent_id, prev_id, next_id]
+        expected_coll = settings.user_collection_name(user_id)
+        for call in mock_qdrant_client.retrieve.await_args_list:
+            assert call.kwargs["collection_name"] == expected_coll
         # Image neighbor was hydrated with a presigned URL and added to scope
         assert res.chunks[2].image_url == "https://s3.example.test/project-storage/test-key"
         assert "s3://project-storage/docs/fig2.png" in scope.allowed_asset_keys
@@ -115,12 +125,13 @@ class TestExpandChunkContextService:
         allowed_doc = uuid4()
         other_doc = uuid4()
         anchor_id = uuid4()
+        user_id = uuid4()
 
         mock_qdrant_client.retrieve = AsyncMock(
             return_value=[_qdrant_record(anchor_id, other_doc, "Confidential text")]
         )
 
-        scope = ToolRequestScope(document_ids=[allowed_doc])
+        scope = ToolRequestScope(user_id=user_id, document_ids=[allowed_doc])
         service = SingleStepService(
             repo=SingleStepRepository(qdrant=mock_qdrant_client),
             retrieval_guardrail=RetrievalGuardrail(),
@@ -134,11 +145,52 @@ class TestExpandChunkContextService:
         self, mock_qdrant_client: MagicMock
     ) -> None:
         anchor_id = uuid4()
+        user_id = uuid4()
         mock_qdrant_client.retrieve = AsyncMock(return_value=[])
+
+        scope = ToolRequestScope(user_id=user_id)
+        service = SingleStepService(
+            repo=SingleStepRepository(qdrant=mock_qdrant_client),
+            retrieval_guardrail=RetrievalGuardrail(),
+            scope=scope,
+        )
+        res = await service.expand_chunk_context(chunk_id=anchor_id)
+        assert res.count == 0
+        assert res.chunks == []
+
+    async def test_blocks_expand_without_user_id_or_collection(
+        self, mock_qdrant_client: MagicMock
+    ) -> None:
+        service = SingleStepService(
+            repo=SingleStepRepository(qdrant=mock_qdrant_client),
+            retrieval_guardrail=RetrievalGuardrail(),
+            scope=ToolRequestScope(user_id=None),
+        )
+        with pytest.raises(GuardrailError, match="No active user_id"):
+            await service.expand_chunk_context(chunk_id=uuid4())
+        mock_qdrant_client.collection_exists.assert_not_awaited()
+
+    async def test_filters_out_record_with_conflicting_payload_user_id(
+        self, mock_qdrant_client: MagicMock
+    ) -> None:
+        user_a, user_b = uuid4(), uuid4()
+        doc_id = uuid4()
+        anchor_id = uuid4()
+        mock_qdrant_client.retrieve = AsyncMock(
+            return_value=[
+                _qdrant_record(
+                    anchor_id,
+                    doc_id,
+                    "Foreign tenant chunk",
+                    user_id=user_b,
+                )
+            ]
+        )
 
         service = SingleStepService(
             repo=SingleStepRepository(qdrant=mock_qdrant_client),
             retrieval_guardrail=RetrievalGuardrail(),
+            scope=ToolRequestScope(user_id=user_a),
         )
         res = await service.expand_chunk_context(chunk_id=anchor_id)
         assert res.count == 0
@@ -152,6 +204,7 @@ class TestExpandChunkContextMCPTool:
     ) -> None:
         doc_id = uuid4()
         anchor_id, next_id = uuid4(), uuid4()
+        user_id = uuid4()
 
         records = {
             str(anchor_id): _qdrant_record(anchor_id, doc_id, "Part 1", next_id=next_id),
@@ -172,7 +225,9 @@ class TestExpandChunkContextMCPTool:
             tags = set((tool.meta or {}).get("fastmcp", {}).get("tags", []))
             assert {"single_step", "multi_step", "agentic"}.issubset(tags)
 
-            async with tool_request_scope(ToolRequestScope(document_ids=[doc_id])):
+            async with tool_request_scope(
+                ToolRequestScope(user_id=user_id, document_ids=[doc_id])
+            ):
                 result = await client.call_tool(
                     "expand_chunk_context",
                     {

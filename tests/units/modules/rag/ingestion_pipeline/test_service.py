@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
+from uuid import uuid4, UUID
 
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
@@ -69,6 +69,7 @@ def _hydrated_document(payload: dict) -> Document:
     now = datetime.now(timezone.utc)
     return Document(
         id=uuid4(),
+        user_id=payload.get("user_id"),
         source=payload["source"],
         filename=payload["filename"],
         file_type=payload["file_type"],
@@ -94,7 +95,10 @@ def mock_repo(mock_db: MagicMock) -> MagicMock:
     repo = MagicMock(spec=IngestionRepository)
     repo.db = mock_db
     repo.create_documents = AsyncMock(
-        side_effect=lambda docs: [_hydrated_document(d) for d in docs]
+        side_effect=lambda docs, user_id=None: [
+            _hydrated_document({**d, "user_id": user_id if user_id is not None else d.get("user_id")})
+            for d in docs
+        ]
     )
     return repo
 
@@ -270,8 +274,9 @@ class TestBulkConfirmUploads:
         ]
         item1 = _confirm_item(filename="report.pdf", file_type="pdf", mime_type="application/pdf")
         item2 = _confirm_item(filename="notes.md", file_type="md", mime_type="text/markdown")
+        user_id = uuid4()
 
-        responses = await service.bulk_confirm_uploads([item1, item2])
+        responses = await service.bulk_confirm_uploads([item1, item2], user_id=user_id)
 
         assert len(responses) == 2
         assert all(isinstance(r, DocumentResponse) for r in responses)
@@ -300,7 +305,8 @@ class TestBulkConfirmUploads:
                     "file_size_bytes": 512,
                     "storage_key": item2.storage_key,
                 },
-            ]
+            ],
+            user_id=user_id,
         )
         mock_db.commit.assert_awaited_once()
         mock_db.rollback.assert_not_awaited()
@@ -316,6 +322,7 @@ class TestBulkConfirmUploads:
         empty = _confirm_item(filename="empty.pdf")
         oversized = _confirm_item(filename="huge.pdf")
         at_limit = _confirm_item(filename="exact_max.pdf")
+        user_id = uuid4()
 
         mock_s3_client.head_object.side_effect = [
             _not_found_error(),
@@ -324,7 +331,9 @@ class TestBulkConfirmUploads:
             {"ContentLength": MAX_FILE_SIZE_BYTES},
         ]
 
-        responses = await service.bulk_confirm_uploads([missing, empty, oversized, at_limit])
+        responses = await service.bulk_confirm_uploads(
+            [missing, empty, oversized, at_limit], user_id=user_id
+        )
 
         assert len(responses) == 1
         assert responses[0].filename == "exact_max.pdf"
@@ -347,7 +356,9 @@ class TestBulkConfirmUploads:
         ]
 
         with pytest.raises(HTTPException) as exc_info:
-            await service.bulk_confirm_uploads([_confirm_item(), _confirm_item()])
+            await service.bulk_confirm_uploads(
+                [_confirm_item(), _confirm_item()], user_id=uuid4()
+            )
 
         assert exc_info.value.status_code == 422
         mock_repo.create_documents.assert_not_awaited()
@@ -365,9 +376,10 @@ class TestBulkConfirmUploads:
         mock_repo.create_documents.side_effect = IntegrityError(
             "INSERT INTO ingestion.documents", {}, Exception("uq_documents_storage_key")
         )
+        user_id = uuid4()
 
         with pytest.raises(HTTPException) as exc_info:
-            await service.bulk_confirm_uploads([_confirm_item()])
+            await service.bulk_confirm_uploads([_confirm_item()], user_id=user_id)
 
         assert exc_info.value.status_code == 409
         mock_db.rollback.assert_awaited_once()
@@ -382,9 +394,10 @@ class TestBulkConfirmUploads:
     ) -> None:
         mock_s3_client.head_object.return_value = {"ContentLength": 1024}
         mock_repo.create_documents.side_effect = RuntimeError("DB connection dropped")
+        user_id = uuid4()
 
         with pytest.raises(RuntimeError, match="DB connection dropped"):
-            await service.bulk_confirm_uploads([_confirm_item()])
+            await service.bulk_confirm_uploads([_confirm_item()], user_id=user_id)
 
         mock_db.rollback.assert_awaited_once()
         mock_db.commit.assert_not_awaited()
@@ -398,9 +411,10 @@ class TestBulkConfirmUploads:
     ) -> None:
         mock_s3_client.head_object.return_value = {"ContentLength": 1024}
         mock_db.commit.side_effect = RuntimeError("commit failed")
+        user_id = uuid4()
 
         with pytest.raises(RuntimeError, match="commit failed"):
-            await service.bulk_confirm_uploads([_confirm_item()])
+            await service.bulk_confirm_uploads([_confirm_item()], user_id=user_id)
 
         mock_db.commit.assert_awaited_once()
         mock_db.rollback.assert_awaited_once()
@@ -419,6 +433,7 @@ def _doc_response(**overrides) -> DocumentResponse:
     )
     data = {
         "id": uuid4(),
+        "user_id": uuid4(),
         "source": f"s3://{settings.S3_BUCKET_NAME}/{key}",
         "filename": "paper.pdf",
         "file_type": "pdf",
@@ -433,10 +448,11 @@ def _doc_response(**overrides) -> DocumentResponse:
     return DocumentResponse(**data)
 
 
-def _hydrated_ingested(payload: dict) -> IngestedDocument:
+def _hydrated_ingested(payload: dict, user_id: UUID | None = None) -> IngestedDocument:
     now = datetime.now(timezone.utc)
     return IngestedDocument(
         id=uuid4(),
+        user_id=user_id or payload.get("user_id"),
         document_id=payload["document_id"],
         collection_name=payload["collection_name"],
         content_hash=payload["content_hash"],
@@ -462,6 +478,7 @@ class TestRunIngestionPipelineImageAssets:
         tmp_path: Path,
     ) -> None:
         doc = _doc_response()
+        user_id = doc.user_id
         local_pdf = tmp_path / "paper.pdf"
         local_pdf.write_bytes(b"%PDF-1.4 mock")
         content_hash = "a" * 64
@@ -550,12 +567,13 @@ class TestRunIngestionPipelineImageAssets:
                 if emb.chunk.type == "image" and emb.chunk.asset_metadata is not None:
                     captured_upsert_keys[emb.chunk.id] = emb.chunk.asset_metadata.asset_key
 
+        expected_collection = settings.user_collection_name(user_id)
         fake_vector_store = MagicMock()
-        fake_vector_store.collection_name = "test_collection"
+        fake_vector_store.collection_name = expected_collection
         fake_vector_store.upsert = AsyncMock(side_effect=_fake_upsert)
 
         service._chunker = fake_chunker
-        service._vector_store = fake_vector_store
+        service.vector_store_for = MagicMock(return_value=fake_vector_store)  # type: ignore[method-assign]
         service.loader.load = _fake_load  # type: ignore[method-assign]
         service.embedder = AsyncMock(
             side_effect=lambda chunks: [
@@ -572,14 +590,26 @@ class TestRunIngestionPipelineImageAssets:
         mock_repo.create_chunk_assets = AsyncMock(return_value=[])
         mock_repo.create_tabular_tables = AsyncMock(return_value=[])
 
-        response = await service.run_ingestion_pipeline([doc])
+        response = await service.run_ingestion_pipeline([doc], user_id=user_id)
 
         expected_storage_key = f"rag/assets/{doc.id}/paper_aaaaaaaaaaaa_001.png"
         expected_asset_uri = f"s3://{settings.S3_BUCKET_NAME}/{expected_storage_key}"
 
+        assert response.collection_name == expected_collection
         assert response.succeeded == 1
         assert response.failed == 0
         assert response.skipped_duplicates == 0
+
+        # Isolation checks: hash lookup, Stage 2 dedup, chunk metadata, and vector upsert all target user collection
+        mock_repo.compare_hash_content.assert_awaited_once_with(
+            content_hash=content_hash,
+            collection_name=expected_collection,
+        )
+        service.dedup.deduplicate.assert_awaited_once()
+        assert service.dedup.deduplicate.await_args.kwargs["collection_name"] == expected_collection
+        service.vector_store_for.assert_called_once_with(expected_collection)
+        assert text_chunk.metadata.user_id == user_id
+        assert img_chunk.metadata.user_id == user_id
 
         # S3 put_object received valid PNG bytes with exact key and content type
         mock_s3_client.put_object.assert_awaited_once()
@@ -641,6 +671,7 @@ class TestRunIngestionPipelineImageAssets:
         tmp_path: Path,
     ) -> None:
         doc = _doc_response()
+        user_id = doc.user_id
         local_pdf = tmp_path / "dup.pdf"
         local_pdf.write_bytes(b"%PDF-1.4 dup")
         content_hash = "b" * 64
@@ -692,12 +723,13 @@ class TestRunIngestionPipelineImageAssets:
             ],
         )
 
+        expected_collection = settings.user_collection_name(user_id)
         fake_vector_store = MagicMock()
-        fake_vector_store.collection_name = "test_collection"
+        fake_vector_store.collection_name = expected_collection
         fake_vector_store.upsert = AsyncMock()
 
         service._chunker = fake_chunker
-        service._vector_store = fake_vector_store
+        service.vector_store_for = MagicMock(return_value=fake_vector_store)  # type: ignore[method-assign]
         service.loader.load = _fake_load  # type: ignore[method-assign]
         service.embedder = AsyncMock(
             return_value=[EmbeddedChunk(chunk=img_chunk, vectors=[0.1, 0.2])]
@@ -718,10 +750,14 @@ class TestRunIngestionPipelineImageAssets:
         mock_repo.create_chunk_assets = AsyncMock(return_value=[])
         mock_repo.create_tabular_tables = AsyncMock(return_value=[])
 
-        response = await service.run_ingestion_pipeline([doc])
+        response = await service.run_ingestion_pipeline([doc], user_id=user_id)
 
+        assert response.collection_name == expected_collection
         assert response.skipped_duplicates == 1
         assert response.succeeded == 0
+        service.dedup.deduplicate.assert_awaited_once()
+        assert service.dedup.deduplicate.await_args.kwargs["collection_name"] == expected_collection
+        service.vector_store_for.assert_not_called()
         mock_s3_client.put_object.assert_not_awaited()
         fake_vector_store.upsert.assert_not_awaited()
         mock_repo.create_chunk_assets.assert_not_awaited()
@@ -744,9 +780,11 @@ class TestRunIngestionPipelineImageAssets:
         mock_s3_client: MagicMock,
         tmp_path: Path,
     ) -> None:
-        doc1 = _doc_response(filename="dup1.pdf")
-        doc2 = _doc_response(filename="dup2.pdf")
+        user_id = uuid4()
+        doc1 = _doc_response(filename="dup1.pdf", user_id=user_id)
+        doc2 = _doc_response(filename="dup2.pdf", user_id=user_id)
         existing_id = uuid4()
+        expected_collection = settings.user_collection_name(user_id)
         local_pdf = tmp_path / "dup.pdf"
         local_pdf.write_bytes(b"%PDF-1.4 dup")
         content_hash = "c" * 64
@@ -764,11 +802,11 @@ class TestRunIngestionPipelineImageAssets:
 
         fake_chunker = MagicMock()
         fake_vector_store = MagicMock()
-        fake_vector_store.collection_name = "test_collection"
+        fake_vector_store.collection_name = expected_collection
         fake_vector_store.upsert = AsyncMock()
 
         service._chunker = fake_chunker
-        service._vector_store = fake_vector_store
+        service.vector_store_for = MagicMock(return_value=fake_vector_store)  # type: ignore[method-assign]
         service.loader.load = _fake_load  # type: ignore[method-assign]
         service.embedder = AsyncMock()
         service.embedder.model_name = "test-embedder"
@@ -778,8 +816,9 @@ class TestRunIngestionPipelineImageAssets:
         mock_repo.update_document_status = AsyncMock(return_value=True)
         mock_repo.create_ingested_document = AsyncMock(side_effect=_hydrated_ingested)
 
-        response = await service.run_ingestion_pipeline([doc1, doc2])
+        response = await service.run_ingestion_pipeline([doc1, doc2], user_id=user_id)
 
+        assert response.collection_name == expected_collection
         assert response.skipped_duplicates == 2
         assert response.succeeded == 0
         assert response.failed == 0
@@ -789,5 +828,70 @@ class TestRunIngestionPipelineImageAssets:
         fake_chunker.factory_chunker.assert_not_called()
         service.embedder.assert_not_awaited()
         service.dedup.deduplicate.assert_not_awaited()
+        service.vector_store_for.assert_not_called()
         mock_s3_client.put_object.assert_not_awaited()
         fake_vector_store.upsert.assert_not_awaited()
+
+    async def test_sad_missing_user_id_raises_value_error(
+        self,
+        service: IngestionPipelineService,
+    ) -> None:
+        doc = _doc_response()
+        with pytest.raises(ValueError, match="user_id is required"):
+            await service.run_ingestion_pipeline([doc], user_id=None)
+
+    async def test_sad_mismatched_document_user_id_blocks_cross_tenant_ingestion(
+        self,
+        service: IngestionPipelineService,
+    ) -> None:
+        owner_a = uuid4()
+        owner_b = uuid4()
+        doc = _doc_response(user_id=owner_a)
+        with pytest.raises(ValueError, match="cannot ingest into user"):
+            await service.run_ingestion_pipeline([doc], user_id=owner_b)
+
+    async def test_sad_failure_persists_failed_ingested_document_with_user_id(
+        self,
+        service: IngestionPipelineService,
+        mock_repo: MagicMock,
+        mock_s3_client: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        user_id = uuid4()
+        doc = _doc_response(user_id=user_id)
+        local_pdf = tmp_path / "broken.pdf"
+        local_pdf.write_bytes(b"%PDF-1.4 broken")
+        content_hash = "d" * 64
+
+        @contextmanager
+        def _fake_load(_target: str):
+            yield [
+                LoadedFile(
+                    local_path=local_pdf,
+                    source=doc.source,
+                    content_hash=content_hash,
+                    is_temp=False,
+                )
+            ]
+
+        fake_chunker = MagicMock()
+        fake_chunker.pdf_triage.side_effect = RuntimeError("PDF corrupted")
+
+        service._chunker = fake_chunker
+        service.loader.load = _fake_load  # type: ignore[method-assign]
+        service.embedder = AsyncMock()
+        service.embedder.model_name = "test-embedder"
+        mock_repo.compare_hash_content = AsyncMock(return_value=None)
+        mock_repo.update_document_status = AsyncMock(return_value=True)
+        mock_repo.create_ingested_document = AsyncMock(side_effect=_hydrated_ingested)
+
+        response = await service.run_ingestion_pipeline([doc], user_id=user_id)
+
+        assert response.failed == 1
+        assert response.succeeded == 0
+        mock_repo.create_ingested_document.assert_awaited_once()
+        assert mock_repo.create_ingested_document.await_args.kwargs["user_id"] == user_id
+        assert (
+            mock_repo.create_ingested_document.await_args.args[0]["collection_name"]
+            == settings.user_collection_name(user_id)
+        )

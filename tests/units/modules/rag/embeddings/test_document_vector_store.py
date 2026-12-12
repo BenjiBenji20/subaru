@@ -57,6 +57,7 @@ def make_embedded_chunk(
             prev_id=prev_id,
             next_id=next_id,
             content_hash="abcdef123456",
+            user_id=uuid4(),
         ),
         asset_metadata=asset,
     )
@@ -86,7 +87,10 @@ def vector_store_wrapper(
     """Isolated DocumentVectorStore backed by mock_qdrant_client with instant retries."""
     monkeypatch.setattr(DocumentVectorStore.upsert.retry, "wait", wait_none())
     monkeypatch.setattr(QdrantVectorStore, "async_add", AsyncMock(return_value=[]))
-    return DocumentVectorStore(vector_name="dense")
+    return DocumentVectorStore(
+        vector_name="dense",
+        collection_name=settings.user_collection_name(uuid4()),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -97,9 +101,10 @@ def vector_store_wrapper(
 def test_init_defaults_and_custom_configuration(
     mock_qdrant_client: MagicMock, stub_fastembed_sparse_model: MagicMock
 ) -> None:
-    default_store = DocumentVectorStore(vector_name="dense")
-    assert default_store.collection_name == f"{settings.APP_NAME}_prototype"
-    assert default_store.vector_store.collection_name == f"{settings.APP_NAME}_prototype"
+    user_col = settings.user_collection_name(uuid4())
+    default_store = DocumentVectorStore(vector_name="dense", collection_name=user_col)
+    assert default_store.collection_name == user_col
+    assert default_store.vector_store.collection_name == user_col
     assert default_store.vector_store.dense_vector_name == "dense"
     assert default_store.vector_store.sparse_vector_name == "bm25"
     assert default_store.vector_store.enable_hybrid is True
@@ -112,6 +117,9 @@ def test_init_defaults_and_custom_configuration(
         {"field_name": "content_hash", "field_schema": PayloadSchemaType.KEYWORD},
     ]
     assert default_store.vector_store._payload_indexes == default_store.payload_indexes
+
+    with pytest.raises(ValueError, match="collection_name"):
+        DocumentVectorStore(vector_name="dense", collection_name="   ")
 
     # Verify doc encoder uses embed() and query encoder uses query_embed() (plus empty-list safety)
     assert default_store.vector_store._sparse_doc_fn is not None
@@ -156,6 +164,7 @@ def test_to_node_minimal_text_chunk(vector_store_wrapper: DocumentVectorStore) -
     assert node.metadata["page"] == 2
     assert node.metadata["path"] == "Results > Table 1"
     assert node.metadata["content_hash"] == "abcdef123456"
+    assert node.metadata["user_id"] == str(emb.chunk.metadata.user_id)
     assert node.metadata["chunk_type"] == "text"
     assert node.metadata["document_id"] == str(emb.chunk.document_id)
     assert node.metadata["embed_text"] == "Header\nBody content"
@@ -172,6 +181,18 @@ def test_to_node_minimal_text_chunk(vector_store_wrapper: DocumentVectorStore) -
     assert "abcdef123456" not in bm25_text
     assert "docs/report.pdf" not in bm25_text
     assert str(emb.chunk.document_id) not in bm25_text
+    assert str(emb.chunk.metadata.user_id) not in bm25_text
+    llm_text = node.get_content(metadata_mode=MetadataMode.LLM)
+    assert str(emb.chunk.metadata.user_id) not in llm_text
+
+
+def test_to_node_omits_user_id_when_none(vector_store_wrapper: DocumentVectorStore) -> None:
+    emb = make_embedded_chunk(with_links=False, with_asset=False, vectors=[0.5, 0.25])
+    emb.chunk.metadata.user_id = None
+
+    node = vector_store_wrapper._to_node(emb)
+
+    assert "user_id" not in node.metadata
 
 
 def test_to_node_maps_asset_metadata_and_relationships(

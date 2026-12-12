@@ -1,6 +1,7 @@
 import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
 from fastmcp import Client
@@ -46,7 +47,10 @@ class TestInspectImageService:
         )
 
         asset_key = "s3://project-storage/docs/report/fig1.png"
-        scope = ToolRequestScope(allowed_asset_keys={asset_key})
+        user_id = uuid4()
+        scope = ToolRequestScope(
+            user_id=user_id, allowed_asset_keys={asset_key}
+        )
         service = SingleStepService(
             repo=SingleStepRepository(
                 s3_service=S3StorageService(),
@@ -142,8 +146,10 @@ class TestInspectImageService:
         mock_s3_client: MagicMock,
         mock_model_client: MagicMock,
     ) -> None:
+        user_id = uuid4()
         scope = ToolRequestScope(
-            allowed_asset_keys={"s3://project-storage/docs/allowed.png"}
+            user_id=user_id,
+            allowed_asset_keys={"s3://project-storage/docs/allowed.png"},
         )
         service = SingleStepService(
             repo=SingleStepRepository(
@@ -212,6 +218,7 @@ class TestInspectImageMCPTool:
         )
 
         asset_key = "s3://project-storage/docs/arch.png"
+        user_id = uuid4()
         async with Client(rag_mcp) as client:
             tools = {t.name: t for t in await client.list_tools()}
             assert "inspect_image" in tools
@@ -222,7 +229,7 @@ class TestInspectImageMCPTool:
             assert {"single_step", "multi_step", "agentic"}.issubset(tags)
 
             async with tool_request_scope(
-                ToolRequestScope(allowed_asset_keys={asset_key})
+                ToolRequestScope(user_id=user_id, allowed_asset_keys={asset_key})
             ):
                 result = await client.call_tool(
                     "inspect_image",
@@ -241,9 +248,10 @@ class TestInspectImageMCPTool:
         mock_s3_client: MagicMock,
         mock_model_client: MagicMock,
     ) -> None:
+        user_id = uuid4()
         async with Client(rag_mcp) as client:
             async with tool_request_scope(
-                ToolRequestScope(allowed_asset_keys={"s3://project-storage/docs/a.png"})
+                ToolRequestScope(user_id=user_id, allowed_asset_keys={"s3://project-storage/docs/a.png"})
             ):
                 with pytest.raises(ToolError, match="active retrieved chunks"):
                     await client.call_tool(
