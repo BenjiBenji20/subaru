@@ -1,23 +1,37 @@
-Multimodal hybrid agentic RAG 
+# Multimodal Hybrid Agentic RAG
+
+A production-oriented, **model-, infrastructure-, and environment-agnostic** multimodal RAG platform combining hybrid vector search, visual and tabular document understanding, MCP tool execution, and enterprise-grade authentication and tenant isolation.
+
+### Quick Start
+
+1. Copy [`.env.example`](.env.example) to `.env` and set your model provider keys (or point to local Ollama).
+2. Start the full local stack: `docker compose --profile local-infra up -d` *(or `docker compose up -d api` against cloud services in `.env`)*.
+3. Verify live readiness at `GET /ready` and explore interactive routes at `/docs` *(automatically disabled in `prod`)*.
 
 ---
 
 ## Table of Contents
 
-**1. [Technologies](#1-technologies)**
-
-**2. [Ingestion Pipeline](#2-ingestion-pipeline)**
-
-**3. [Infrastructure Environment Agnostic](#3-infrastructure-environment-agnostic)**
+1. **[System Architecture & Agnostic Design](#1-system-architecture--agnostic-design)**
+2. **[Ingestion Pipeline](#2-ingestion-pipeline)**
+3. **[Retrieval Pipeline](#3-retrieval-pipeline)**
+4. **[System Security](#4-system-security)**
 
 ---
 
-## 1. Technologies
-- **Docling**: For image and table parsing. Mainly use for PDF documents.
-- **LlamaIndex**: Utilized parent and child node linking.
-- **PyMuPDF**: Fast text-parsing
-- 
-  
+## 1. System Architecture & Agnostic Design
+
+Every AI pipeline and system workflow is decoupled from specific model vendors, cloud providers, and deployment topologies behind thin client boundaries and normalized runtime configuration.
+
+* **Model-Agnostic by Default:** Swap cloud APIs (OpenAI, OpenRouter, Cohere) and self-hosted runtimes (Ollama, vLLM, HuggingFace TEI, local cross-encoders) independently across generation, vision, embeddings, semantic chunking, sparse keywords, and reranking—without leaking credentials across providers or locking into fixed embedding dimensions.
+* **Infrastructure-Agnostic Storage & Compute:** Move cleanly between local Docker services, embedded stores, self-hosted stacks, and managed cloud platforms—supporting native IAM/IRSA object storage, PgBouncer transaction poolers, TLS caches, and stateless S3 Parquet or cloud analytical backends.
+* **Mixed-Setup & Network-Aware:** Combine local and cloud components safely in one deployment. Split-horizon object signing separates internal container traffic from browser-reachable presigned URLs, while topology-aware image delivery automatically inlines private storage images for public vision models without manual environment flags.
+* **Environment-Agnostic & Modular:** Ship one container image across `dev`, `test`, and `prod` with capability toggles for optional backends, separate liveness and live readiness probes, production OpenAPI lock-down, and air-gap-friendly model caches.
+
+### Read the Full Documentation
+- **[Architecture & Client Design Decisions](docs/architecture/architecture-and-clients.md)**
+- **[Client & Environment Configuration](docs/architecture/client-configuration.md)**
+
 ---
 
 ## 2. Ingestion Pipeline
@@ -66,12 +80,40 @@ Finally, the generated document chunks are passed to the configured **Text Embed
 
 ### Read the Full Documentation
 - **[Chunking Pipeline](docs/pipeline/chunking-pipeline.md)**
-- **[Embedding Pipeline](docs/pipeline//embedding-pipeline.md)**
+- **[Embedding Pipeline](docs/pipeline/embedding-pipeline.md)**
 
 ---
 
-## 3. Infrastructure Environment Agnostic
-  
+## 3. Retrieval Pipeline
+
+Retrieval is designed as a **precision-recall funnel**: route simple queries cheaply first, cast a broad hybrid net to avoid missing relevant evidence, then score, calibrate, and prune dynamically for grounded, token-efficient context.
+
+* **Complexity-Aware Routing:** Trivial greetings fast-path immediately at zero retrieval cost, while substantive queries are routed to the lightest capable tier (direct generation, single-step RAG, multi-step synthesis, or agentic workflows). Low-confidence predictions escalate asymmetrically toward RAG to favor grounding over hallucination.
+* **Hybrid Recall (Semantic + Lexical):** Queries are encoded concurrently into dense semantic vectors and sparse BM25 keyword vectors, then fused via server-side weighted Reciprocal Rank Fusion (RRF)—capturing both conceptual intent and exact identifiers without maintaining a separate keyword index.
+* **Model-Agnostic Score Calibration:** Different cross-encoder rerankers output incompatible score scales (bounded probabilities, compressed decimals, or unbounded logits). Two-anchor calibration projects any reranker onto a universal `0.0–1.0` scale so relevance cutoffs remain reliable when swapping models.
+* **Dynamic Pruning & Asset Hydration:** Instead of forcing a fixed top-K into prompts, layered cutoffs (minimum score floor, relative drop-off, and token budget) eliminate noise early and fall back safely to RRF on transient reranker failures. Surviving chunks are deterministically hydrated with presigned visual links and structured tabular schemas.
+
+### Read the Full Documentation
+- **[Retrieval Pipeline](docs/pipeline/retrieval-pipeline.md)**
+- **[Query Complexity Router](docs/pipeline/query-router.md)**
+
+---
+
+## 4. System Security
+
+Security follows a **defense-in-depth** architecture engineered to keep authenticated request latency near zero while maintaining strict session, credential, and multi-tenant isolation.
+
+* **Zero-DB Edge Validation:** Private routes verify cryptographic JWT signatures purely in CPU memory before performing a sub-millisecond O(1) Redis session lookup—enforcing active session status, instant account suspension, and single-active access token hashes without hitting PostgreSQL on the request hot path.
+* **Refresh Token Rotation & Reuse Detection:** Every token refresh rotates both access and refresh tokens simultaneously while offloading database synchronization to background tasks. Presenting a previously rotated token triggers automatic reuse detection and immediately revokes the session across both cache and database.
+* **Brute-Force & Session Containment:** Failed logins are throttled per `(IP, username)` pair so credential-stuffing lockouts cannot be weaponized into cross-IP denial of service against legitimate users. Passwords use Argon2id, tokens are stored solely as SHA-256 hashes, and exclusive active-session locking prevents concurrent hijacking.
+* **Hybrid RBAC + ABAC & Physical Tenant Isolation:** Static role-permission policies combine with dynamic account/profile state checks, audit trails, and physically isolated per-user vector collections—ensuring one tenant's knowledge base can never leak into another's retrieval scope.
+
+### Read the Full Documentation
+- **[Authentication & Authorization Blueprint](docs/system/authentication/AUTHENTICATION_README.md)**
+- **[JWT Edge Validation Middleware](docs/system/JWTVALIDATOR_README.md)**
+- **[System API Endpoints](docs/system/API_ENDPOINTS.md)**
+- **[System ERD](docs/system/ERD.md)**
+
 ---
 
 ## Contributing & Connect
