@@ -1,7 +1,7 @@
 {
   "dataset_name": "two_column_ingestion_factory_eval",
   "description": "Evaluation dataset for Test Suite 3: verifying FactoryChunker routing (expected: docling_layout_only), reading order, section hierarchy, and downstream reranker calibration & pruning on Two-Column Section Hierarchy Document-1.pdf.",
-  "test_document_path": "C:\\Users\\imper\\Documents\\AI-ENG\\documents\\Two-Column Section Hierarchy Document-1.pdf",
+  "test_document_path": "...\\documents\\Two-Column Section Hierarchy Document-1.pdf",
   "expected_routing": {
     "file_type": "pdf",
     "pdf_triage": "fast_chunking",
