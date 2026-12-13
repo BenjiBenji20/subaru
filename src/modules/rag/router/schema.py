@@ -1,17 +1,10 @@
-from enum import Enum
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 from core.settings import settings
 from uuid import UUID
 from modules.rag.retriever.schema import RetrievedChunk
-
-
-class PipelineRoute(str, Enum):
-    SNAPSHOT = "snapshot"
-    SINGLE_STEP = "single_step"
-    MULTI_STEP = "multi_step"
-    AGENTIC = "agentic"
+from shares.route_enums import PipelineRoute
     
 
 class TurnPointer(BaseModel):
