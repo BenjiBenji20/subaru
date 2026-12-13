@@ -14,9 +14,7 @@ from tenacity import (
     wait_exponential,
 )
 from clients.qdrant_client import qdrant_client
-
-import logging
-logger = logging.getLogger(__name__)
+from loguru import logger
 
 # Exclude non-lexical metadata from BM25 sparse encoding (keep `path` for section keywords).
 _EXCLUDED_EMBED_METADATA_KEYS: tuple[str, ...] = (

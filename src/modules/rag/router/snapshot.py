@@ -1,4 +1,4 @@
-import logging
+from loguru import logger
 import time
 
 from openai import (
@@ -19,8 +19,6 @@ from tenacity import (
 from clients.openai_client import get_llm_client
 from core.settings import settings
 from modules.rag.router.schema import SnapshotRequest, SnapshotResponse
-
-logger = logging.getLogger(__name__)
 
 _BASE_INSTRUCTION = (
     "Respond concisely to simple queries (general knowledge, "

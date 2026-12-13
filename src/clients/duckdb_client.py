@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
-import logging
+from loguru import logger
 from pathlib import Path
 import threading
 from urllib.parse import urlparse
@@ -10,8 +10,6 @@ import duckdb
 
 from clients.s3_client import resolve_s3_addressing_style
 from core.settings import settings
-
-logger = logging.getLogger(__name__)
 
 _duckdb_conn: duckdb.DuckDBPyConnection | None = None
 _duckdb_target: str | None = None

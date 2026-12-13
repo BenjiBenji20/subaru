@@ -2,7 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from io import BytesIO
-import logging
+from loguru import logger
 from pathlib import Path
 import tempfile
 from typing import AsyncIterator, Literal
@@ -32,8 +32,6 @@ from modules.rag.ingestion_pipeline.schema import (
     UploadUrlResponse,
 )
 from modules.rag.ingestions.loader import FileLoader, LoadedFile
-
-logger = logging.getLogger(__name__)
 
 MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
 

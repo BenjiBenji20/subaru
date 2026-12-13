@@ -1,7 +1,7 @@
 import asyncio
 import base64
 import hashlib
-import logging
+from loguru import logger
 import re
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
@@ -32,8 +32,6 @@ MODEL_CLIENT_ERROR = (
     APITimeoutError,
     APIConnectionError,
 )
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass

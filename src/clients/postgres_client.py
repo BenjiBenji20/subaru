@@ -7,10 +7,8 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-
+from loguru import logger
 from core.settings import settings
-
-logger = logging.getLogger(__name__)
 
 _engine: AsyncEngine | None = None
 session_factory: async_sessionmaker[AsyncSession] | None = None

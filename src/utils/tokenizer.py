@@ -1,4 +1,4 @@
-import logging
+from loguru import logger
 import os
 import re
 from typing import Any
@@ -6,8 +6,6 @@ from typing import Any
 import tiktoken
 
 from core.settings import settings
-
-logger = logging.getLogger(__name__)
 
 _FALLBACK_TOKEN_RE = re.compile(r"\w+|[^\w\s]")
 _tokenizer_cache: dict[tuple[str, str | None], Any] = {}

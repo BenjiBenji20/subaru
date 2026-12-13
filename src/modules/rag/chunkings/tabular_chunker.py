@@ -1,6 +1,6 @@
 import csv
 import hashlib
-import logging
+from loguru import logger
 import re
 import shutil
 import subprocess
@@ -31,8 +31,6 @@ from modules.rag.chunkings.schema import (
     TabularTableMeta,
 )
 from utils.tokenizer import get_tokenizer
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass

@@ -1,4 +1,4 @@
-import logging
+from loguru import logger
 from typing import Literal
 
 import aioboto3
@@ -9,7 +9,6 @@ from botocore.exceptions import ClientError
 
 from core.settings import settings
 
-logger = logging.getLogger(__name__)
 
 _s3_client_ctx: ClientCreatorContext | None = None
 _s3_client: AioBaseClient | None = None

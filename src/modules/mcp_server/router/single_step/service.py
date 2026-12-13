@@ -1,5 +1,5 @@
 import asyncio
-import logging
+from loguru import logger
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -41,8 +41,6 @@ from modules.mcp_server.router.single_step.schema import (
 from modules.mcp_server.router.single_step.sql_guardrail import DuckDBSQLGuardrail
 from modules.mcp_server.router.single_step.vision_guardrail import VisionGuardrail
 from modules.mcp_server.schema import ToolRequestScope
-
-logger = logging.getLogger(__name__)
 
 
 if TYPE_CHECKING:

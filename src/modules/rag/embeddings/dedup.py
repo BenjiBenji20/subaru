@@ -6,7 +6,7 @@
 
 from difflib import SequenceMatcher
 import hashlib
-import logging
+from loguru import logger
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote, urlparse
@@ -16,8 +16,6 @@ from qdrant_client.http.models import FieldCondition, Filter, MatchValue
 
 from clients.qdrant_client import qdrant_client
 from modules.rag.embeddings.schema import EmbeddedChunk
-
-logger = logging.getLogger(__name__)
 
 
 class DedupResult(BaseModel):

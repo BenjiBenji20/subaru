@@ -18,9 +18,7 @@ from clients.qdrant_client import qdrant_client
 from core.settings import settings
 from uuid import UUID
 import asyncio
-import  logging 
-
-logger = logging.getLogger(__name__)
+from loguru import logger
 
 class DocumentRetriever:
     def __init__(

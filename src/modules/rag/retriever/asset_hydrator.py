@@ -1,5 +1,5 @@
 import asyncio
-import logging
+from loguru import logger
 from uuid import UUID
 
 from core.settings import settings
@@ -8,8 +8,6 @@ from modules.rag.chunkings.schema import TabularTableMeta
 from modules.rag.ingestion_pipeline.model import TabularTable
 from modules.rag.retrieval_pipeline.repository import RetrieverRepository
 from modules.rag.retriever.schema import RetrievedChunk
-
-logger = logging.getLogger(__name__)
 
 
 class AssetHydrator:

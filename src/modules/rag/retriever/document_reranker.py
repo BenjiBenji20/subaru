@@ -1,4 +1,4 @@
-import logging
+from loguru import logger
 
 from tenacity import (
     retry,
@@ -16,8 +16,6 @@ from core.settings import settings
 from modules.rag.retriever.calibration import calibrate_reranker, normalize_score
 from modules.rag.retriever.schema import RetrievedChunk
 from utils.tokenizer import count_tokens
-
-logger = logging.getLogger(__name__)
 
 
 class DocumentReranker:

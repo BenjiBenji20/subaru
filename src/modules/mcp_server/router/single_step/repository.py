@@ -3,7 +3,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 import ipaddress
 import json
-import logging
+from loguru import logger
 import mimetypes
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -38,8 +38,6 @@ from modules.rag.retriever.schema import RetrievedChunk
 if TYPE_CHECKING:
     from modules.rag.retriever.document_reranker import DocumentReranker
     from modules.rag.retriever.document_retriever import DocumentRetriever
-
-logger = logging.getLogger(__name__)
 
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap for inline VLM base64
 _PRIVATE_DNS_SUFFIXES: tuple[str, ...] = (

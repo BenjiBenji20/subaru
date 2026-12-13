@@ -1,4 +1,4 @@
-import logging
+from loguru import logger
 from pathlib import Path
 from uuid import UUID
 
@@ -16,7 +16,6 @@ from modules.rag.chunkings.tabular_chunker import TabularChunker
 from modules.rag.chunkings.txt_chunker import TXTChunker
 from modules.rag.ingestions.loader import LoadedFile
 
-logger = logging.getLogger(__name__)
 
 MD_EXTENSIONS: frozenset[str] = frozenset({"md", "markdown"})
 TXT_EXTENSIONS: frozenset[str] = frozenset({"txt", "text", "log"})

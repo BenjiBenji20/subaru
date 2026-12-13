@@ -1,5 +1,5 @@
 import asyncio
-import logging
+from loguru import logger
 from typing import Any
 
 from openai import APIConnectionError, APITimeoutError, RateLimitError
@@ -14,8 +14,6 @@ from clients.embedder_client import get_embedder_client
 from core.settings import settings
 from modules.rag.chunkings.schema import DocumentChunk
 from modules.rag.embeddings.schema import EmbeddedChunk
-
-logger = logging.getLogger(__name__)
 
 
 class DocumentEmbedder:

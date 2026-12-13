@@ -1,11 +1,9 @@
-import logging
+from loguru import logger
 from pathlib import Path
 import re
 from core.settings import settings
 from openai import AsyncOpenAI
 from clients.openai_client import get_llm_client
-
-logger = logging.getLogger(__name__)
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[4]
 _PUNCT_STRIP_RE = re.compile(r"^[\s!?.:;,'\"-]+|[\s!?.:;,'\"-]+$")

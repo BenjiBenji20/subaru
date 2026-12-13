@@ -1,11 +1,9 @@
-import logging
+from loguru import logger
 
 from pydantic import BaseModel, Field
 
 from clients.reranker_client import is_reranker_active, reranker_client
 from core.settings import settings
-
-logger = logging.getLogger(__name__)
 
 CALIBRATION_QUERY = "Who is Natsuki Subaru?"
 
