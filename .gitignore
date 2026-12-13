@@ -1,6 +1,6 @@
 evals/results/
 notebook_tests/
-agent_plan/
+.AGENTS.DEVELOPMENT.PLAN/
 *.duckdb
 # Byte-compiled / optimized / DLL files
 __pycache__/
