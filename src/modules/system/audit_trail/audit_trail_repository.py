@@ -17,7 +17,7 @@ from modules.system.audit_trail.audit_trail_schema import (
     AuditLogPollQuery,
     AuditLogQueryFilter,
 )
-from shares.enums import AuditSeverity
+from shares.rbac_enums import AuditSeverity
 
 
 def encode_cursor(created_at: datetime, sequence_number: int) -> str:

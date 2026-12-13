@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from base.postgres_base import Base, generate_uuid, uuid_pk
-from shares.enums import AuditSeverity
+from shares.rbac_enums import AuditSeverity
 
 if TYPE_CHECKING:
     from modules.system.authentication.auth_model import User

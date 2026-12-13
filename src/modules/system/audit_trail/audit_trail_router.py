@@ -28,7 +28,7 @@ from modules.system.audit_trail.audit_trail_schema import (
     RecordHistoryResponse,
 )
 from modules.system.audit_trail.audit_trail_service import AuditTrailService
-from shares.enums import RoleName
+from shares.rbac_enums import RoleName
 
 router = APIRouter(
     prefix="/api/private/admin/audit-trail",

@@ -19,7 +19,7 @@ from modules.system.rbac.rbac_model import (
     UserRBACSnapshot,
     UserRole,
 )
-from shares.enums import (
+from shares.rbac_enums import (
     ACTION_DESCRIPTIONS,
     ROLE_DEFAULT_PERMISSIONS,
     ROLE_DESCRIPTIONS,

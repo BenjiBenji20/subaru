@@ -40,7 +40,7 @@ from modules.system.audit_trail.audit_trail_schema import (
     StateDiffResponse,
     TargetEntitySnapshot,
 )
-from shares.enums import (
+from shares.rbac_enums import (
     ACTION_DESCRIPTIONS,
     MODULE_DESCRIPTIONS,
     RESOURCE_DESCRIPTIONS,

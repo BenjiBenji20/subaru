@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import AliasChoices, Field, model_validator
 
 from base.schema import BaseSchema
-from shares.enums import AuditSeverity
+from shares.rbac_enums import AuditSeverity
 
 
 class AuditLogResponse(BaseSchema):

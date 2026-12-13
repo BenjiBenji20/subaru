@@ -7,7 +7,7 @@ from dependencies.rate_limit import rate_limit_by_ip, rate_limit_by_user
 from dependencies.rbac_guard import require_role
 from fastapi import APIRouter, Depends, Request, Response, status
 from loguru import logger
-from shares.enums import RoleName
+from shares.rbac_enums import RoleName
 
 from modules.system.authentication.auth_schema import (
     ApproveUserRequest,

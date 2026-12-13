@@ -9,7 +9,7 @@ from httpx import AsyncClient
 from core.settings import settings
 from modules.system.audit_trail.audit_trail_model import AuditExportJob, AuditLog
 from modules.system.authentication.auth_model import User, UserStatus
-from shares.enums import ActionName, AuditSeverity, RoleName
+from shares.rbac_enums import ActionName, AuditSeverity, RoleName
 from utils.maintain_cache_key import MaintainCacheKeyUtils
 
 

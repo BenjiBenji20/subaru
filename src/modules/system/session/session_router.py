@@ -13,7 +13,7 @@ from modules.system.session.session_schema import (
     SessionLogoutResponse,
 )
 from modules.system.session.session_service import SessionService
-from shares.enums import RoleName
+from shares.rbac_enums import RoleName
 
 
 router = APIRouter(

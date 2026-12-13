@@ -31,7 +31,7 @@ from modules.system.rbac.rbac_schema import (
     UserSnapshotHistoryResponse,
 )
 from modules.system.rbac.rbac_service import RBACService
-from shares.enums import RoleName
+from shares.rbac_enums import RoleName
 
 router = APIRouter(
     prefix="/api/private/admin/rbac", 

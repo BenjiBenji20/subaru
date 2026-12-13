@@ -13,7 +13,7 @@ from modules.system.audit_trail.audit_trail_schema import (
     ExportFormatEnum,
 )
 from modules.system.audit_trail.audit_trail_service import AuditTrailService
-from shares.enums import ActionName, AuditSeverity, ModuleName, ResourceName
+from shares.rbac_enums import ActionName, AuditSeverity, ModuleName, ResourceName
 
 
 @pytest.fixture

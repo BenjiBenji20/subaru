@@ -4,7 +4,7 @@ import pytest
 
 from modules.system.rbac.rbac_model import Permission, Role
 from modules.system.rbac.rbac_repository import RBACRepository
-from shares.enums import RoleName, SystemPermission
+from shares.rbac_enums import RoleName, SystemPermission
 
 
 @pytest.mark.asyncio

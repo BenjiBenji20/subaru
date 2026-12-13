@@ -22,7 +22,7 @@ from modules.system.rbac.rbac_schema import (
     ReviewChangeRequestPayload,
 )
 from modules.system.rbac.rbac_service import RBACService
-from shares.enums import SystemPermission
+from shares.rbac_enums import SystemPermission
 
 
 @pytest.fixture

@@ -10,7 +10,7 @@ from modules.system.authentication.auth_model import User, UserStatus
 from modules.system.rbac.rbac_model import Role, UserRole
 from modules.system.profile.user_profile_model import UserGender, UserProfile
 from modules.system.session import session_model  # noqa: F401
-from shares.enums import RoleName
+from shares.rbac_enums import RoleName
 
 
 class DummySeeder(BaseSeeder):

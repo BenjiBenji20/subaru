@@ -449,7 +449,7 @@ from dependencies.current_user import require_user_profile_and_get_id
 from dependencies.rate_limit import rate_limit_by_user
 from dependencies.rbac_guard import require_permission
 from dependencies.credential_guard import require_sudo_credential, SudoCredentialRequest
-from shares.enums import SystemPermission
+from shares.rbac_enums import SystemPermission
 
 router = APIRouter(prefix="/api/v1/management", tags=["Management"])
 

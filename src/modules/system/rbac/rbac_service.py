@@ -40,7 +40,7 @@ from modules.system.rbac.rbac_schema import (
     UserSnapshotHistoryResponse,
 )
 from modules.system.session.session_repo import UserSessionRepository
-from shares.enums import (
+from shares.rbac_enums import (
     ROLE_DEFAULT_PERMISSIONS,
     RoleName,
     SystemPermission,
