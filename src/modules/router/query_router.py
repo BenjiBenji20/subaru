@@ -5,7 +5,7 @@ from core.settings import settings
 from openai import AsyncOpenAI
 from clients.openai_client import get_llm_client
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[4]
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _PUNCT_STRIP_RE = re.compile(r"^[\s!?.:;,'\"-]+|[\s!?.:;,'\"-]+$")
 _WHITESPACE_RE = re.compile(r"\s+")
 

@@ -25,6 +25,7 @@ from modules.personal_chat.chat import model as chat_model  # noqa: F401
 from modules.personal_chat.documents import model as workspace_documents_model  # noqa: F401
 from modules.personal_chat.agent import model as agent_model  # noqa: F401
 from modules.mcp_server import model as mcp_model  # noqa: F401
+from modules.model_memory import model as memory_model  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

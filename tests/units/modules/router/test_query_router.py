@@ -7,7 +7,7 @@ import modules.router.query_router as qr_mod
 
 
 def test_project_root_resolves_repo_root_and_loads_greetings_wordlist() -> None:
-    expected_root = Path(__file__).resolve().parents[5]
+    expected_root = Path(__file__).resolve().parents[4]
     assert qr_mod._PROJECT_ROOT == expected_root
     greetings_file = qr_mod._PROJECT_ROOT / "public" / "greetings.txt"
     assert greetings_file.exists()

@@ -45,6 +45,11 @@ from modules.rag.retriever.calibration import calibrate_reranker
 from modules.system.rbac.rbac_repository import RBACRepository
 
 # import models
+from modules.mcp_server import model as mcp_model  # noqa: F401
+from modules.model_memory import model as memory_model  # noqa: F401
+from modules.personal_chat.agent import model as agent_model  # noqa: F401
+from modules.personal_chat.chat import model as chat_model  # noqa: F401
+from modules.personal_chat.documents import model as workspace_documents_model  # noqa: F401
 from modules.rag.ingestion_pipeline import *  # noqa: F401, F403
 from modules.system.audit_trail import audit_trail_model  # noqa: F401
 from modules.system.authentication import auth_model  # noqa: F401
