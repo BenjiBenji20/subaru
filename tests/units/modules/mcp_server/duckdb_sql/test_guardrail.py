@@ -1,7 +1,7 @@
 import pytest
 
+from modules.mcp_server.duckdb_sql import DuckDBSQLGuardrail, SQLValidationResult
 from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step import DuckDBSQLGuardrail, SQLValidationResult
 
 
 @pytest.fixture

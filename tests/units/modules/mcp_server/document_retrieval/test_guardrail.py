@@ -2,8 +2,8 @@ from uuid import uuid4
 
 import pytest
 
+from modules.mcp_server.document_retrieval import RetrievalGuardrail
 from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step import RetrievalGuardrail
 from modules.mcp_server.schema import ToolRequestScope
 
 

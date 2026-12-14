@@ -7,13 +7,13 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step import (
+from modules.mcp_server.duckdb_sql import (
     DuckDBQueryResponse,
     DuckDBSQLGuardrail,
-    SingleStepRepository,
-    SingleStepService,
+    DuckDBSQLRepository,
+    DuckDBSQLService,
 )
+from modules.mcp_server.exceptions import GuardrailError
 from modules.mcp_server.server import rag_mcp
 
 
@@ -54,14 +54,14 @@ def _seed_sales_table(conn: duckdb.DuckDBPyConnection) -> None:
     )
 
 
-class TestSingleStepRepositoryDuckDB:
+class TestDuckDBSQLRepository:
     def test_execute_query_serializes_duckdb_types(
         self, mock_duckdb_client: duckdb.DuckDBPyConnection
     ) -> None:
         _seed_sales_table(mock_duckdb_client)
         cursor = mock_duckdb_client.cursor()
         try:
-            repo = SingleStepRepository(duckdb_cursor=cursor)
+            repo = DuckDBSQLRepository(duckdb_cursor=cursor)
             cols, rows = repo.execute_duckdb_query(
                 "SELECT region, revenue, sale_date, recorded_at, record_id, raw_note "
                 "FROM regional_sales ORDER BY region"
@@ -93,7 +93,7 @@ class TestSingleStepRepositoryDuckDB:
         _seed_sales_table(mock_duckdb_client)
         cursor = mock_duckdb_client.cursor()
         try:
-            repo = SingleStepRepository(duckdb_cursor=cursor)
+            repo = DuckDBSQLRepository(duckdb_cursor=cursor)
             cols, rows = repo.execute_duckdb_query(
                 "SELECT region, revenue FROM regional_sales WHERE region = 'LATAM'"
             )
@@ -105,15 +105,15 @@ class TestSingleStepRepositoryDuckDB:
 
 
 @pytest.mark.anyio
-class TestSingleStepServiceDuckDB:
+class TestDuckDBSQLService:
     async def test_run_duckdb_sql_aggregation_happy_path(
         self, mock_duckdb_client: duckdb.DuckDBPyConnection
     ) -> None:
         _seed_sales_table(mock_duckdb_client)
         cursor = mock_duckdb_client.cursor()
         try:
-            service = SingleStepService(
-                repo=SingleStepRepository(duckdb_cursor=cursor),
+            service = DuckDBSQLService(
+                repo=DuckDBSQLRepository(duckdb_cursor=cursor),
                 sql_guardrail=DuckDBSQLGuardrail(max_rows=50),
             )
             res = await service.run_duckdb_sql(
@@ -136,8 +136,8 @@ class TestSingleStepServiceDuckDB:
         _seed_sales_table(mock_duckdb_client)
         cursor = mock_duckdb_client.cursor()
         try:
-            service = SingleStepService(
-                repo=SingleStepRepository(duckdb_cursor=cursor),
+            service = DuckDBSQLService(
+                repo=DuckDBSQLRepository(duckdb_cursor=cursor),
                 sql_guardrail=DuckDBSQLGuardrail(max_rows=1),
             )
             res = await service.run_duckdb_sql(
@@ -156,8 +156,8 @@ class TestSingleStepServiceDuckDB:
         _seed_sales_table(mock_duckdb_client)
         cursor = mock_duckdb_client.cursor()
         try:
-            service = SingleStepService(
-                repo=SingleStepRepository(duckdb_cursor=cursor),
+            service = DuckDBSQLService(
+                repo=DuckDBSQLRepository(duckdb_cursor=cursor),
                 sql_guardrail=DuckDBSQLGuardrail(),
             )
             with pytest.raises(GuardrailError):
@@ -173,8 +173,8 @@ class TestSingleStepServiceDuckDB:
     ) -> None:
         cursor = mock_duckdb_client.cursor()
         try:
-            service = SingleStepService(
-                repo=SingleStepRepository(duckdb_cursor=cursor),
+            service = DuckDBSQLService(
+                repo=DuckDBSQLRepository(duckdb_cursor=cursor),
                 sql_guardrail=DuckDBSQLGuardrail(),
             )
             with pytest.raises(ValueError, match="DuckDB query failed"):

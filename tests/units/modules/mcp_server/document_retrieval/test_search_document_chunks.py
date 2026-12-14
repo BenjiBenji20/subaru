@@ -7,13 +7,13 @@ from fastmcp.exceptions import ToolError
 
 from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
-from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step import (
+from modules.mcp_server.document_retrieval import (
+    DocumentRetrievalRepository,
+    DocumentRetrievalService,
     RetrievalGuardrail,
     SearchChunksResponse,
-    SingleStepRepository,
-    SingleStepService,
 )
+from modules.mcp_server.exceptions import GuardrailError
 from modules.mcp_server.schema import ToolRequestScope
 from modules.mcp_server.server import rag_mcp
 from modules.rag.chunkings.schema import AssetMetadata
@@ -71,8 +71,8 @@ class TestSearchDocumentChunksService:
             document_ids=[doc_id],
             seen_chunk_ids={seen_chunk.chunk_id},
         )
-        repo = SingleStepRepository(retriever=retriever, reranker=reranker)
-        service = SingleStepService(
+        repo = DocumentRetrievalRepository(retriever=retriever, reranker=reranker)
+        service = DocumentRetrievalService(
             repo=repo,
             retrieval_guardrail=RetrievalGuardrail(max_top_k=6),
             scope=scope,
@@ -117,8 +117,8 @@ class TestSearchDocumentChunksService:
         scope = ToolRequestScope(
             user_id=uuid4(), seen_chunk_ids={seen.chunk_id}
         )
-        service = SingleStepService(
-            repo=SingleStepRepository(retriever=retriever, reranker=reranker),
+        service = DocumentRetrievalService(
+            repo=DocumentRetrievalRepository(retriever=retriever, reranker=reranker),
             retrieval_guardrail=RetrievalGuardrail(),
             scope=scope,
         )
@@ -129,8 +129,8 @@ class TestSearchDocumentChunksService:
         reranker.rerank.assert_not_awaited()
 
     async def test_rejects_invalid_chunk_type(self) -> None:
-        service = SingleStepService(
-            repo=SingleStepRepository(),
+        service = DocumentRetrievalService(
+            repo=DocumentRetrievalRepository(),
             retrieval_guardrail=RetrievalGuardrail(),
         )
         with pytest.raises(GuardrailError, match="Unsupported chunk_type"):
@@ -142,8 +142,8 @@ class TestSearchDocumentChunksService:
         retriever = MagicMock()
         retriever.collection_name = None
         retriever.retrieve = AsyncMock(return_value=[])
-        service = SingleStepService(
-            repo=SingleStepRepository(retriever=retriever),
+        service = DocumentRetrievalService(
+            repo=DocumentRetrievalRepository(retriever=retriever),
             retrieval_guardrail=RetrievalGuardrail(),
             scope=ToolRequestScope(user_id=None),
         )
@@ -160,10 +160,10 @@ class TestSearchDocumentChunksService:
         retriever = MagicMock()
         retriever.collection_name = None
         retriever.retrieve = AsyncMock(side_effect=[[chunk_a], [chunk_b]])
-        repo = SingleStepRepository(retriever=retriever)
+        repo = DocumentRetrievalRepository(retriever=retriever)
 
-        svc_a = SingleStepService(repo=repo, scope=ToolRequestScope(user_id=user_a))
-        svc_b = SingleStepService(repo=repo, scope=ToolRequestScope(user_id=user_b))
+        svc_a = DocumentRetrievalService(repo=repo, scope=ToolRequestScope(user_id=user_a))
+        svc_b = DocumentRetrievalService(repo=repo, scope=ToolRequestScope(user_id=user_b))
 
         await svc_a.search_document_chunks(rewritten_query="revenue")
         await svc_b.search_document_chunks(rewritten_query="revenue")

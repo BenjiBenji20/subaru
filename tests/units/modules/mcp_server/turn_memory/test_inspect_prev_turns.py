@@ -8,15 +8,15 @@ from fastmcp.exceptions import ToolError
 
 from modules.mcp_server.context import tool_request_scope
 from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step import (
-    InspectPrevTurnsResponse,
-    MemoryGuardrail,
-    SingleStepRepository,
-    SingleStepService,
-    TurnDetail,
-)
 from modules.mcp_server.schema import ToolRequestScope
 from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.turn_memory import (
+    InspectPrevTurnsResponse,
+    MemoryGuardrail,
+    TurnDetail,
+    TurnMemoryRepository,
+    TurnMemoryService,
+)
 
 
 @pytest.mark.anyio
@@ -37,8 +37,8 @@ class TestInspectPrevTurnsService:
         mock_redis_client.store["thread:thread-1:turn:turn-bad"] = "{not-valid-json"
 
         scope = ToolRequestScope(user_id=uuid4(), thread_id="thread-1")
-        service = SingleStepService(
-            repo=SingleStepRepository(redis=mock_redis_client),
+        service = TurnMemoryService(
+            repo=TurnMemoryRepository(redis=mock_redis_client),
             memory_guardrail=MemoryGuardrail(max_turns=3),
             scope=scope,
         )
@@ -71,8 +71,8 @@ class TestInspectPrevTurnsService:
     ) -> None:
         user_id = uuid4()
         scope = ToolRequestScope(user_id=user_id, thread_id="thread-owner")
-        service = SingleStepService(
-            repo=SingleStepRepository(redis=mock_redis_client),
+        service = TurnMemoryService(
+            repo=TurnMemoryRepository(redis=mock_redis_client),
             memory_guardrail=MemoryGuardrail(),
             scope=scope,
         )

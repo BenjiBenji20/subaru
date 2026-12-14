@@ -8,14 +8,14 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from tenacity import wait_none
 
-import modules.mcp_server.router.single_step.repository as repo_mod
+import modules.mcp_server.image_vision.repository as repo_mod
 from database.s3_service import S3StorageService
 from modules.mcp_server.context import tool_request_scope
 from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step import (
+from modules.mcp_server.image_vision import (
+    ImageVisionRepository,
+    ImageVisionService,
     InspectImageResponse,
-    SingleStepRepository,
-    SingleStepService,
     VisionGuardrail,
 )
 from modules.mcp_server.schema import ToolRequestScope
@@ -139,8 +139,8 @@ class TestInspectImageService:
         scope = ToolRequestScope(
             user_id=user_id, allowed_asset_keys={asset_key}
         )
-        service = SingleStepService(
-            repo=SingleStepRepository(
+        service = ImageVisionService(
+            repo=ImageVisionRepository(
                 s3_service=S3StorageService(),
                 vlm_client=mock_model_client,
             ),
@@ -182,8 +182,8 @@ class TestInspectImageService:
         )
 
         asset_key = "s3://project-storage/docs/local_chart.png"
-        service = SingleStepService(
-            repo=SingleStepRepository(
+        service = ImageVisionService(
+            repo=ImageVisionRepository(
                 s3_service=S3StorageService(),
                 vlm_client=mock_model_client,
             ),
@@ -215,8 +215,8 @@ class TestInspectImageService:
             return_value={"Body": mock_body, "ContentType": "image/png"}
         )
 
-        service = SingleStepService(
-            repo=SingleStepRepository(
+        service = ImageVisionService(
+            repo=ImageVisionRepository(
                 s3_service=S3StorageService(),
                 vlm_client=mock_model_client,
             ),
@@ -239,8 +239,8 @@ class TestInspectImageService:
             user_id=user_id,
             allowed_asset_keys={"s3://project-storage/docs/allowed.png"},
         )
-        service = SingleStepService(
-            repo=SingleStepRepository(
+        service = ImageVisionService(
+            repo=ImageVisionRepository(
                 s3_service=S3StorageService(),
                 vlm_client=mock_model_client,
             ),
@@ -267,14 +267,14 @@ class TestInspectImageService:
             "https://example.storage.supabase.co/storage/v1/s3",
         )
         monkeypatch.setattr(
-            SingleStepRepository.analyze_image_with_vlm.retry, "wait", wait_none()
+            ImageVisionRepository.analyze_image_with_vlm.retry, "wait", wait_none()
         )
         mock_model_client.chat.completions.create = AsyncMock(
             return_value=_make_vlm_completion("   ")
         )
 
-        service = SingleStepService(
-            repo=SingleStepRepository(
+        service = ImageVisionService(
+            repo=ImageVisionRepository(
                 s3_service=S3StorageService(),
                 vlm_client=mock_model_client,
             ),

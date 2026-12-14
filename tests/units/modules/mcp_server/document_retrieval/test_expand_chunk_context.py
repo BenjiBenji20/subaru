@@ -8,13 +8,13 @@ from fastmcp.exceptions import ToolError
 
 from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
-from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step import (
+from modules.mcp_server.document_retrieval import (
+    DocumentRetrievalRepository,
+    DocumentRetrievalService,
     ExpandContextResponse,
     RetrievalGuardrail,
-    SingleStepRepository,
-    SingleStepService,
 )
+from modules.mcp_server.exceptions import GuardrailError
 from modules.mcp_server.schema import ToolRequestScope
 from modules.mcp_server.server import rag_mcp
 
@@ -93,8 +93,8 @@ class TestExpandChunkContextService:
         scope = ToolRequestScope(
             user_id=user_id, document_ids=[doc_id], seen_chunk_ids={anchor_id}
         )
-        repo = SingleStepRepository(qdrant=mock_qdrant_client)
-        service = SingleStepService(
+        repo = DocumentRetrievalRepository(qdrant=mock_qdrant_client)
+        service = DocumentRetrievalService(
             repo=repo,
             retrieval_guardrail=RetrievalGuardrail(),
             scope=scope,
@@ -132,8 +132,8 @@ class TestExpandChunkContextService:
         )
 
         scope = ToolRequestScope(user_id=user_id, document_ids=[allowed_doc])
-        service = SingleStepService(
-            repo=SingleStepRepository(qdrant=mock_qdrant_client),
+        service = DocumentRetrievalService(
+            repo=DocumentRetrievalRepository(qdrant=mock_qdrant_client),
             retrieval_guardrail=RetrievalGuardrail(),
             scope=scope,
         )
@@ -149,8 +149,8 @@ class TestExpandChunkContextService:
         mock_qdrant_client.retrieve = AsyncMock(return_value=[])
 
         scope = ToolRequestScope(user_id=user_id)
-        service = SingleStepService(
-            repo=SingleStepRepository(qdrant=mock_qdrant_client),
+        service = DocumentRetrievalService(
+            repo=DocumentRetrievalRepository(qdrant=mock_qdrant_client),
             retrieval_guardrail=RetrievalGuardrail(),
             scope=scope,
         )
@@ -161,8 +161,8 @@ class TestExpandChunkContextService:
     async def test_blocks_expand_without_user_id_or_collection(
         self, mock_qdrant_client: MagicMock
     ) -> None:
-        service = SingleStepService(
-            repo=SingleStepRepository(qdrant=mock_qdrant_client),
+        service = DocumentRetrievalService(
+            repo=DocumentRetrievalRepository(qdrant=mock_qdrant_client),
             retrieval_guardrail=RetrievalGuardrail(),
             scope=ToolRequestScope(user_id=None),
         )
@@ -187,8 +187,8 @@ class TestExpandChunkContextService:
             ]
         )
 
-        service = SingleStepService(
-            repo=SingleStepRepository(qdrant=mock_qdrant_client),
+        service = DocumentRetrievalService(
+            repo=DocumentRetrievalRepository(qdrant=mock_qdrant_client),
             retrieval_guardrail=RetrievalGuardrail(),
             scope=ToolRequestScope(user_id=user_a),
         )

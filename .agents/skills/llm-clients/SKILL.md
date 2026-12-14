@@ -20,7 +20,7 @@ Never instantiate `AsyncOpenAI(...)` directly inside services, chunkers, or rout
 
 ## 2. VLM Image Delivery (`VLM_IMAGE_DELIVERY`)
 
-- Never hardcode `RUNNING_LOCALLY` flags. Use `settings.VLM_IMAGE_DELIVERY` (`"auto" | "base64" | "presigned_url"`) via `should_inline_vlm_image(url)` in `src/modules/mcp_server/router/single_step/repository.py`.
+- Never hardcode `RUNNING_LOCALLY` flags. Use `settings.VLM_IMAGE_DELIVERY` (`"auto" | "base64" | "presigned_url"`) via `should_inline_vlm_image()` in `src/modules/mcp_server/image_vision/repository.py`.
 - In `"auto"` mode, private/loopback/Docker hostnames automatically inline base64 bytes so cloud VLMs never try to fetch unreachable local S3 URLs.
 
 ---

@@ -10,7 +10,7 @@ description: >-
 
 ## 1. Server Setup & FastAPI Mounting (`server.py`)
 
-- Create the server via `create_mcp_server()` (`FastMCP`), compose route toolsets with `rag_mcp.mount(<route>_mcp)` (e.g., `single_step_mcp`), and expose `mcp_http_app = rag_mcp.http_app(path="/")`.
+- Create the server via `create_mcp_server()` (`FastMCP`), compose tool-domain sub-servers with `rag_mcp.mount(<domain>_mcp)` (`duckdb_sql_mcp`, `document_retrieval_mcp`, `turn_memory_mcp`, `image_vision_mcp`), and expose `mcp_http_app = rag_mcp.http_app(path="/")`.
 - Mount in `src/main.py` via `app.mount("/mcp", mcp_http_app)` and wrap `yield` inside `async with mcp_http_app.lifespan(app):` so MCP startup/shutdown runs cleanly with FastAPI.
 
 ---
@@ -22,12 +22,12 @@ description: >-
 
 ---
 
-## 3. Mandatory Guardrail Flow (`router/<route>/`)
+## 3. Mandatory Guardrail Flow (`<tool_domain>/`)
 
-Every tool follows: `tools.py -> *_guardrail.py -> service.py / repository.py -> schema.py`:
-- **SQL (`sql_guardrail.py`):** Parse every LLM-generated DuckDB query with `sqlglot` AST validation; allow strictly read-only `SELECT` statements targeting only the user's authorized tables, enforcing row/result limits.
-- **Vision (`vision_guardrail.py`):** Validate S3/image references belong to the active user/document scope and enforce VLM payload/size caps.
-- **Retrieval & Memory (`retrieval_guardrail.py`, `memory_guardrail.py`):** Enforce chunk/neighbor bounds, user ownership, and token ceilings.
+Every tool domain follows: `tool.py -> guardrail.py -> service.py / repository.py -> schema.py`:
+- **DuckDB SQL (`duckdb_sql/guardrail.py`):** Parse every LLM-generated DuckDB query with `sqlglot` AST validation; allow strictly read-only `SELECT` statements targeting only the user's authorized tables, enforcing row/result limits.
+- **Image Vision (`image_vision/guardrail.py`):** Validate S3/image references belong to the active user/document scope and enforce VLM payload/size caps.
+- **Document Retrieval & Turn Memory (`document_retrieval/guardrail.py`, `turn_memory/guardrail.py`):** Enforce chunk/neighbor bounds, user ownership, thread isolation, and batch ceilings.
 
 ---
 

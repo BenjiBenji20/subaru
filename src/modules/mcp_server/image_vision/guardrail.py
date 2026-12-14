@@ -1,7 +1,7 @@
 import re
 
 from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step.schema import ValidatedVisionParams
+from modules.mcp_server.image_vision.schema import ValidatedVisionParams
 from modules.mcp_server.schema import ToolRequestScope
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")

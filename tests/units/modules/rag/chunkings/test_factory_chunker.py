@@ -8,7 +8,7 @@ from docling.datamodel.base_models import InputFormat
 from PIL import Image
 
 from core.settings import settings
-from modules.mcp_server.router.single_step.schema import InspectImageResponse
+from modules.mcp_server.image_vision.schema import InspectImageResponse
 from modules.rag.chunkings.base import ImageTask
 from modules.rag.chunkings.factory_chunker import FactoryChunker
 import modules.rag.chunkings.factory_chunker as fc_mod

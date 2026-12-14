@@ -1,12 +1,12 @@
 # MCP Server Module (`src/modules/mcp_server/`)
 
 ## Responsibility
-Expose safe, user-scoped, guardrailed tools (`server.py`, `context.py`, `dependencies.py`, `router/<route>/`) for LLMs and agentic routes to invoke.
+Expose safe, user-scoped, guardrailed tools (`server.py`, `context.py`, `dependencies.py`, `<tool_domain>/`) for LLMs and agentic routes to invoke.
 
-## Internal Flow (`router/<route>/`)
-`tools.py (Tool Entry) -> *_guardrail.py (Validation) -> service.py / repository.py -> schema.py (Compact LLM Output)`
-- Mirror conversational route tiers under `router/` (e.g., `router/single_step/`, future `multi_step/`, `agentic/`).
-- Keep dedicated, single-purpose guardrails per risk surface (`sql_guardrail.py`, `vision_guardrail.py`, `retrieval_guardrail.py`, `memory_guardrail.py`).
+## Internal Flow (`<tool_domain>/`)
+`tool.py (Tool Entry) -> guardrail.py (Validation) -> service.py / repository.py -> schema.py (Compact LLM Output)`
+- Isolate each tool domain into its own package (`image_vision/`, `duckdb_sql/`, `document_retrieval/`, `turn_memory/`) mounted onto `rag_mcp` in `server.py`.
+- Keep one dedicated guardrail per domain (`guardrail.py`) rather than coupling tools by route tier.
 
 ## Rules & Conventions
 - **Untrusted Caller Mindset:** Treat every tool argument from an LLM as untrusted input; validate strictly via Pydantic schemas and guardrails before running SQL, VLM calls, or lookups.

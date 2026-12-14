@@ -1,10 +1,11 @@
 import re
 
 from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step.schema import ValidatedTurnLookup
 from modules.mcp_server.schema import ToolRequestScope
+from modules.mcp_server.turn_memory.schema import ValidatedTurnLookup
 
 _INVALID_KEY_CHARS_RE = re.compile(r"[\s*?\[\]:\x00-\x1f\x7f]")
+
 
 class MemoryGuardrail:
     """Stateless validator enforcing thread isolation and turn lookup batch caps."""

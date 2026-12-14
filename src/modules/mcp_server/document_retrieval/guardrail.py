@@ -1,7 +1,10 @@
 from uuid import UUID
 
+from modules.mcp_server.document_retrieval.schema import (
+    ValidatedExpandParams,
+    ValidatedSearchParams,
+)
 from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step.schema import ValidatedExpandParams, ValidatedSearchParams
 from modules.mcp_server.schema import ToolRequestScope
 
 ALLOWED_CHUNK_TYPES: frozenset[str] = frozenset({"text", "table", "image", "code"})

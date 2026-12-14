@@ -3,8 +3,8 @@ from uuid import uuid4
 import pytest
 
 from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step import MemoryGuardrail
 from modules.mcp_server.schema import ToolRequestScope
+from modules.mcp_server.turn_memory import MemoryGuardrail
 
 
 @pytest.fixture

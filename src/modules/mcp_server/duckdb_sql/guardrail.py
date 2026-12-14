@@ -4,8 +4,8 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from modules.mcp_server.duckdb_sql.schema import SQLValidationResult
 from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.router.single_step.schema import SQLValidationResult
 
 # Allow-list: only read-only SELECT (including WITH CTEs) and set operations (UNION/INTERSECT/EXCEPT).
 ALLOWED_TOP_LEVEL = (exp.Select, exp.SetOperation)

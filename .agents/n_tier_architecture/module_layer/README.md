@@ -10,7 +10,7 @@ Divides `src/modules/` into three distinct architectural planes so AI pipelines 
 `src/core, src/clients, src/base, src/database, src/exceptions` (Foundations — never import `modules/`)
 `▲  system/ (CRUD)  ◄──  rag/ (reads user_id/models)  ◄──  mcp_server/ (wraps rag/ & clients/)`
 - **Never reverse:** `system/` must never import `rag/` or `mcp_server/`; `rag/` must never import `mcp_server/` internals.
-- **Router split:** `rag/router/` owns conversational orchestration; `mcp_server/router/` owns guardrailed tools for each route.
+- **Router vs Tool split:** `modules/router/` owns conversational orchestration; `modules/mcp_server/<tool_domain>/` owns guardrailed, tool-isolated domains mounted onto `rag_mcp`.
 
 ## Navigational Index
 
