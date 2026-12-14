@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from core.settings import settings
-import modules.rag.router.query_router as qr_mod
+import modules.router.query_router as qr_mod
 
 
 def test_project_root_resolves_repo_root_and_loads_greetings_wordlist() -> None:

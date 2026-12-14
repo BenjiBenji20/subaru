@@ -7,10 +7,10 @@ from openai import APIConnectionError, APITimeoutError, InternalServerError, Rat
 from pydantic import ValidationError
 from tenacity import wait_none
 
-import modules.rag.router.snapshot as snapshot_mod
-from modules.rag.router.query_router import QueryRouter
-from modules.rag.router.schema import PipelineRoute, SnapshotRequest, SnapshotResponse
-from modules.rag.router.snapshot import _BASE_INSTRUCTION, _FALLBACK_REPLY, SnapshotRouter
+import modules.router.snapshot as snapshot_mod
+from modules.router.query_router import QueryRouter
+from modules.router.schema import PipelineRoute, SnapshotRequest, SnapshotResponse
+from modules.router.snapshot import _BASE_INSTRUCTION, _FALLBACK_REPLY, SnapshotRouter
 
 
 # ---------------------------------------------------------------------------

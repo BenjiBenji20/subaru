@@ -18,7 +18,7 @@ from tenacity import (
 
 from clients.openai_client import get_llm_client
 from core.settings import settings
-from modules.rag.router.schema import SnapshotRequest, SnapshotResponse
+from modules.router.schema import SnapshotRequest, SnapshotResponse
 
 _BASE_INSTRUCTION = (
     "Respond concisely to simple queries (general knowledge, "

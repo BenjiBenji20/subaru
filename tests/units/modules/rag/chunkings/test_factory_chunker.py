@@ -21,8 +21,8 @@ from modules.rag.chunkings.semantic_embedding import (
 )
 import modules.rag.chunkings.semantic_embedding as sem_mod
 from modules.rag.retriever.asset_hydrator import AssetHydrator
-from modules.rag.router.schema import SingleStepResponse, SnapshotResponse
-from modules.rag.router.snapshot import SnapshotRouter
+from modules.router.schema import SingleStepResponse, SnapshotResponse
+from modules.router.snapshot import SnapshotRouter
 from utils.tokenizer import FallbackTokenizer
 
 
