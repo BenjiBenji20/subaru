@@ -304,7 +304,7 @@ async def test_query_router_graph_dispatches_multi_step_and_hil_agentic(
             data={"route": "multi_step", "model_answer": "Compared.", "latency_ms": 5.0},
         )
 
-    async def _fake_agentic_stream(dispatch_req, memory_context=None):
+    async def _fake_agentic_stream(ag_req):
         yield RouterStreamEvent(
             event="done",
             route=PipelineRoute.AGENTIC,

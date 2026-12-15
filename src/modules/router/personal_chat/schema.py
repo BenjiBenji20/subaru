@@ -468,8 +468,239 @@ class RouterDispatchRequest(BaseModel):
         le=120.0,
         description="Per-tool timeout in seconds when dispatched to multi_step.",
     )
+    approval_required_tools: set[str] = Field(
+        default_factory=set,
+        description="Tool names flagged requires_approval in mcp.user_tool_policies (enforced in agentic).",
+    )
+    checkpoint_state: dict[str, Any] | None = Field(
+        default=None,
+        description="Persisted HILCheckpoint JSON from agent.agent_runs when resuming a paused HIL run.",
+    )
+    hil_decision: "HILResumeDecision | None" = Field(
+        default=None,
+        description="User's approve/reject decision when resuming a paused HIL run.",
+    )
 
     @field_validator("query")
     @classmethod
     def strip_query(cls, value: str) -> str:
         return value.strip()
+
+
+# ===========================================================================================
+# AGENTIC MODELS (PLANNER, PARALLEL WORKERS, HIL CHECKPOINTS, VALIDATION)
+# ===========================================================================================
+
+
+class SubTask(BaseModel):
+    """Single planned work unit inside an AgenticPlan DAG."""
+
+    task_id: str = Field(min_length=1, max_length=64, description="Unique subtask ID in plan.")
+    title: str = Field(min_length=1, max_length=200, description="Short human-readable task title.")
+    instruction: str = Field(min_length=1, description="Concrete execution directive for the worker.")
+    task_type: Literal["research", "tool_action", "document_edit"] = Field(
+        default="research",
+        description="Worker execution mode.",
+    )
+    depends_on: list[str] = Field(
+        default_factory=list,
+        description="Task IDs that must complete before this subtask runs.",
+    )
+    tool_name: str | None = Field(
+        default=None,
+        description="Optional MCP tool name when task_type is 'tool_action'.",
+    )
+    tool_arguments: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Structured arguments for tool_action or document_edit metadata.",
+    )
+    requires_approval: bool = Field(
+        default=False,
+        description="True when this subtask must pause for Human-in-the-Loop approval.",
+    )
+
+
+class AgenticPlan(BaseModel):
+    """Structured task graph produced by the AgenticRouter planner stage."""
+
+    goal: str = Field(min_length=1, description="Overall user objective.")
+    needs_clarification: bool = Field(
+        default=False,
+        description="True when required parameters are missing and the user must clarify first.",
+    )
+    clarification_question: str | None = Field(
+        default=None,
+        description="Clarifying question returned to the user when needs_clarification is True.",
+    )
+    subtasks: list[SubTask] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Ordered/dependency-linked subtasks (max 8).",
+    )
+    validation_criteria: list[str] = Field(
+        default_factory=list,
+        description="Checklist criteria verified by validate_outputs before final delivery.",
+    )
+
+
+class SubTaskResult(BaseModel):
+    """Execution outcome of a single SubTask worker."""
+
+    task_id: str = Field(description="Completed SubTask ID.")
+    title: str = Field(description="SubTask title.")
+    status: Literal["succeeded", "failed", "rejected", "skipped"] = Field(
+        default="succeeded",
+        description="Terminal outcome of this subtask.",
+    )
+    output: str = Field(default="", description="Compact worker output / findings.")
+    tool_calls: list[ToolCallTrace] = Field(
+        default_factory=list,
+        description="Tool calls made while executing this subtask.",
+    )
+    error: str | None = Field(default=None, description="Error or rejection reason if not succeeded.")
+
+
+class HILCheckpoint(BaseModel):
+    """Serializable checkpoint stored in `agent.agent_runs.checkpoint_state` on HIL pause."""
+
+    action_type: str = Field(description="Category of gated action (e.g. 'mcp_tool_call').")
+    action_summary: str = Field(description="Human-readable summary shown in the approval prompt.")
+    task_id: str = Field(description="Paused SubTask ID awaiting approval.")
+    tool_name: str = Field(description="Gated MCP tool name.")
+    proposed_payload: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Exact tool arguments proposed for human review.",
+    )
+    plan: AgenticPlan = Field(description="Full active plan preserved across pause/resume.")
+    completed_results: dict[str, SubTaskResult] = Field(
+        default_factory=dict,
+        description="Already-finished subtask outputs so resumed runs skip completed waves.",
+    )
+    validation_retries: int = Field(default=0, ge=0)
+
+
+class HILResumeDecision(BaseModel):
+    """User's approval or rejection payload passed when resuming a waiting_hil run."""
+
+    approved: bool = Field(description="True to execute the paused action, False to reject it.")
+    user_feedback: str | None = Field(
+        default=None,
+        description="Optional user guidance or reason for rejection.",
+    )
+
+
+class AgenticRequest(BaseModel):
+    """Input payload for the autonomous AgenticRouter LangGraph pipeline."""
+
+    query: str = Field(default="", description="User prompt or resume message.")
+    user_id: UUID | None = Field(
+        default=None,
+        description="Owning user UUID for RAG collection and MCP tool scoping.",
+    )
+    thread_id: str | None = Field(
+        default=None,
+        description="Active conversation UUID string.",
+    )
+    memory_context: MemoryReadContext | None = Field(
+        default=None,
+        description="Full Topic Bucket memory context from PersonalMemoryService.read_context.",
+    )
+    custom_instructions: str | None = Field(
+        default=None,
+        description="Optional Folder + Conversation custom instructions.",
+    )
+    document_ids: list[UUID] | None = Field(
+        default=None,
+        description="Optional pinned RAG document IDs in scope.",
+    )
+    chunks: list[RetrievedChunk] = Field(
+        default_factory=list,
+        description="Optional pre-hydrated chunks available to research workers.",
+    )
+    allowed_tool_names: set[str] | None = Field(
+        default=None,
+        description="Optional user MCP tool policy allowlist.",
+    )
+    approval_required_tools: set[str] = Field(
+        default_factory=set,
+        description="Server-enforced tool names requiring HIL approval (from mcp.user_tool_policies).",
+    )
+    checkpoint_state: dict[str, Any] | None = Field(
+        default=None,
+        description="Serialized HILCheckpoint JSON when resuming a waiting_hil run.",
+    )
+    hil_decision: HILResumeDecision | None = Field(
+        default=None,
+        description="User approval/rejection decision when resuming a waiting_hil run.",
+    )
+    max_parallel_workers: int = Field(
+        default=3,
+        ge=1,
+        le=5,
+        description="Concurrency cap (asyncio.Semaphore) for parallel wave execution.",
+    )
+    max_validation_retries: int = Field(
+        default=2,
+        ge=0,
+        le=3,
+        description="Maximum validation-and-fix loops before forcing final synthesis.",
+    )
+    per_step_timeout_sec: float = Field(
+        default=25.0,
+        ge=1.0,
+        le=120.0,
+        description="Timeout in seconds for a single worker tool call.",
+    )
+
+    @field_validator("query")
+    @classmethod
+    def strip_agentic_query(cls, value: str) -> str:
+        return value.strip()
+
+
+class AgenticResponse(BaseModel):
+    """Structured final or HIL-paused response produced by the agentic route."""
+
+    route: PipelineRoute = Field(
+        default=PipelineRoute.AGENTIC,
+        description="Pipeline route that produced this response.",
+    )
+    status: Literal["completed", "waiting_hil", "clarification_needed"] = Field(
+        default="completed",
+        description="completed | waiting_hil (caller must NOT record memory yet) | clarification_needed.",
+    )
+    model_answer: str = Field(description="Final deliverable, clarification prompt, or HIL approval prompt.")
+    plan: AgenticPlan | None = Field(default=None, description="Executed or paused AgenticPlan.")
+    task_results: list[SubTaskResult] = Field(
+        default_factory=list,
+        description="Subtask execution results in completion order.",
+    )
+    pending_hil: HILCheckpoint | None = Field(
+        default=None,
+        description="Populated when status == 'waiting_hil' for persistence in agent.hil_approvals.",
+    )
+    citations: list[Citation] = Field(
+        default_factory=list,
+        description="Deduplicated retrieved chunks supporting the final output.",
+    )
+    tool_calls: list[ToolCallTrace] = Field(
+        default_factory=list,
+        description="All MCP tool calls executed during this run.",
+    )
+    validation_passed: bool = Field(
+        default=True,
+        description="True when deliverables passed validation criteria.",
+    )
+    validation_retries: int = Field(
+        default=0,
+        ge=0,
+        description="Number of validation-and-fix retries performed.",
+    )
+    model_name: str = Field(
+        default_factory=lambda: settings.MAIN_LLM_MODEL_NAME,
+        description="Main LLM model used for orchestration.",
+    )
+    latency_ms: float = Field(description="Total route execution time in milliseconds.")
+
+
+RouterDispatchRequest.model_rebuild()

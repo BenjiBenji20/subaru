@@ -33,8 +33,10 @@ from modules.model_memory.personal_chat.schema import (
     MemoryReadContext,
     MemoryReadRequest,
 )
+from modules.router.personal_chat.agentic import AgenticRouter
 from modules.router.personal_chat.multi_step import MultiStepRouter
 from modules.router.personal_chat.schema import (
+    AgenticRequest,
     MultiStepRequest,
     RouterDispatchRequest,
     RouterStreamEvent,
@@ -134,7 +136,7 @@ class QueryRouter:
         snapshot_router: SnapshotRouter | None = None,
         single_step_router: SingleStepRouter | None = None,
         multi_step_router: MultiStepRouter | None = None,
-        agentic_router: Any | None = None,
+        agentic_router: AgenticRouter | None = None,
         memory_service: ConversationMemoryPort | None = None,
     ):
         self.model_name = model_name or settings.MAIN_LLM_MODEL_NAME
@@ -173,6 +175,14 @@ class QueryRouter:
                 client=self.client,
             )
         return self._multi_step_router
+
+    def _get_agentic_router(self) -> AgenticRouter:
+        if self._agentic_router is None:
+            self._agentic_router = AgenticRouter(
+                model_name=self.model_name,
+                client=self.client,
+            )
+        return self._agentic_router
 
     def _normalize_text(self, text: str) -> str:
         stripped = _PUNCT_STRIP_RE.sub("", text.strip().lower())
@@ -482,22 +492,27 @@ class QueryRouter:
         async def run_agentic(state: QueryRouterState) -> dict[str, Any]:
             writer = get_stream_writer()
             req = state["request"]
-
-            if router._agentic_router is not None:
-                done_payload: dict[str, Any] | None = None
-                async for event in router._agentic_router.stream(
-                    req,
-                    memory_context=state.get("memory_context"),
-                ):
-                    writer(event)
-                    if event.event == "done":
-                        done_payload = event.data
-                return {"done_payload": done_payload}
-
-            logger.info(
-                "AgenticRouter not yet wired; delegating agentic dispatch cleanly to MultiStepRouter."
+            ag_req = AgenticRequest(
+                query=req.query,
+                user_id=req.user_id,
+                thread_id=req.thread_id,
+                chunks=req.chunks,
+                memory_context=state.get("memory_context"),
+                custom_instructions=req.custom_instructions,
+                document_ids=req.document_ids,
+                allowed_tool_names=req.allowed_tool_names,
+                approval_required_tools=req.approval_required_tools,
+                checkpoint_state=req.checkpoint_state,
+                hil_decision=req.hil_decision,
+                per_step_timeout_sec=req.per_step_timeout_sec,
             )
-            return await run_multi_step(state)
+
+            done_payload: dict[str, Any] | None = None
+            async for event in router._get_agentic_router().stream(ag_req):
+                writer(event)
+                if event.event == "done":
+                    done_payload = event.data
+            return {"done_payload": done_payload}
 
         graph = StateGraph(QueryRouterState)
         graph.add_node("classify_query", classify_query)
