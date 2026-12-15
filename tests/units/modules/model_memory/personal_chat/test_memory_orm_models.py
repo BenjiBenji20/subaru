@@ -5,7 +5,7 @@ from sqlalchemy.orm import configure_mappers
 
 from base.postgres_base import Base
 import modules.mcp_server.model  # noqa: F401
-import modules.model_memory.model as memory_model
+import modules.model_memory.personal_chat.model as memory_model
 import modules.personal_chat.agent.model  # noqa: F401
 import modules.personal_chat.chat.model  # noqa: F401
 import modules.personal_chat.documents.model  # noqa: F401
@@ -115,7 +115,7 @@ def test_memory_cascade_and_set_null_foreign_key_rules() -> None:
 
 def test_memory_alembic_migration_loads_cleanly() -> None:
     migration_path = (
-        Path(__file__).resolve().parents[4]
+        Path(__file__).resolve().parents[5]
         / "alembic"
         / "versions"
         / "b856c50a4382_add_memory_topic_buckets_models.py"

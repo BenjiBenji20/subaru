@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from modules.mcp_server.turn_memory.schema import TurnDetail
-from modules.model_memory.schema import (
+from modules.model_memory.personal_chat.schema import (
     DEFAULT_TOPIC_PRUNE_BUDGET,
     DEFAULT_TURN_PRUNE_BUDGET,
     ConversationMemoryPort,
