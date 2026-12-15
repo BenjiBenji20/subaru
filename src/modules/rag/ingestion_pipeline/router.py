@@ -18,7 +18,7 @@ router = APIRouter(
 
 
 @router.post(
-    "/signed-upload-urls",
+    "/public/signed-upload-urls",
     response_model=list[UploadUrlResponse],
     status_code=201,
     description=(
@@ -34,7 +34,7 @@ async def bulk_generate_upload_urls(
 
 
 @router.post(
-    "/confirm-uploads",
+    "/private/confirm-uploads",
     response_model=list[DocumentResponse],
     status_code=201,
     description=(

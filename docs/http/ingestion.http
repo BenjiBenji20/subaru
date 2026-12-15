@@ -3,9 +3,9 @@
 # ==============================================================================
 # Flow:
 #   STEP 0 -> Authenticate (sets access_token cookie & captures Bearer token)
-#   STEP 1 -> POST /api/signed-upload-urls  (generate presigned S3 PUT URLs)
+#   STEP 1 -> POST /api/public/signed-upload-urls  (generate presigned S3 PUT URLs)
 #   STEP 2 -> PUT  {{uploadUrl}}            (upload raw bytes directly to S3/MinIO)
-#   STEP 3 -> POST /api/confirm-uploads     (verify S3 objects, persist Document
+#   STEP 3 -> POST /api/private/confirm-uploads     (verify S3 objects, persist Document
 #             rows owned by the authenticated user_id, and trigger background
 #             ingestion into Qdrant collection `{prefix}_user_{user_id}`)
 # ==============================================================================
@@ -34,7 +34,7 @@ X-Header: {{secret_header_value}}
 ### Click "Send Request" here after Step 0, then run Step 2, then Step 3.
 ### =========================================================================
 # @name generateUrls
-POST {{host}}/api/signed-upload-urls
+POST {{host}}/api/public/signed-upload-urls
 Content-Type: application/json
 X-Header: {{secret_header_value}}
 Authorization: Bearer {{accessToken}}
@@ -73,7 +73,7 @@ Content-Type: {{mimeType}}
 ### isolated Qdrant collection (`{QDRANT_COLLECTION_PREFIX}_user_{user_id}`).
 ### =========================================================================
 # @name confirmUploads
-POST {{host}}/api/confirm-uploads
+POST {{host}}/api/private/confirm-uploads
 Content-Type: application/json
 X-Header: {{secret_header_value}}
 Authorization: Bearer {{accessToken}}
@@ -94,7 +94,7 @@ Authorization: Bearer {{accessToken}}
 ### Replace `< ../../path/to/file` in your PUT requests to upload each file.
 ### =========================================================================
 # @name generateBulkUrls
-POST {{host}}/api/signed-upload-urls
+POST {{host}}/api/public/signed-upload-urls
 Content-Type: application/json
 X-Header: {{secret_header_value}}
 Authorization: Bearer {{accessToken}}
@@ -118,7 +118,7 @@ Authorization: Bearer {{accessToken}}
 ### =========================================================================
 ### NEGATIVE TEST 1: Invalid MIME type (expected: 422 Unprocessable Entity)
 ### =========================================================================
-POST {{host}}/api/signed-upload-urls
+POST {{host}}/api/public/signed-upload-urls
 Content-Type: application/json
 X-Header: {{secret_header_value}}
 Authorization: Bearer {{accessToken}}
@@ -134,7 +134,7 @@ Authorization: Bearer {{accessToken}}
 ### =========================================================================
 ### NEGATIVE TEST 2: Invalid / unauthorized token on confirm-uploads (expected: 401)
 ### =========================================================================
-POST {{host}}/api/confirm-uploads
+POST {{host}}/api/private/confirm-uploads
 Content-Type: application/json
 X-Header: {{secret_header_value}}
 Authorization: Bearer invalid-token
