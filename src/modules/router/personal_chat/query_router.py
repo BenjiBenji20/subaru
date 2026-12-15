@@ -5,7 +5,15 @@ from core.settings import settings
 from openai import AsyncOpenAI
 from clients.openai_client import get_llm_client
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_PROJECT_ROOT = next(
+    (
+        parent
+        for parent in Path(__file__).resolve().parents
+        if (parent / "public" / "greetings.txt").exists()
+        or (parent / "pyproject.toml").exists()
+    ),
+    Path(__file__).resolve().parents[4],
+)
 _PUNCT_STRIP_RE = re.compile(r"^[\s!?.:;,'\"-]+|[\s!?.:;,'\"-]+$")
 _WHITESPACE_RE = re.compile(r"\s+")
 
