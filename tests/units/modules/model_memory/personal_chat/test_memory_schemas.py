@@ -25,7 +25,7 @@ from modules.model_memory.personal_chat.schema import (
     TurnSummaryItem,
     TurnToSummarize,
 )
-from modules.router.schema import TurnPointer
+from modules.router.personal_chat.schema import TurnPointer
 from shares.route_enums import PipelineRoute
 
 

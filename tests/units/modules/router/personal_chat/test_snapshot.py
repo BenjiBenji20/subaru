@@ -7,10 +7,10 @@ from openai import APIConnectionError, APITimeoutError, InternalServerError, Rat
 from pydantic import ValidationError
 from tenacity import wait_none
 
-import modules.router.snapshot as snapshot_mod
-from modules.router.query_router import QueryRouter
-from modules.router.schema import PipelineRoute, SnapshotRequest, SnapshotResponse
-from modules.router.snapshot import _BASE_INSTRUCTION, _FALLBACK_REPLY, SnapshotRouter
+import modules.router.personal_chat.snapshot as snapshot_mod
+from modules.router.personal_chat.query_router import QueryRouter
+from modules.router.personal_chat.schema import PipelineRoute, SnapshotRequest, SnapshotResponse
+from modules.router.personal_chat.snapshot import _BASE_INSTRUCTION, _FALLBACK_REPLY, SnapshotRouter
 
 
 # ---------------------------------------------------------------------------
