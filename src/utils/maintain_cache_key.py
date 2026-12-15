@@ -1,10 +1,23 @@
 import json
+from uuid import UUID
 from loguru import logger
 from fastapi import Depends
 import redis.asyncio as aioredis
 
 from database.cache_session import get_async_cache
 from core.settings import settings
+
+MEMORY_HOT_CACHE_TTL_SEC = 86400  # 24 hours
+MEMORY_WRITE_LOCK_TTL_SEC = 30    # 30 seconds
+
+# Atomic compare-and-delete so a worker never releases another worker's lock after TTL expiry.
+_RELEASE_LOCK_LUA = """
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+else
+    return 0
+end
+"""
 
 class MaintainCacheKeyUtils:
     
@@ -54,6 +67,7 @@ class MaintainCacheKeyUtils:
             logger.warning(f"Failed to record failed login attempt in Redis: {e}")
             return False
 
+
     async def clear_failed_login(self, ip: str, username: str):
         """Clear failed attempt counter and lockout block keys on successful login."""
         count_key = self.get_failed_login_count_key(ip, username)
@@ -62,6 +76,7 @@ class MaintainCacheKeyUtils:
             await self.async_cache.delete(count_key, block_key)
         except Exception as e:
             logger.warning(f"Failed to clear failed login state in Redis: {e}")
+            
             
     def get_failed_login_count_key(self, ip: str, username: str) -> str:
         return f"failed_login_count:{ip}:{username}"
@@ -91,6 +106,7 @@ class MaintainCacheKeyUtils:
         """
         return f"user_permission:{user_id}"
 
+
     async def cache_user_permissions(self, user_id: str, payload: dict):
         """
         Caches user roles and permission codes in Redis.
@@ -107,6 +123,7 @@ class MaintainCacheKeyUtils:
         except Exception as e:
             logger.warning(f"Failed to cache user permissions for user {user_id} in Redis: {e}")
 
+
     async def invalidate_user_permission_cache(self, user_id: str):
         """
         Invalidates user permissions cache in Redis.
@@ -119,6 +136,7 @@ class MaintainCacheKeyUtils:
         except Exception as e:
             logger.warning(f"Failed to invalidate user permission cache for user {user_id} in Redis: {e}")
 
+
     async def is_ip_user_blocked(self, ip: str, username: str) -> bool:
         """Check if specific (IP, Username) pair is currently locked out in Redis."""
         block_key = self.get_failed_login_block_key(ip, username)
@@ -128,9 +146,128 @@ class MaintainCacheKeyUtils:
             logger.warning(f"Failed to check IP/Username lockout status in Redis: {e}")
             return False
         
+        
     async def admin_unblock_user(self, username: str):
         # Search for any active IP block keys for this username in Redis
         async for key in self.async_cache.scan_iter(f"failed_login_block:*:{username}"):
             await self.async_cache.delete(key)
         async for key in self.async_cache.scan_iter(f"failed_login_count:*:{username}"):
             await self.async_cache.delete(key)
+
+    # -------------------------------------------------------------------------
+    # Personal Conversational Memory (Topic Buckets) Key & State Helpers
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def get_memory_focus_topic_key(conversation_id: str | UUID) -> str:
+        """Redis key for the conversation's active focus Topic Brief."""
+        return f"memory:focus:{conversation_id}"
+
+    @staticmethod
+    def get_memory_recent_turns_key(conversation_id: str | UUID) -> str:
+        """Redis key for the conversation's last N active-branch turns."""
+        return f"memory:recent:{conversation_id}"
+
+    @staticmethod
+    def get_memory_turn_key(conversation_id: str | UUID, turn_id: str | UUID) -> str:
+        """Redis key for an individual cached turn (matches MCP TurnMemoryRepository)."""
+        return f"thread:{conversation_id}:turn:{turn_id}"
+
+    @staticmethod
+    def get_memory_write_lock_key(conversation_id: str | UUID) -> str:
+        """Redis distributed lock key guarding concurrent background memory writes."""
+        return f"memory:lock:{conversation_id}"
+
+
+    async def acquire_memory_write_lock(
+        self,
+        conversation_id: str | UUID,
+        lock_token: str,
+        ttl_sec: int = MEMORY_WRITE_LOCK_TTL_SEC,
+    ) -> bool:
+        """Acquire a short-lived NX EX lock for background summarization."""
+        key = self.get_memory_write_lock_key(conversation_id)
+        try:
+            acquired = await self.async_cache.set(
+                name=key,
+                value=lock_token,
+                nx=True,
+                ex=ttl_sec,
+            )
+            return bool(acquired)
+        except Exception as exc:
+            logger.warning(f"Failed to acquire memory write lock for {conversation_id}: {exc}")
+            return False
+
+
+    async def release_memory_write_lock(
+        self,
+        conversation_id: str | UUID,
+        lock_token: str,
+    ) -> bool:
+        """Atomically release the memory write lock only if owned by `lock_token`."""
+        key = self.get_memory_write_lock_key(conversation_id)
+        try:
+            released = await self.async_cache.eval(_RELEASE_LOCK_LUA, 1, key, lock_token)
+            return bool(released)
+        except Exception as exc:
+            logger.warning(f"Failed to release memory write lock for {conversation_id}: {exc}")
+            return False
+
+
+    async def cache_memory_hot_state(
+        self,
+        conversation_id: str | UUID,
+        focus_topic_payload: dict | None,
+        recent_turns_payload: list[dict],
+        turn_payload: dict | None = None,
+        ttl_sec: int = MEMORY_HOT_CACHE_TTL_SEC,
+    ) -> None:
+        """Atomically refresh focus topic, recent turns, and latest turn detail with mandatory TTL."""
+        focus_key = self.get_memory_focus_topic_key(conversation_id)
+        recent_key = self.get_memory_recent_turns_key(conversation_id)
+        try:
+            async with self.async_cache.pipeline(transaction=True) as pipe:
+                if focus_topic_payload is not None:
+                    pipe.set(
+                        name=focus_key,
+                        value=json.dumps(focus_topic_payload, default=str),
+                        ex=ttl_sec,
+                    )
+                pipe.set(
+                    name=recent_key,
+                    value=json.dumps(recent_turns_payload, default=str),
+                    ex=ttl_sec,
+                )
+                if turn_payload is not None and turn_payload.get("turn_id"):
+                    turn_key = self.get_memory_turn_key(
+                        conversation_id, turn_payload["turn_id"]
+                    )
+                    pipe.set(
+                        name=turn_key,
+                        value=json.dumps(turn_payload, default=str),
+                        ex=ttl_sec,
+                    )
+                await pipe.execute()
+        except Exception as exc:
+            logger.warning(f"Failed to cache memory hot state for {conversation_id}: {exc}")
+
+
+    async def invalidate_conversation_memory_cache(
+        self,
+        conversation_id: str | UUID,
+        include_turns: bool = False,
+    ) -> None:
+        """Invalidate hot memory cache keys (e.g. on branch switch or conversation delete)."""
+        keys_to_delete = [
+            self.get_memory_focus_topic_key(conversation_id),
+            self.get_memory_recent_turns_key(conversation_id),
+        ]
+        try:
+            await self.async_cache.delete(*keys_to_delete)
+            if include_turns:
+                pattern = f"thread:{conversation_id}:turn:*"
+                async for key in self.async_cache.scan_iter(pattern):
+                    await self.async_cache.delete(key)
+        except Exception as exc:
+            logger.warning(f"Failed to invalidate memory cache for {conversation_id}: {exc}")
