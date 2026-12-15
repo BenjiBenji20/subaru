@@ -25,6 +25,7 @@ Load only the index or document relevant to the current task:
 
 | Task / Domain | Entrypoint Path | Core Scope |
 | --- | --- | --- |
+| **System Architecture & Patterns** | `.agents/architecture/README.md` | System design, modularity, orchestrator design, file naming conventions, and factory/DI patterns |
 | **N-Tier Architecture** (Modules & Access Layers) | `.agents/n_tier_architecture/README.md` | Navigation hub for module separation and 5-layer design architecture |
 | **Feature & Architecture Plans** | `.AGENTS.DEVELOPMENT.PLAN/README.md` | Active, pending, and archived implementation plans |
 | **Framework & Tool Skills** | `.agents/skills/<skill>/SKILL.md` | Technical runbooks: `fastapi`, `sqlalchemy`, `alembic-migrations`, `pydantic`, `redis`, `uv`, `async-concurrency`, `qdrant-llamaindex`, `llm-clients`, `fastmcp`, `storage-duckdb`, `langgraph` |

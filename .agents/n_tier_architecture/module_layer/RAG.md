@@ -1,12 +1,12 @@
 # RAG Module (`src/modules/rag/`)
 
 ## Responsibility
-End-to-end knowledge ingestion, hybrid retrieval, reranking, asset hydration, and multi-tier conversational routing.
+End-to-end knowledge ingestion, chunking, embeddings, hybrid retrieval, reranking, and asset hydration.
 
 ## Internal Separation of Concerns
 - **Pure Stateless Engines** (`chunkings/`, `embeddings/`, `retriever/`): Perform parsing, chunking, vector/BM25 search, reranking, and score calibration. **No Postgres commits, no FastAPI `Request`/`Depends`, no HTTP status codes** — keep independently testable offline.
 - **Orchestration Pipelines** (`ingestion_pipeline/`, `retrieval_pipeline/`): Follow `../access_layer/` to wire pure engines with Postgres repositories, atomic transactions, S3 storage, and Qdrant upserts.
-- **Conversational Routing** (`router/`): One route per module (`snapshot`, `single_step`, `multi_step`, `agentic`) coordinated by `query_router.py`. Owns LLM flow control, greeting fast-path, and HIL locks — not MCP tool guardrails.
+- **Conversational Routing:** Lives in its own top-level plane (`src/modules/router/<scope>/`), consuming `rag/retriever/` via clean interfaces — not nested inside `rag/`.
 
 ## Rules & Conventions
 - **Per-User Isolation:** Scope all Postgres records and Qdrant collections strictly by `user_id`.
@@ -16,4 +16,4 @@ End-to-end knowledge ingestion, hybrid retrieval, reranking, asset hydration, an
 ## Strict Boundaries (Do NOT)
 - **No** database writes or Alembic logic inside pure engines (`chunkings/`, `embeddings/`, `retriever/`).
 - **No** provider-specific SDK exception catching outside `src/clients/` boundaries.
-- **No** duplicating MCP tool guardrails inside `rag/router/` (delegate tool execution to `mcp_server/`).
+- **No** duplicating MCP tool guardrails inside `rag/` (delegate tool execution to `mcp_server/`).
