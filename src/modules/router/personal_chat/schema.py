@@ -287,3 +287,189 @@ class SingleStepResponse(BaseModel):
         description="Main LLM model used for synthesis.",
     )
     latency_ms: float = Field(description="Total route execution time in milliseconds.")
+
+
+# ===========================================================================================
+# MULTI-STEP MODELS (SEQUENTIAL RAG + EXTENDED TOOLS + FULL MEMORY CONTEXT)
+# ===========================================================================================
+
+
+class MultiStepStepLog(BaseModel):
+    """Structured execution log entry for one sequential step in the multi-step route."""
+
+    step_number: int = Field(ge=1, description="1-based chronological step number.")
+    step_type: Literal["plan_subqueries", "retrieval", "tool_call", "synthesis"] = Field(
+        description="Category of sequential step executed."
+    )
+    detail: str = Field(description="Concise summary of what the step did.")
+    tool_name: str | None = Field(
+        default=None,
+        description="MCP tool name when step_type is 'tool_call'.",
+    )
+    success: bool = Field(default=True, description="Whether the step succeeded.")
+    latency_ms: float = Field(default=0.0, ge=0.0, description="Step execution time in ms.")
+    error: str | None = Field(default=None, description="Error string if the step failed.")
+
+
+class MultiStepRequest(BaseModel):
+    """Input payload for the synchronous sequential multi-step route."""
+
+    query: str = Field(description="User message requiring multi-doc or iterative investigation.")
+    user_id: UUID | None = Field(
+        default=None,
+        description="Owning user ID used to scope per-user RAG retrieval and MCP tool calls.",
+    )
+    thread_id: str | None = Field(
+        default=None,
+        description="Active conversation thread ID used to isolate turn memory lookups.",
+    )
+    chunks: list[RetrievedChunk] = Field(
+        default_factory=list,
+        description="Optional pre-hydrated chunks (skips sub-query planning & retrieval when set).",
+    )
+    memory_context: MemoryReadContext | None = Field(
+        default=None,
+        description="Full Topic Bucket memory context from PersonalMemoryService.read_context.",
+    )
+    custom_instructions: str | None = Field(
+        default=None,
+        description="Optional Folder + Conversation custom instructions.",
+    )
+    document_ids: list[UUID] | None = Field(
+        default=None,
+        description="Optional pinned document ID allowlist enforced during retrieval & expansion.",
+    )
+    allowed_tool_names: set[str] | None = Field(
+        default=None,
+        description="Optional user policy allowlist intersecting multi_step MCP tools.",
+    )
+    max_steps: int = Field(
+        default=6,
+        ge=1,
+        le=10,
+        description="Maximum sequential tool/reasoning steps before forcing final synthesis.",
+    )
+    per_step_timeout_sec: float = Field(
+        default=20.0,
+        ge=1.0,
+        le=120.0,
+        description="Maximum seconds allowed for a single tool invocation.",
+    )
+
+    @field_validator("query")
+    @classmethod
+    def clean_query(cls, q: str) -> str:
+        cleaned = q.strip()
+        if not cleaned:
+            raise ValueError("query must not be empty.")
+        return cleaned
+
+
+class MultiStepResponse(BaseModel):
+    """Grounded multi-source response produced by the multi-step route."""
+
+    route: PipelineRoute = Field(
+        default=PipelineRoute.MULTI_STEP,
+        description="Pipeline route that produced this response.",
+    )
+    model_answer: str = Field(description="Final synthesized multi-source answer.")
+    grounded: bool = Field(
+        default=True,
+        description="False when retrieved evidence was empty and the model responded cautiously.",
+    )
+    sub_queries: list[str] = Field(
+        default_factory=list,
+        description="Decomposed search sub-queries executed during initial retrieval.",
+    )
+    steps: list[MultiStepStepLog] = Field(
+        default_factory=list,
+        description="Ordered log of sequential steps executed.",
+    )
+    citations: list[Citation] = Field(
+        default_factory=list,
+        description="Deduplicated retrieved chunks supporting the answer.",
+    )
+    tool_calls: list[ToolCallTrace] = Field(
+        default_factory=list,
+        description="MCP tool calls executed across sequential steps.",
+    )
+    model_name: str = Field(
+        default_factory=lambda: settings.MAIN_LLM_MODEL_NAME,
+        description="Main LLM model used for synthesis.",
+    )
+    latency_ms: float = Field(description="Total route execution time in milliseconds.")
+
+
+# ===========================================================================================
+# TOP-LEVEL ROUTER ORCHESTRATION DISPATCH REQUEST
+# ===========================================================================================
+
+
+class RouterDispatchRequest(BaseModel):
+    """Unified input to `QueryRouter`'s compiled LangGraph classify-and-dispatch flow."""
+
+    query: str = Field(default="", description="Incoming user message.")
+    user_id: UUID | None = Field(
+        default=None,
+        description="Owning user UUID for memory read, RAG collection, and MCP tool scoping.",
+    )
+    thread_id: str | None = Field(
+        default=None,
+        description="Active conversation UUID string for memory read and turn inspection.",
+    )
+    has_pending_hil: bool = Field(
+        default=False,
+        description="True when conversation has an active waiting_hil run (bypasses greetings).",
+    )
+    focus_topic_title: str | None = Field(
+        default=None,
+        description="Optional active focus topic title for classification follow-up awareness.",
+    )
+    recent_turn_hints: list[str] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Optional 1-3 compact recent turn hints for classifier context.",
+    )
+    memory_context: MemoryReadContext | None = Field(
+        default=None,
+        description="Optional pre-fetched MemoryReadContext (skips internal memory read when set).",
+    )
+    custom_instructions: str | None = Field(
+        default=None,
+        description="Optional Folder + Conversation custom instructions.",
+    )
+    document_ids: list[UUID] | None = Field(
+        default=None,
+        description="Optional pinned RAG document IDs in scope.",
+    )
+    chunks: list[RetrievedChunk] = Field(
+        default_factory=list,
+        description="Optional pre-hydrated chunks forwarded to retrieval routes.",
+    )
+    allowed_tool_names: set[str] | None = Field(
+        default=None,
+        description="Optional user MCP tool policy allowlist.",
+    )
+    max_tool_calls: int = Field(
+        default=3,
+        ge=0,
+        le=5,
+        description="Tool call ceiling when dispatched to single_step.",
+    )
+    max_steps: int = Field(
+        default=6,
+        ge=1,
+        le=10,
+        description="Sequential step ceiling when dispatched to multi_step.",
+    )
+    per_step_timeout_sec: float = Field(
+        default=20.0,
+        ge=1.0,
+        le=120.0,
+        description="Per-tool timeout in seconds when dispatched to multi_step.",
+    )
+
+    @field_validator("query")
+    @classmethod
+    def strip_query(cls, value: str) -> str:
+        return value.strip()

@@ -179,3 +179,165 @@ async def test_bad_request_falls_back_to_json_object_and_error_falls_back_to_sin
     assert fallback.route == PipelineRoute.SINGLE_STEP
     assert fallback.fallback_used is True
     assert fallback.confidence == 0.0
+
+
+
+@pytest.mark.anyio
+async def test_query_router_graph_dispatches_greeting_to_snapshot_with_route_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from uuid import uuid4
+    from modules.model_memory.personal_chat.schema import (
+        MemoryReadContext,
+        MemoryTurnSummary,
+        TopicBrief,
+    )
+    from modules.router.personal_chat.schema import (
+        RouterDispatchRequest,
+        RouterStreamEvent,
+    )
+
+    client = _make_mock_client(monkeypatch)
+    user_id = uuid4()
+    conv_id = uuid4()
+
+    snap_mem = MemoryReadContext(
+        route=PipelineRoute.SNAPSHOT,
+        topic_briefs=[
+            TopicBrief(
+                id=uuid4(),
+                conversation_id=conv_id,
+                title="Onboarding",
+                summary_brief="Turn #1: Welcomed user.",
+            )
+        ],
+        recent_turns=[
+            MemoryTurnSummary(turn_id=str(uuid4()), turn_index=1, summary="Turn 1"),
+            MemoryTurnSummary(turn_id=str(uuid4()), turn_index=2, summary="Turn 2"),
+            MemoryTurnSummary(turn_id=str(uuid4()), turn_index=3, summary="Turn 3"),
+        ],
+    )
+    mock_memory_service = SimpleNamespace(
+        read_context=AsyncMock(return_value=snap_mem),
+        record_turn=AsyncMock(),
+    )
+
+    captured_snap_req = []
+
+    async def _fake_stream_snapshot(snap_req):
+        captured_snap_req.append(snap_req)
+        yield RouterStreamEvent(
+            event="token", route=PipelineRoute.SNAPSHOT, data={"delta": "Hi!"}
+        )
+        yield RouterStreamEvent(
+            event="done",
+            route=PipelineRoute.SNAPSHOT,
+            data={"route": "snapshot", "model_answer": "Hi!", "latency_ms": 1.0},
+        )
+
+    fake_snapshot = SimpleNamespace(stream_snapshot=_fake_stream_snapshot)
+    fake_single = SimpleNamespace(stream=AsyncMock())
+    fake_multi = SimpleNamespace(stream=AsyncMock())
+
+    router = QueryRouter(
+        client=client,
+        snapshot_router=fake_snapshot,
+        single_step_router=fake_single,
+        multi_step_router=fake_multi,
+        memory_service=mock_memory_service,
+    )
+    assert {
+        "classify_query",
+        "load_memory",
+        "run_snapshot",
+        "run_single_step",
+        "run_multi_step",
+        "run_agentic",
+    }.issubset(set(router.graph.nodes.keys()))
+
+    decision, done = await router.route(
+        RouterDispatchRequest(
+            query="Hello!",
+            user_id=user_id,
+            thread_id=str(conv_id),
+        )
+    )
+
+    assert decision.route == PipelineRoute.SNAPSHOT
+    assert done["model_answer"] == "Hi!"
+    mock_memory_service.read_context.assert_awaited_once()
+    assert mock_memory_service.read_context.await_args.args[0].route == PipelineRoute.SNAPSHOT
+    assert len(captured_snap_req) == 1
+    assert len(captured_snap_req[0].recent_turns) == 3
+    fake_single.stream.assert_not_called()
+    fake_multi.stream.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_query_router_graph_dispatches_multi_step_and_hil_agentic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from uuid import uuid4
+    from modules.router.personal_chat.schema import (
+        RouterDispatchRequest,
+        RouterStreamEvent,
+    )
+
+    client = _make_mock_client(monkeypatch)
+    parsed = _RoutingLLMResponse(
+        route=PipelineRoute.MULTI_STEP,
+        confidence=0.94,
+        reason="Multi-doc comparison.",
+        needs_clarification=False,
+    )
+    client.chat.completions.parse.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(parsed=parsed, content=None))]
+    )
+
+    async def _fake_multi_stream(ms_req):
+        yield RouterStreamEvent(
+            event="token", route=PipelineRoute.MULTI_STEP, data={"delta": "Compared."}
+        )
+        yield RouterStreamEvent(
+            event="done",
+            route=PipelineRoute.MULTI_STEP,
+            data={"route": "multi_step", "model_answer": "Compared.", "latency_ms": 5.0},
+        )
+
+    async def _fake_agentic_stream(dispatch_req, memory_context=None):
+        yield RouterStreamEvent(
+            event="done",
+            route=PipelineRoute.AGENTIC,
+            data={"route": "agentic", "model_answer": "HIL resumed.", "latency_ms": 3.0},
+        )
+
+    router = QueryRouter(
+        client=client,
+        multi_step_router=SimpleNamespace(stream=_fake_multi_stream),
+        agentic_router=SimpleNamespace(stream=_fake_agentic_stream),
+    )
+
+    # 1. Multi-step dispatch
+    events_ms = [
+        ev
+        async for ev in router.stream_route(
+            RouterDispatchRequest(
+                query="Compare 2022 and 2024 policies",
+                user_id=uuid4(),
+                thread_id=str(uuid4()),
+            )
+        )
+    ]
+    assert [ev.event for ev in events_ms] == ["route_selected", "token", "done"]
+    assert events_ms[0].route == PipelineRoute.MULTI_STEP
+    assert events_ms[-1].data["model_answer"] == "Compared."
+
+    # 2. Pending HIL bypasses greeting "ok" and dispatches straight to agentic_router
+    decision_hil, done_hil = await router.route(
+        RouterDispatchRequest(
+            query="ok",
+            has_pending_hil=True,
+        )
+    )
+    assert decision_hil.route == PipelineRoute.AGENTIC
+    assert done_hil["model_answer"] == "HIL resumed."

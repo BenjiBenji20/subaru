@@ -1,9 +1,14 @@
+from collections.abc import AsyncIterator
 import json
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import Any, Literal, TypedDict
+from uuid import UUID
 
+from langchain_core.runnables import RunnableConfig
+from langgraph.config import get_stream_writer
+from langgraph.graph import END, START, StateGraph
 from loguru import logger
 from openai import (
     APIConnectionError,
@@ -23,11 +28,23 @@ from tenacity import (
 
 from clients.openai_client import get_llm_client
 from core.settings import settings
+from modules.model_memory.personal_chat.schema import (
+    ConversationMemoryPort,
+    MemoryReadContext,
+    MemoryReadRequest,
+)
+from modules.router.personal_chat.multi_step import MultiStepRouter
 from modules.router.personal_chat.schema import (
+    MultiStepRequest,
+    RouterDispatchRequest,
     RouterStreamEvent,
     RoutingDecision,
     RoutingRequest,
+    SingleStepRequest,
+    SnapshotRequest,
 )
+from modules.router.personal_chat.single_step import SingleStepRouter
+from modules.router.personal_chat.snapshot import SnapshotRouter
 from shares.route_enums import PipelineRoute
 
 _PROJECT_ROOT = next(
@@ -68,6 +85,15 @@ class _RoutingLLMResponse(BaseModel):
     )
 
 
+class QueryRouterState(TypedDict, total=False):
+    """Typed LangGraph state flowing through the top-level classify-and-dispatch router graph."""
+
+    request: RouterDispatchRequest
+    decision: RoutingDecision
+    memory_context: MemoryReadContext | None
+    done_payload: dict[str, Any] | None
+
+
 def get_greetings_path() -> Path:
     """Resolve the greetings wordlist path (GREETINGS_FILE_PATH override or repo/public/greetings.txt)."""
     if settings.GREETINGS_FILE_PATH:
@@ -87,7 +113,15 @@ GREETINGS_SET: set[str] = load_greetings(get_greetings_path())
 
 
 class QueryRouter:
-    """Personal Chat query classifier using deterministic fast-paths + MAIN_LLM_MODEL_NAME."""
+    """Top-level Personal Chat orchestrator backed by a compiled LangGraph ``StateGraph``.
+
+    Graph topology:
+        START -> classify_query -> load_memory
+                   ├── "snapshot"    -> run_snapshot    -> END
+                   ├── "single_step" -> run_single_step -> END
+                   ├── "multi_step"  -> run_multi_step  -> END
+                   └── "agentic"     -> run_agentic     -> END
+    """
 
     def __init__(
         self,
@@ -97,6 +131,11 @@ class QueryRouter:
         timeout: float = 10.0,
         min_snapshot_confidence: float = 0.70,
         client: AsyncOpenAI | None = None,
+        snapshot_router: SnapshotRouter | None = None,
+        single_step_router: SingleStepRouter | None = None,
+        multi_step_router: MultiStepRouter | None = None,
+        agentic_router: Any | None = None,
+        memory_service: ConversationMemoryPort | None = None,
     ):
         self.model_name = model_name or settings.MAIN_LLM_MODEL_NAME
         self.temperature = temperature
@@ -104,6 +143,36 @@ class QueryRouter:
         self.timeout = timeout
         self.min_snapshot_confidence = max(0.0, min(1.0, float(min_snapshot_confidence)))
         self.client = client if client is not None else get_llm_client()
+        self._snapshot_router = snapshot_router
+        self._single_step_router = single_step_router
+        self._multi_step_router = multi_step_router
+        self._agentic_router = agentic_router
+        self._memory_service = memory_service
+        self.graph = self._build_graph()
+
+    def _get_snapshot_router(self) -> SnapshotRouter:
+        if self._snapshot_router is None:
+            self._snapshot_router = SnapshotRouter(
+                model_name=self.model_name,
+                client=self.client,
+            )
+        return self._snapshot_router
+
+    def _get_single_step_router(self) -> SingleStepRouter:
+        if self._single_step_router is None:
+            self._single_step_router = SingleStepRouter(
+                model_name=self.model_name,
+                client=self.client,
+            )
+        return self._single_step_router
+
+    def _get_multi_step_router(self) -> MultiStepRouter:
+        if self._multi_step_router is None:
+            self._multi_step_router = MultiStepRouter(
+                model_name=self.model_name,
+                client=self.client,
+            )
+        return self._multi_step_router
 
     def _normalize_text(self, text: str) -> str:
         stripped = _PUNCT_STRIP_RE.sub("", text.strip().lower())
@@ -266,10 +335,246 @@ class QueryRouter:
             data=decision.model_dump(mode="json"),
         )
 
+    # ------------------------------------------------------------------
+    # Top-Level LangGraph Orchestrator (Classify -> Load Memory -> Dispatch)
+    # ------------------------------------------------------------------
+
+    def _build_graph(self) -> Any:
+        router = self
+
+        async def classify_query(state: QueryRouterState) -> dict[str, Any]:
+            writer = get_stream_writer()
+            req = state["request"]
+            routing_req = RoutingRequest(
+                query=req.query,
+                has_pending_hil=req.has_pending_hil,
+                focus_topic_title=req.focus_topic_title,
+                recent_turn_hints=req.recent_turn_hints,
+                has_pinned_documents=bool(req.document_ids),
+            )
+            decision = await router.classify(routing_req)
+            writer(router.to_stream_event(decision))
+            return {"decision": decision}
+
+        async def load_memory(
+            state: QueryRouterState,
+            config: RunnableConfig | None = None,
+        ) -> dict[str, Any]:
+            req = state["request"]
+            if req.memory_context is not None:
+                return {"memory_context": req.memory_context}
+
+            configurable = (config or {}).get("configurable") or {}
+            memory_svc: ConversationMemoryPort | None = (
+                configurable.get("memory_service") or router._memory_service
+            )
+            if memory_svc is None or req.user_id is None or not req.thread_id:
+                return {"memory_context": None}
+
+            try:
+                conv_uuid = UUID(req.thread_id)
+            except ValueError:
+                return {"memory_context": None}
+
+            decision = state["decision"]
+            try:
+                mem_ctx = await memory_svc.read_context(
+                    MemoryReadRequest(
+                        user_id=req.user_id,
+                        conversation_id=conv_uuid,
+                        query=req.query,
+                        route=decision.route,
+                    )
+                )
+                return {"memory_context": mem_ctx}
+            except Exception as exc:
+                logger.warning(
+                    "Route memory read failed for thread={} ({}: {}); continuing without memory.",
+                    req.thread_id,
+                    type(exc).__name__,
+                    exc,
+                )
+                return {"memory_context": None}
+
+        def select_route_node(
+            state: QueryRouterState,
+        ) -> Literal["snapshot", "single_step", "multi_step", "agentic"]:
+            route = state["decision"].route
+            if route == PipelineRoute.SNAPSHOT:
+                return "snapshot"
+            if route == PipelineRoute.MULTI_STEP:
+                return "multi_step"
+            if route == PipelineRoute.AGENTIC:
+                return "agentic"
+            return "single_step"
+
+        async def run_snapshot(state: QueryRouterState) -> dict[str, Any]:
+            writer = get_stream_writer()
+            req = state["request"]
+            mem = state.get("memory_context")
+
+            # Snapshot strictly receives at most 3 recent turns (+ optional focus brief)
+            recent_turns = list(mem.recent_turns[-3:]) if mem is not None else []
+            convo_summary = (
+                mem.topic_briefs[0].summary_brief
+                if (mem is not None and mem.topic_briefs)
+                else None
+            )
+            snap_req = SnapshotRequest(
+                query=req.query or None,
+                conversation_summary=convo_summary,
+                recent_turns=recent_turns,
+                custom_instructions=req.custom_instructions,
+            )
+
+            done_payload: dict[str, Any] | None = None
+            async for event in router._get_snapshot_router().stream_snapshot(snap_req):
+                writer(event)
+                if event.event == "done":
+                    done_payload = event.data
+            return {"done_payload": done_payload}
+
+        async def run_single_step(state: QueryRouterState) -> dict[str, Any]:
+            writer = get_stream_writer()
+            req = state["request"]
+            ss_req = SingleStepRequest(
+                query=req.query,
+                user_id=req.user_id,
+                thread_id=req.thread_id,
+                chunks=req.chunks,
+                memory_context=state.get("memory_context"),
+                custom_instructions=req.custom_instructions,
+                document_ids=req.document_ids,
+                allowed_tool_names=req.allowed_tool_names,
+                max_tool_calls=req.max_tool_calls,
+            )
+
+            done_payload: dict[str, Any] | None = None
+            async for event in router._get_single_step_router().stream(ss_req):
+                writer(event)
+                if event.event == "done":
+                    done_payload = event.data
+            return {"done_payload": done_payload}
+
+        async def run_multi_step(state: QueryRouterState) -> dict[str, Any]:
+            writer = get_stream_writer()
+            req = state["request"]
+            ms_req = MultiStepRequest(
+                query=req.query,
+                user_id=req.user_id,
+                thread_id=req.thread_id,
+                chunks=req.chunks,
+                memory_context=state.get("memory_context"),
+                custom_instructions=req.custom_instructions,
+                document_ids=req.document_ids,
+                allowed_tool_names=req.allowed_tool_names,
+                max_steps=req.max_steps,
+                per_step_timeout_sec=req.per_step_timeout_sec,
+            )
+
+            done_payload: dict[str, Any] | None = None
+            async for event in router._get_multi_step_router().stream(ms_req):
+                writer(event)
+                if event.event == "done":
+                    done_payload = event.data
+            return {"done_payload": done_payload}
+
+        async def run_agentic(state: QueryRouterState) -> dict[str, Any]:
+            writer = get_stream_writer()
+            req = state["request"]
+
+            if router._agentic_router is not None:
+                done_payload: dict[str, Any] | None = None
+                async for event in router._agentic_router.stream(
+                    req,
+                    memory_context=state.get("memory_context"),
+                ):
+                    writer(event)
+                    if event.event == "done":
+                        done_payload = event.data
+                return {"done_payload": done_payload}
+
+            logger.info(
+                "AgenticRouter not yet wired; delegating agentic dispatch cleanly to MultiStepRouter."
+            )
+            return await run_multi_step(state)
+
+        graph = StateGraph(QueryRouterState)
+        graph.add_node("classify_query", classify_query)
+        graph.add_node("load_memory", load_memory)
+        graph.add_node("run_snapshot", run_snapshot)
+        graph.add_node("run_single_step", run_single_step)
+        graph.add_node("run_multi_step", run_multi_step)
+        graph.add_node("run_agentic", run_agentic)
+
+        graph.add_edge(START, "classify_query")
+        graph.add_edge("classify_query", "load_memory")
+        graph.add_conditional_edges(
+            "load_memory",
+            select_route_node,
+            {
+                "snapshot": "run_snapshot",
+                "single_step": "run_single_step",
+                "multi_step": "run_multi_step",
+                "agentic": "run_agentic",
+            },
+        )
+        graph.add_edge("run_snapshot", END)
+        graph.add_edge("run_single_step", END)
+        graph.add_edge("run_multi_step", END)
+        graph.add_edge("run_agentic", END)
+
+        return graph.compile()
+
+    async def stream_route(
+        self,
+        request: RouterDispatchRequest,
+        *,
+        memory_service: ConversationMemoryPort | None = None,
+    ) -> AsyncIterator[RouterStreamEvent]:
+        """Execute the compiled classify -> load_memory -> route graph as a typed SSE event stream."""
+        initial_state: QueryRouterState = {"request": request}
+        config: dict[str, Any] = {}
+        if memory_service is not None:
+            config["configurable"] = {"memory_service": memory_service}
+
+        async for event in self.graph.astream(
+            initial_state,
+            config=config or None,
+            stream_mode="custom",
+        ):
+            yield event
+
+    async def route(
+        self,
+        request: RouterDispatchRequest,
+        *,
+        memory_service: ConversationMemoryPort | None = None,
+    ) -> tuple[RoutingDecision, dict[str, Any]]:
+        """Non-streaming convenience wrapper returning ``(RoutingDecision, done_payload)``."""
+        decision: RoutingDecision | None = None
+        done_payload: dict[str, Any] = {}
+
+        async for event in self.stream_route(request, memory_service=memory_service):
+            if event.event == "route_selected":
+                decision = RoutingDecision.model_validate(event.data)
+            elif event.event == "done":
+                done_payload = event.data
+
+        if decision is None:
+            decision = RoutingDecision(
+                route=PipelineRoute.SINGLE_STEP,
+                confidence=0.0,
+                reason="missing_route_selected_event",
+                fallback_used=True,
+            )
+        return decision, done_payload
+
 
 __all__ = [
     "GREETINGS_SET",
     "QueryRouter",
+    "QueryRouterState",
     "get_greetings_path",
     "load_greetings",
 ]
