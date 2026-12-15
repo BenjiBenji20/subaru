@@ -1,0 +1,179 @@
+from uuid import uuid4
+
+import pytest
+
+from modules.model_memory.personal_chat.schema import (
+    DriftHintDecision,
+    SummarizerOutput,
+    TopicAction,
+    TopicCandidate,
+)
+from modules.model_memory.personal_chat.topic_drift import TopicDriftEngine
+from utils.tokenizer import count_tokens
+
+
+def _make_candidate(
+    title: str,
+    similarity: float,
+    *,
+    is_current_focus: bool = False,
+) -> TopicCandidate:
+    return TopicCandidate(
+        topic_id=uuid4(),
+        title=title,
+        similarity_score=similarity,
+        is_current_focus=is_current_focus,
+    )
+
+
+def test_constructor_validates_thresholds() -> None:
+    with pytest.raises(ValueError, match="active_sticky_threshold"):
+        TopicDriftEngine(active_sticky_threshold=1.5)
+    with pytest.raises(ValueError, match="default_max_brief_tokens"):
+        TopicDriftEngine(default_max_brief_tokens=0)
+
+
+def test_evaluate_drift_empty_candidates_returns_llm_decide() -> None:
+    engine = TopicDriftEngine()
+    hint = engine.evaluate_drift([])
+    assert hint.decision == DriftHintDecision.LLM_DECIDE
+    assert hint.recommended_topic_id is None
+    assert hint.top_similarity == 0.0
+
+
+def test_evaluate_drift_sticky_active_topic() -> None:
+    engine = TopicDriftEngine()
+    focus = _make_candidate("Memory Management", 0.84, is_current_focus=True)
+    older = _make_candidate("Window Viewport", 0.41, is_current_focus=False)
+
+    hint = engine.evaluate_drift([focus, older])
+    assert hint.decision == DriftHintDecision.UPSERT_ACTIVE
+    assert hint.recommended_topic_id == focus.topic_id
+    assert hint.top_similarity == pytest.approx(0.84)
+
+
+def test_evaluate_drift_back_and_forth_returns_to_older_topic() -> None:
+    engine = TopicDriftEngine()
+    focus = _make_candidate("Window Viewport", 0.45, is_current_focus=True)
+    older = _make_candidate("Memory Management", 0.81, is_current_focus=False)
+
+    hint = engine.evaluate_drift([focus, older])
+    assert hint.decision == DriftHintDecision.UPSERT_EXISTING
+    assert hint.recommended_topic_id == older.topic_id
+
+
+def test_evaluate_drift_older_topic_beats_high_focus_when_margin_clear() -> None:
+    engine = TopicDriftEngine()
+    focus = _make_candidate("Window Viewport", 0.79, is_current_focus=True)
+    older = _make_candidate("Memory Management", 0.92, is_current_focus=False)
+
+    hint = engine.evaluate_drift([focus, older])
+    assert hint.decision == DriftHintDecision.UPSERT_EXISTING
+    assert hint.recommended_topic_id == older.topic_id
+
+
+def test_evaluate_drift_ambiguous_or_brand_new_defers_to_llm() -> None:
+    engine = TopicDriftEngine()
+    # Ambiguous band: older >= 0.72, but margin over focus (0.04) < 0.10 and focus < 0.78
+    focus = _make_candidate("Redis Caching", 0.70, is_current_focus=True)
+    older = _make_candidate("Redis Locks", 0.74, is_current_focus=False)
+    hint_ambiguous = engine.evaluate_drift([focus, older])
+    assert hint_ambiguous.decision == DriftHintDecision.LLM_DECIDE
+    assert hint_ambiguous.recommended_topic_id is None
+
+    # Brand-new subject: both low
+    low_focus = _make_candidate("Memory Management", 0.25, is_current_focus=True)
+    hint_new = engine.evaluate_drift([low_focus])
+    assert hint_new.decision == DriftHintDecision.LLM_DECIDE
+    assert hint_new.recommended_topic_id is None
+
+
+def test_resolve_dedup_converts_duplicate_create_new_to_upsert_existing() -> None:
+    engine = TopicDriftEngine()
+    existing = _make_candidate("Memory & Redis", 0.89, is_current_focus=False)
+    proposal = SummarizerOutput(
+        turn_summary="Discussed Redis lock TTL.",
+        topic_action=TopicAction.CREATE_NEW,
+        target_topic_id=None,
+        topic_title="Redis Caching",
+        updated_summary_brief="Redis lock TTL is 30s (Turn #9).",
+        secondary_topic_id=existing.topic_id,
+        secondary_bridge_note="Self bridge should be stripped after dedup.",
+    )
+
+    resolved, converted = engine.resolve_dedup(proposal, existing)
+    assert converted is True
+    assert resolved.topic_action == TopicAction.UPSERT_EXISTING
+    assert resolved.target_topic_id == existing.topic_id
+    assert resolved.topic_title == "Memory & Redis"
+    assert resolved.secondary_topic_id is None
+    assert resolved.secondary_bridge_note is None
+
+
+def test_resolve_dedup_keeps_genuinely_new_or_already_upsert_unchanged() -> None:
+    engine = TopicDriftEngine()
+    existing = _make_candidate("Memory & Redis", 0.62, is_current_focus=False)
+    proposal = SummarizerOutput(
+        turn_summary="Started mobile viewport CSS work.",
+        topic_action=TopicAction.CREATE_NEW,
+        topic_title="Window Viewport",
+        updated_summary_brief="Use 100dvh for mobile layout (Turn #5).",
+    )
+    resolved, converted = engine.resolve_dedup(proposal, existing)
+    assert converted is False
+    assert resolved.topic_action == TopicAction.CREATE_NEW
+    assert resolved.target_topic_id is None
+
+    upsert = SummarizerOutput(
+        turn_summary="Added lock check.",
+        topic_action=TopicAction.UPSERT_ACTIVE,
+        target_topic_id=existing.topic_id,
+        topic_title="Memory & Redis",
+        updated_summary_brief="Updated brief.",
+    )
+    resolved_u, converted_u = engine.resolve_dedup(upsert, existing)
+    assert converted_u is False
+    assert resolved_u is upsert
+
+
+def test_enforce_brief_budget_trims_cleanly_within_token_limit() -> None:
+    engine = TopicDriftEngine()
+    short = "- Key fact: Postgres is source of truth (Turn #1)."
+    assert engine.enforce_brief_budget(short, max_tokens=50) == short
+
+    # Multi-line brief exceeding budget trims cleanly at line boundaries
+    long_lines = "\n".join(
+        f"- Decision #{i}: Keep Redis TTL at 24h and fallback to Postgres on miss (Turn #{i})."
+        for i in range(1, 25)
+    )
+    trimmed_lines = engine.enforce_brief_budget(long_lines, max_tokens=60)
+    assert count_tokens(trimmed_lines) <= 60
+    assert trimmed_lines.startswith("- Decision #1:")
+    assert not trimmed_lines.endswith("...")
+
+    # Single oversized sentence trims cleanly at word boundaries
+    single_sentence = " ".join(["architecture"] * 120)
+    trimmed_words = engine.enforce_brief_budget(single_sentence, max_tokens=20)
+    assert count_tokens(trimmed_words) <= 20
+    assert trimmed_words.endswith("...")
+
+
+def test_compute_content_hash_is_deterministic_and_normalizes_newlines() -> None:
+    h1 = TopicDriftEngine.compute_content_hash(
+        user_query="  Back to memory\r\n",
+        assistant_answer="Redis TTL is 24h.\r\nPostgres is source of truth.",
+        tool_summary=None,
+    )
+    h2 = TopicDriftEngine.compute_content_hash(
+        user_query="Back to memory",
+        assistant_answer="Redis TTL is 24h.\nPostgres is source of truth.",
+        tool_summary="",
+    )
+    h3 = TopicDriftEngine.compute_content_hash(
+        user_query="Back to memory",
+        assistant_answer="Redis TTL is 24h.\nPostgres is source of truth.",
+        tool_summary="inspect_prev_turns(turn_4)",
+    )
+    assert len(h1) == 64
+    assert h1 == h2
+    assert h1 != h3
