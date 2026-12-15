@@ -37,7 +37,7 @@ Every AI pipeline and system workflow is decoupled from specific model vendors, 
 
 ## 2. Ingestion Pipeline
 
-<img width="3759" height="958" alt="Hybrid Agentic RAG - Chunking Diagram" src="https://github.com/user-attachments/assets/6211f9c9-9f7c-404a-ab73-07f356ffda0c" />
+<img width="3759" height="958" alt="Ingestion Pipeline Diagram" src="https://github.com/user-attachments/assets/6211f9c9-9f7c-404a-ab73-07f356ffda0c" />
 
  The ingestion pipeline begins by identifying the file's content type and routing it through the **Chunker Factory**, which selects the appropriate chunker and applies a format-specific parsing and chunking strategy. Before processing, the pipeline generates a content hash and checks it against previously ingested documents stored in PostgreSQL to detect duplicates content. Documents with sufficiently similar hashes are skipped to prevent redundant processing.
 
@@ -88,7 +88,7 @@ Finally, the generated document chunks are passed to the configured **Text Embed
 ## 3. Query Complexity Router
 
 <div align="center">
-    <img width="375" height="755" alt="image" src="https://github.com/user-attachments/assets/a32e92a0-256d-426f-905c-4e0bd6a3e687" />
+    <img width="375" height="755" alt="image" alt="Router High Level Diagram" src="https://github.com/user-attachments/assets/53372d9e-cd68-49e8-a4de-25ea9836894f" />
 </div>
 
 Before invoking vector search or spawning agents, every incoming request passes through a lightweight routing layer that matches query complexity to the least expensive execution tier capable of answering reliably.
