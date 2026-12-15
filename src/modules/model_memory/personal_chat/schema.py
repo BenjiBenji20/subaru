@@ -218,15 +218,51 @@ class DriftHint(BaseModel):
     reason: str = Field(description="Concise explanation of why this hysteresis rule triggered.")
 
 
-class SummarizerInput(BaseModel):
-    """Pure in-memory input payload for the single structured background summarizer LLM call."""
+class TurnToSummarize(BaseModel):
+    """Single uncompacted turn passed into a batched MemorySummarizerEngine call."""
 
-    turn_index: int = Field(ge=1, description="Chronological turn index being summarized.")
+    turn_index: int = Field(ge=1, description="Chronological turn index within the active branch.")
     user_query: str = Field(min_length=1, description="Raw user prompt for this turn.")
     assistant_answer: str = Field(min_length=1, description="Raw assistant reply for this turn.")
     tool_summary: str | None = Field(
         default=None,
         description="Optional compact summary of MCP tools/actions executed during this turn.",
+    )
+
+    @field_validator("user_query", "assistant_answer")
+    @classmethod
+    def strip_non_empty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field must not be blank.")
+        return cleaned
+
+
+class TurnSummaryItem(BaseModel):
+    """Compact 1-2 sentence summary generated for one turn within a compacted batch."""
+
+    turn_index: int = Field(ge=1, description="Chronological turn index summarized.")
+    summary: str = Field(
+        min_length=1,
+        description="Compact 1-2 sentence summary preserving exact numbers/identifiers.",
+    )
+
+    @field_validator("summary")
+    @classmethod
+    def strip_summary(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Turn summary must not be blank.")
+        return cleaned
+
+
+class SummarizerInput(BaseModel):
+    """Pure in-memory input payload for a batched (1..N turns) background summarizer LLM call."""
+
+    turns: list[TurnToSummarize] = Field(
+        min_length=1,
+        max_length=10,
+        description="1 to 10 uncompacted turns to summarize together (sorted oldest first).",
     )
     candidate_topics: list[TopicCandidate] = Field(
         default_factory=list,
@@ -241,21 +277,21 @@ class SummarizerInput(BaseModel):
         description="Target upper token budget for the compacted Living Topic Brief.",
     )
 
-    @field_validator("user_query", "assistant_answer")
-    @classmethod
-    def strip_non_empty(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Field must not be blank.")
-        return cleaned
+    @model_validator(mode="after")
+    def validate_unique_sorted_turns(self) -> "SummarizerInput":
+        indices = [t.turn_index for t in self.turns]
+        if len(indices) != len(set(indices)):
+            raise ValueError("turns must not contain duplicate turn_index values.")
+        self.turns = sorted(self.turns, key=lambda t: t.turn_index)
+        return self
 
 
 class SummarizerOutput(BaseModel):
-    """Structured JSON contract returned by the single background summarizer LLM call."""
+    """Structured JSON contract returned by a single batched background summarizer LLM call."""
 
-    turn_summary: str = Field(
+    turn_summaries: list[TurnSummaryItem] = Field(
         min_length=1,
-        description="Compact 1-2 sentence turn summary preserving exact numbers/identifiers.",
+        description="Compact 1-2 sentence summary for each turn in the compacted batch.",
     )
     topic_action: TopicAction = Field(
         description="Whether to upsert the active topic, switch to an existing topic, or create a new bucket.",
@@ -271,7 +307,7 @@ class SummarizerOutput(BaseModel):
     )
     updated_summary_brief: str = Field(
         min_length=1,
-        description="Compacted (~500 token) Living Topic Brief with inline (Turn #N) citations.",
+        description="Compacted (~500 token) Living Topic Brief citing turns inline as `Turn #N:`.",
     )
     updated_structured_facts: TopicStructuredFacts = Field(
         default_factory=TopicStructuredFacts,
@@ -279,14 +315,14 @@ class SummarizerOutput(BaseModel):
     )
     secondary_topic_id: UUID | None = Field(
         default=None,
-        description="Optional secondary bridge topic UUID if this turn explicitly connects two topics.",
+        description="Optional secondary bridge topic UUID if this batch explicitly connects two topics.",
     )
     secondary_bridge_note: str | None = Field(
         default=None,
         description="Short decision/fact note to append to the secondary bridge topic when linked.",
     )
 
-    @field_validator("turn_summary", "topic_title", "updated_summary_brief")
+    @field_validator("topic_title", "updated_summary_brief")
     @classmethod
     def clean_required_text(cls, value: str) -> str:
         cleaned = value.strip()
@@ -304,6 +340,11 @@ class SummarizerOutput(BaseModel):
 
     @model_validator(mode="after")
     def validate_topic_action_invariants(self) -> "SummarizerOutput":
+        indices = [item.turn_index for item in self.turn_summaries]
+        if len(indices) != len(set(indices)):
+            raise ValueError("turn_summaries must not contain duplicate turn_index values.")
+        self.turn_summaries = sorted(self.turn_summaries, key=lambda i: i.turn_index)
+
         if self.topic_action in (TopicAction.UPSERT_ACTIVE, TopicAction.UPSERT_EXISTING):
             if self.target_topic_id is None:
                 raise ValueError(
@@ -424,6 +465,17 @@ class MemoryWriteRequest(BaseModel):
         ge=5,
         description="Mark untouched topics cold (`is_active=False`) after this many turns.",
     )
+    compaction_token_threshold: int = Field(
+        default=600,
+        ge=200,
+        description="Trigger batched background summarization once uncompacted turns reach this token threshold.",
+    )
+    drift_flush_threshold: float = Field(
+        default=0.55,
+        ge=0.0,
+        le=1.0,
+        description="Flush uncompacted turns early when similarity to the current focus topic drops below this threshold.",
+    )
 
     @field_validator("user_query", "assistant_answer")
     @classmethod
@@ -441,13 +493,21 @@ class MemoryWriteResult(BaseModel):
         default=False,
         description="True when turn was already recorded (idempotency or unchanged content hash).",
     )
+    compaction_triggered: bool = Field(
+        default=False,
+        description="True when batch compaction ran; False when turn was only buffered in Redis hot state.",
+    )
     skip_reason: str | None = Field(
         default=None,
         description="Reason when skipped is True.",
     )
     turn_id: UUID | None = Field(
         default=None,
-        description="Persisted `memory.memory_turns.id`.",
+        description="Persisted `memory.memory_turns.id` for the triggering turn (when compacted).",
+    )
+    compacted_turn_ids: list[UUID] = Field(
+        default_factory=list,
+        description="All `memory.memory_turns.id` rows written during this batch compaction.",
     )
     primary_topic_id: UUID | None = Field(
         default=None,
@@ -490,6 +550,8 @@ __all__ = [
     "MemoryTurnPointer",
     "TopicCandidate",
     "DriftHint",
+    "TurnToSummarize",
+    "TurnSummaryItem",
     "SummarizerInput",
     "SummarizerOutput",
     "MemoryPruneBudget",

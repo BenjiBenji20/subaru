@@ -7,6 +7,7 @@ from modules.model_memory.personal_chat.schema import (
     SummarizerOutput,
     TopicAction,
     TopicCandidate,
+    TurnSummaryItem,
 )
 from modules.model_memory.personal_chat.topic_drift import TopicDriftEngine
 from utils.tokenizer import count_tokens
@@ -92,11 +93,11 @@ def test_resolve_dedup_converts_duplicate_create_new_to_upsert_existing() -> Non
     engine = TopicDriftEngine()
     existing = _make_candidate("Memory & Redis", 0.89, is_current_focus=False)
     proposal = SummarizerOutput(
-        turn_summary="Discussed Redis lock TTL.",
+        turn_summaries=[TurnSummaryItem(turn_index=9, summary="Discussed Redis lock TTL.")],
         topic_action=TopicAction.CREATE_NEW,
         target_topic_id=None,
         topic_title="Redis Caching",
-        updated_summary_brief="Redis lock TTL is 30s (Turn #9).",
+        updated_summary_brief="Turn #9: Redis lock TTL is 30s.",
         secondary_topic_id=existing.topic_id,
         secondary_bridge_note="Self bridge should be stripped after dedup.",
     )
@@ -114,10 +115,10 @@ def test_resolve_dedup_keeps_genuinely_new_or_already_upsert_unchanged() -> None
     engine = TopicDriftEngine()
     existing = _make_candidate("Memory & Redis", 0.62, is_current_focus=False)
     proposal = SummarizerOutput(
-        turn_summary="Started mobile viewport CSS work.",
+        turn_summaries=[TurnSummaryItem(turn_index=5, summary="Started mobile viewport CSS work.")],
         topic_action=TopicAction.CREATE_NEW,
         topic_title="Window Viewport",
-        updated_summary_brief="Use 100dvh for mobile layout (Turn #5).",
+        updated_summary_brief="Turn #5: Use 100dvh for mobile layout.",
     )
     resolved, converted = engine.resolve_dedup(proposal, existing)
     assert converted is False
@@ -125,11 +126,11 @@ def test_resolve_dedup_keeps_genuinely_new_or_already_upsert_unchanged() -> None
     assert resolved.target_topic_id is None
 
     upsert = SummarizerOutput(
-        turn_summary="Added lock check.",
+        turn_summaries=[TurnSummaryItem(turn_index=6, summary="Added lock check.")],
         topic_action=TopicAction.UPSERT_ACTIVE,
         target_topic_id=existing.topic_id,
         topic_title="Memory & Redis",
-        updated_summary_brief="Updated brief.",
+        updated_summary_brief="Turn #6: Updated brief.",
     )
     resolved_u, converted_u = engine.resolve_dedup(upsert, existing)
     assert converted_u is False

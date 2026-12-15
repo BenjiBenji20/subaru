@@ -28,20 +28,22 @@ from modules.model_memory.personal_chat.schema import (
     TopicAction,
     TopicCandidate,
     TopicStructuredFacts,
+    TurnSummaryItem,
+    TurnToSummarize,
 )
 
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 _SYSTEM_INSTRUCTION = (
-    "Compress the latest office chat turn into memory and route it to the right Topic Bucket.\n"
+    "Compress the batch of uncompacted office chat turns into memory and route them to the right Topic Bucket.\n"
     "Rules:\n"
-    "- Write turn_summary in 1-2 factual sentences preserving exact numbers, dates, filenames, SQL tables, and IDs.\n"
-    "- Keep updated_summary_brief within max_brief_tokens, prioritizing: key facts, topic-scoped preferences/rules, "
+    "- Emit one 1-2 sentence summary in turn_summaries for EVERY turn_index in turns, preserving exact numbers, dates, filenames, SQL tables, and IDs.\n"
+    "- Merge all turns in the batch into updated_summary_brief within max_brief_tokens, prioritizing: key facts, topic-scoped preferences/rules, "
     "decisions/approvals, open items, exact identifiers, superseded corrections (replace stale facts), and active artifacts. "
-    "Cite key points inline as (Turn #N). Drop filler.\n"
+    "Cite key points with `Turn #N:` (e.g. `Turn #4: Redis lock uses NX EX 30`). Drop filler.\n"
     "- Follow drift_hint unless clearly contradicted; use create_new for a genuinely new subject.\n"
     "- Copy target_topic_id and secondary_topic_id verbatim from candidate_topics or return null; never invent UUIDs. "
-    "Set secondary_topic_id only when the turn explicitly bridges two topics."
+    "Set secondary_topic_id only when the batch explicitly bridges two topics."
 )
 
 
@@ -59,13 +61,24 @@ class _StructuredFactsWire(BaseModel):
     active_artifacts: list[str]
 
 
+class _TurnSummaryWire(BaseModel):
+    """Strict OpenAI json_schema wire model for one turn summary in the compacted batch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    turn_index: int = Field(description="Exact turn_index from input turns.")
+    summary: str = Field(
+        description="1-2 factual sentences preserving exact numbers, dates, filenames, SQL tables, and IDs."
+    )
+
+
 class _SummarizerLLMResponse(BaseModel):
     """Strict OpenAI json_schema wire model passed to `chat.completions.parse(response_format=...)`."""
 
     model_config = ConfigDict(extra="forbid")
 
-    turn_summary: str = Field(
-        description="1-2 factual sentences preserving exact numbers, dates, filenames, SQL tables, and IDs."
+    turn_summaries: list[_TurnSummaryWire] = Field(
+        description="One concise summary item for each turn_index in input turns."
     )
     topic_action: TopicAction = Field(
         description="upsert_active, upsert_existing, or create_new."
@@ -75,7 +88,7 @@ class _SummarizerLLMResponse(BaseModel):
     )
     topic_title: str = Field(description="Short clear topic title (<= 160 chars).")
     updated_summary_brief: str = Field(
-        description="Compacted Living Topic Brief within max_brief_tokens with inline (Turn #N) citations."
+        description="Compacted Living Topic Brief within max_brief_tokens citing turns as `Turn #N:`."
     )
     updated_structured_facts: _StructuredFactsWire
     secondary_topic_id: str | None = Field(
@@ -87,13 +100,13 @@ class _SummarizerLLMResponse(BaseModel):
 
 
 class MemorySummarizerEngine:
-    """Pure async LLM sub-engine compressing one completed turn via OpenAI Structured Outputs."""
+    """Pure async LLM sub-engine compacting a batch of 1..N uncompacted turns via OpenAI Structured Outputs."""
 
     def __init__(
         self,
         model_name: str | None = None,
         temperature: float = 0.1,
-        max_tokens: int = 900,
+        max_tokens: int = 1100,
         timeout: float = 30.0,
         client: AsyncOpenAI | None = None,
     ) -> None:
@@ -162,16 +175,17 @@ class MemorySummarizerEngine:
         )
 
     async def summarize(self, input_data: SummarizerInput) -> SummarizerOutput:
-        """Compress a turn + candidate topics into a validated SummarizerOutput with safe fallback."""
+        """Compact a batch of 1..N uncompacted turns + candidate topics into a validated SummarizerOutput."""
         user_prompt = self._build_user_prompt(input_data)
+        turn_range = f"{input_data.turns[0].turn_index}..{input_data.turns[-1].turn_index}"
 
         try:
             raw_dict = await self._invoke_llm_for_dict(user_prompt)
             return self._sanitize_and_validate(raw_dict, input_data)
         except Exception as exc:
             logger.warning(
-                "MemorySummarizerEngine failed on turn %d (%s: %s). Using deterministic fallback.",
-                input_data.turn_index,
+                "MemorySummarizerEngine failed on turns %s (%s: %s). Using deterministic fallback.",
+                turn_range,
                 type(exc).__name__,
                 exc,
             )
@@ -227,8 +241,16 @@ class MemorySummarizerEngine:
             }
             for c in input_data.candidate_topics
         ]
+        turns_payload = [
+            {
+                "turn_index": t.turn_index,
+                "user_query": t.user_query,
+                "assistant_answer": t.assistant_answer,
+                "tool_summary": t.tool_summary,
+            }
+            for t in input_data.turns
+        ]
         payload: dict[str, Any] = {
-            "turn_index": input_data.turn_index,
             "max_brief_tokens": input_data.max_brief_tokens,
             "drift_hint": {
                 "decision": input_data.drift_hint.decision.value,
@@ -241,11 +263,7 @@ class MemorySummarizerEngine:
                 "reason": input_data.drift_hint.reason,
             },
             "candidate_topics": candidates_payload,
-            "turn": {
-                "user_query": input_data.user_query,
-                "assistant_answer": input_data.assistant_answer,
-                "tool_summary": input_data.tool_summary,
-            },
+            "turns": turns_payload,
         }
         return json.dumps(payload, ensure_ascii=False)
 
@@ -270,6 +288,30 @@ class MemorySummarizerEngine:
             return None
         return parsed if parsed in valid_by_id else None
 
+    def _sanitize_turn_summaries(
+        self,
+        raw_items: Any,
+        input_turns: list[TurnToSummarize],
+    ) -> list[dict[str, Any]]:
+        """Keep only valid input turn_indices and backfill any turn omitted by the LLM."""
+        expected_by_index = {t.turn_index: t for t in input_turns}
+        parsed_by_index: dict[int, str] = {}
+
+        if isinstance(raw_items, list):
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                idx = item.get("turn_index")
+                summary = str(item.get("summary") or "").strip()
+                if isinstance(idx, int) and idx in expected_by_index and summary:
+                    parsed_by_index.setdefault(idx, summary)
+
+        sanitized: list[dict[str, Any]] = []
+        for turn in input_turns:
+            summary = parsed_by_index.get(turn.turn_index) or self._extractive_turn_summary(turn)
+            sanitized.append({"turn_index": turn.turn_index, "summary": summary})
+        return sanitized
+
     def _sanitize_and_validate(
         self,
         raw_data: dict[str, Any],
@@ -282,6 +324,12 @@ class MemorySummarizerEngine:
         focus_candidate = next(
             (c for c in input_data.candidate_topics if c.is_current_focus),
             None,
+        )
+
+        # Guarantee 1-to-1 coverage of every turn_index in the batch
+        data["turn_summaries"] = self._sanitize_turn_summaries(
+            data.get("turn_summaries"),
+            input_data.turns,
         )
 
         raw_action = (
@@ -299,7 +347,7 @@ class MemorySummarizerEngine:
             )
         data["topic_action"] = action
 
-        # Sanitize target_topic_id against real candidate UUIDs (never trust LLM UUIDs blindly)
+        # Sanitize target_topic_id against real candidate UUIDs
         valid_target = self._parse_valid_candidate_uuid(
             data.get("target_topic_id"), valid_by_id
         )
@@ -332,7 +380,7 @@ class MemorySummarizerEngine:
             if valid_target is not None and valid_target in valid_by_id:
                 raw_title = valid_by_id[valid_target].title
             else:
-                raw_title = self._derive_title_from_query(input_data.user_query)
+                raw_title = self._derive_title_from_query(input_data.turns[0].user_query)
         data["topic_title"] = raw_title[:160]
 
         if data.get("updated_structured_facts") is None:
@@ -341,10 +389,17 @@ class MemorySummarizerEngine:
         return SummarizerOutput.model_validate(data)
 
     def _build_fallback_output(self, input_data: SummarizerInput) -> SummarizerOutput:
-        """Deterministic extractive fallback so background summarization never drops a turn."""
-        q_clip = self._clip_sentence(input_data.user_query, max_chars=140)
-        a_clip = self._clip_sentence(input_data.assistant_answer, max_chars=180)
-        turn_summary = f"User asked: {q_clip} Assistant replied: {a_clip}"
+        """Deterministic extractive fallback covering every turn in the batch."""
+        fallback_items = [
+            TurnSummaryItem(
+                turn_index=t.turn_index,
+                summary=self._extractive_turn_summary(t),
+            )
+            for t in input_data.turns
+        ]
+        bullets = "\n".join(
+            f"- Turn #{item.turn_index}: {item.summary}" for item in fallback_items
+        )
 
         valid_by_id = {c.topic_id: c for c in input_data.candidate_topics}
         focus = next((c for c in input_data.candidate_topics if c.is_current_focus), None)
@@ -363,10 +418,9 @@ class MemorySummarizerEngine:
                 else TopicAction.UPSERT_EXISTING
             )
             prefix = target.summary_brief.strip()
-            bullet = f"- {turn_summary} (Turn #{input_data.turn_index})"
-            updated_brief = f"{prefix}\n{bullet}" if prefix else bullet
+            updated_brief = f"{prefix}\n{bullets}" if prefix else bullets
             return SummarizerOutput(
-                turn_summary=turn_summary,
+                turn_summaries=fallback_items,
                 topic_action=action,
                 target_topic_id=target.topic_id,
                 topic_title=target.title,
@@ -375,13 +429,19 @@ class MemorySummarizerEngine:
             )
 
         return SummarizerOutput(
-            turn_summary=turn_summary,
+            turn_summaries=fallback_items,
             topic_action=TopicAction.CREATE_NEW,
             target_topic_id=None,
-            topic_title=self._derive_title_from_query(input_data.user_query),
-            updated_summary_brief=f"- {turn_summary} (Turn #{input_data.turn_index})",
+            topic_title=self._derive_title_from_query(input_data.turns[0].user_query),
+            updated_summary_brief=bullets,
             updated_structured_facts=TopicStructuredFacts(),
         )
+
+    @classmethod
+    def _extractive_turn_summary(cls, turn: TurnToSummarize) -> str:
+        q_clip = cls._clip_sentence(turn.user_query, max_chars=120)
+        a_clip = cls._clip_sentence(turn.assistant_answer, max_chars=160)
+        return f"User asked: {q_clip} Assistant replied: {a_clip}"
 
     @staticmethod
     def _clip_sentence(text: str, max_chars: int) -> str:

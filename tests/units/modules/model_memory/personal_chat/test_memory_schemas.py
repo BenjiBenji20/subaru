@@ -22,6 +22,8 @@ from modules.model_memory.personal_chat.schema import (
     TopicBrief,
     TopicCandidate,
     TopicStructuredFacts,
+    TurnSummaryItem,
+    TurnToSummarize,
 )
 from modules.router.schema import TurnPointer
 from shares.route_enums import PipelineRoute
@@ -30,33 +32,37 @@ from shares.route_enums import PipelineRoute
 def test_summarizer_output_requires_target_topic_for_upsert() -> None:
     with pytest.raises(ValidationError, match="target_topic_id is required"):
         SummarizerOutput(
-            turn_summary="Decided Redis 24h TTL.",
+            turn_summaries=[TurnSummaryItem(turn_index=1, summary="Decided Redis 24h TTL.")],
             topic_action=TopicAction.UPSERT_ACTIVE,
             target_topic_id=None,
             topic_title="Memory Design",
-            updated_summary_brief="Redis uses 24h TTL (Turn #1).",
+            updated_summary_brief="Turn #1: Redis uses 24h TTL.",
         )
 
 
 def test_summarizer_output_normalizes_create_new_and_self_bridge() -> None:
     tid = uuid4()
     created = SummarizerOutput(
-        turn_summary="Started mobile viewport discussion.",
+        turn_summaries=[
+            TurnSummaryItem(turn_index=6, summary="Confirmed Safari bug."),
+            TurnSummaryItem(turn_index=5, summary="Started mobile viewport discussion."),
+        ],
         topic_action=TopicAction.CREATE_NEW,
         target_topic_id=tid,
         topic_title="  Window Viewport  ",
-        updated_summary_brief="  Investigating 100dvh fix (Turn #5).  ",
+        updated_summary_brief="  Turn #5: Investigating 100dvh fix.  ",
     )
     assert created.target_topic_id is None
     assert created.topic_title == "Window Viewport"
-    assert created.updated_summary_brief == "Investigating 100dvh fix (Turn #5)."
+    assert created.updated_summary_brief == "Turn #5: Investigating 100dvh fix."
+    assert [i.turn_index for i in created.turn_summaries] == [5, 6]
 
     self_bridge = SummarizerOutput(
-        turn_summary="Updated lock policy.",
+        turn_summaries=[TurnSummaryItem(turn_index=8, summary="Updated lock policy.")],
         topic_action=TopicAction.UPSERT_EXISTING,
         target_topic_id=tid,
         topic_title="Memory Design",
-        updated_summary_brief="Lock TTL is 30s (Turn #8).",
+        updated_summary_brief="Turn #8: Lock TTL is 30s.",
         secondary_topic_id=tid,
         secondary_bridge_note="Should be stripped since secondary == target.",
     )
@@ -125,9 +131,23 @@ def test_summarizer_input_and_write_request_reject_blank_text() -> None:
     )
     with pytest.raises(ValidationError):
         SummarizerInput(
-            turn_index=1,
-            user_query="   ",
-            assistant_answer="Valid reply",
+            turns=[
+                TurnToSummarize(
+                    turn_index=1,
+                    user_query="   ",
+                    assistant_answer="Valid reply",
+                )
+            ],
+            drift_hint=hint,
+        )
+
+    # Rejects duplicate turn_index inside a batch
+    with pytest.raises(ValidationError, match="duplicate turn_index"):
+        SummarizerInput(
+            turns=[
+                TurnToSummarize(turn_index=2, user_query="Q1", assistant_answer="A1"),
+                TurnToSummarize(turn_index=2, user_query="Q2", assistant_answer="A2"),
+            ],
             drift_hint=hint,
         )
 
@@ -175,3 +195,15 @@ def test_default_prune_budgets_and_protocol_contract() -> None:
         title="Test",
         similarity_score=0.81,
     ).similarity_score == pytest.approx(0.81)
+
+    write_req = MemoryWriteRequest(
+        user_id=uuid4(),
+        conversation_id=uuid4(),
+        turn_index=1,
+        assistant_message_id=uuid4(),
+        user_query="Hi",
+        assistant_answer="Hello!",
+    )
+    assert write_req.compaction_token_threshold == 600
+    assert write_req.drift_flush_threshold == pytest.approx(0.55)
+    assert not hasattr(write_req, "compaction_batch_size")

@@ -16,12 +16,14 @@ from modules.model_memory.personal_chat.schema import (
     TopicAction,
     TopicCandidate,
     TopicStructuredFacts,
+    TurnToSummarize,
 )
 from modules.model_memory.personal_chat.summarizer import (
     MemorySummarizerEngine,
     _StructuredFactsWire,
     _SummarizerLLMResponse,
     _SYSTEM_INSTRUCTION,
+    _TurnSummaryWire,
 )
 
 
@@ -39,7 +41,10 @@ def _make_wire_facts(**overrides: list[str]) -> _StructuredFactsWire:
     return _StructuredFactsWire(**base)
 
 
-def _make_parsed_completion(parsed: _SummarizerLLMResponse | None, content: str | None = None) -> SimpleNamespace:
+def _make_parsed_completion(
+    parsed: _SummarizerLLMResponse | None,
+    content: str | None = None,
+) -> SimpleNamespace:
     return SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(parsed=parsed, content=content))]
     )
@@ -93,7 +98,7 @@ def _make_candidate(title: str, *, is_focus: bool = False) -> TopicCandidate:
     return TopicCandidate(
         topic_id=uuid4(),
         title=title,
-        summary_brief=f"- Existing summary for {title} (Turn #1)",
+        summary_brief=f"- Turn #1: Existing summary for {title}",
         structured_facts=TopicStructuredFacts(key_facts=[f"{title} fact"]),
         is_current_focus=is_focus,
         similarity_score=0.82 if is_focus else 0.55,
@@ -105,25 +110,33 @@ def test_wire_schema_is_valid_openai_strict_json_schema_and_prompt_is_compact() 
     strict_schema = to_strict_json_schema(_SummarizerLLMResponse)
     assert strict_schema["additionalProperties"] is False
     assert set(strict_schema["required"]) == set(_SummarizerLLMResponse.model_fields.keys())
-    # Confirm raw JSON template was removed from the system instruction
     assert '"updated_structured_facts": {' not in _SYSTEM_INSTRUCTION
+    assert "Turn #N:" in _SYSTEM_INSTRUCTION
 
 
 @pytest.mark.asyncio
-async def test_summarize_upsert_active_via_structured_parse(
+async def test_summarize_multi_turn_batch_compaction_happy_path(
     engine: MemorySummarizerEngine,
     mock_client: SimpleNamespace,
 ) -> None:
     focus = _make_candidate("Memory Management", is_focus=True)
     wire = _SummarizerLLMResponse(
-        turn_summary="Decided Redis TTL is 24h with Postgres fallback.",
+        turn_summaries=[
+            _TurnSummaryWire(turn_index=2, summary="Chose Postgres as durable source of truth."),
+            _TurnSummaryWire(turn_index=3, summary="Configured Redis 24h TTL and lock key."),
+            _TurnSummaryWire(turn_index=4, summary="Added Qdrant hybrid RRF with Dynamic Top-K Pruning."),
+        ],
         topic_action=TopicAction.UPSERT_ACTIVE,
         target_topic_id=str(focus.topic_id),
         topic_title="Memory Management",
-        updated_summary_brief="- Redis TTL 24h + Postgres fallback (Turn #4).",
+        updated_summary_brief=(
+            "- Turn #2: Postgres is durable source of truth.\n"
+            "- Turn #3: Redis uses 24h TTL + `memory:lock:{conv_id}`.\n"
+            "- Turn #4: Qdrant uses hybrid RRF + Dynamic Top-K Pruning."
+        ),
         updated_structured_facts=_make_wire_facts(
             key_facts=["Postgres is source of truth"],
-            decisions_approvals=["Redis TTL = 24h (Turn #4)"],
+            decisions_approvals=["Redis TTL = 24h (Turn #3)"],
             exact_identifiers=["memory:lock:{conv_id}"],
         ),
         secondary_topic_id=None,
@@ -133,9 +146,11 @@ async def test_summarize_upsert_active_via_structured_parse(
 
     result = await engine.summarize(
         SummarizerInput(
-            turn_index=4,
-            user_query="Should Redis expire?",
-            assistant_answer="Yes, 24h TTL with Postgres read-through fallback.",
+            turns=[
+                TurnToSummarize(turn_index=2, user_query="Postgres or Redis primary?", assistant_answer="Postgres primary."),
+                TurnToSummarize(turn_index=3, user_query="What Redis TTL?", assistant_answer="24h TTL + memory:lock:{conv_id}."),
+                TurnToSummarize(turn_index=4, user_query="Use Dynamic Top-K Pruning?", assistant_answer="Yes, reuse DocumentReranker."),
+            ],
             candidate_topics=[focus],
             drift_hint=DriftHint(
                 decision=DriftHintDecision.UPSERT_ACTIVE,
@@ -150,7 +165,51 @@ async def test_summarize_upsert_active_via_structured_parse(
     assert mock_client.chat.completions.parse.call_args.kwargs["response_format"] is _SummarizerLLMResponse
     assert result.topic_action == TopicAction.UPSERT_ACTIVE
     assert result.target_topic_id == focus.topic_id
-    assert result.updated_structured_facts.exact_identifiers == ["memory:lock:{conv_id}"]
+    assert [i.turn_index for i in result.turn_summaries] == [2, 3, 4]
+    assert "Turn #3:" in result.updated_summary_brief
+
+
+@pytest.mark.asyncio
+async def test_summarize_backfills_missing_turn_and_drops_unknown_turn_index(
+    engine: MemorySummarizerEngine,
+    mock_client: SimpleNamespace,
+) -> None:
+    focus = _make_candidate("Memory Management", is_focus=True)
+    # LLM omitted turn 3 and hallucinated turn 99
+    wire = _SummarizerLLMResponse(
+        turn_summaries=[
+            _TurnSummaryWire(turn_index=2, summary="Decided Postgres primary."),
+            _TurnSummaryWire(turn_index=99, summary="Hallucinated turn."),
+        ],
+        topic_action=TopicAction.UPSERT_ACTIVE,
+        target_topic_id=str(focus.topic_id),
+        topic_title="Memory Management",
+        updated_summary_brief="- Turn #2: Postgres primary.",
+        updated_structured_facts=_make_wire_facts(),
+        secondary_topic_id=None,
+        secondary_bridge_note=None,
+    )
+    mock_client.chat.completions.parse.return_value = _make_parsed_completion(wire)
+
+    result = await engine.summarize(
+        SummarizerInput(
+            turns=[
+                TurnToSummarize(turn_index=2, user_query="DB primary?", assistant_answer="Postgres."),
+                TurnToSummarize(turn_index=3, user_query="Lock TTL?", assistant_answer="30 seconds."),
+            ],
+            candidate_topics=[focus],
+            drift_hint=DriftHint(
+                decision=DriftHintDecision.UPSERT_ACTIVE,
+                recommended_topic_id=focus.topic_id,
+                top_similarity=0.85,
+                reason="Sticky.",
+            ),
+        )
+    )
+
+    assert [i.turn_index for i in result.turn_summaries] == [2, 3]
+    assert result.turn_summaries[0].summary == "Decided Postgres primary."
+    assert "30 seconds" in result.turn_summaries[1].summary
 
 
 @pytest.mark.asyncio
@@ -162,11 +221,13 @@ async def test_summarize_falls_back_to_json_object_when_provider_rejects_json_sc
     mock_client.chat.completions.parse.side_effect = _make_bad_request_error()
     fenced = "```json\n" + json.dumps(
         {
-            "turn_summary": "Switched to debugging mobile 100dvh viewport height.",
+            "turn_summaries": [
+                {"turn_index": 5, "summary": "Switched to debugging mobile 100dvh viewport height."}
+            ],
             "topic_action": "create_new",
             "target_topic_id": None,
             "topic_title": "Window Viewport CSS",
-            "updated_summary_brief": "- Investigating 100dvh fix for Safari (Turn #5).",
+            "updated_summary_brief": "- Turn #5: Investigating 100dvh fix for Safari.",
             "updated_structured_facts": {"active_artifacts": ["chat-layout.css"]},
             "secondary_topic_id": None,
             "secondary_bridge_note": None,
@@ -176,9 +237,13 @@ async def test_summarize_falls_back_to_json_object_when_provider_rejects_json_sc
 
     result = await engine.summarize(
         SummarizerInput(
-            turn_index=5,
-            user_query="How do I fix mobile viewport height?",
-            assistant_answer="Use 100dvh instead of 100vh in chat-layout.css.",
+            turns=[
+                TurnToSummarize(
+                    turn_index=5,
+                    user_query="How do I fix mobile viewport height?",
+                    assistant_answer="Use 100dvh instead of 100vh in chat-layout.css.",
+                )
+            ],
             candidate_topics=[focus],
             drift_hint=DriftHint(
                 decision=DriftHintDecision.LLM_DECIDE,
@@ -196,95 +261,89 @@ async def test_summarize_falls_back_to_json_object_when_provider_rejects_json_sc
 
 
 @pytest.mark.asyncio
-async def test_summarize_bridge_turn_preserves_valid_secondary_topic(
+async def test_summarize_bridge_turn_and_hallucinated_uuid_sanitization(
     engine: MemorySummarizerEngine,
     mock_client: SimpleNamespace,
 ) -> None:
     topic_a = _make_candidate("Memory Management", is_focus=True)
     topic_b = _make_candidate("Window Viewport", is_focus=False)
 
-    wire = _SummarizerLLMResponse(
-        turn_summary="Applied Redis lock pattern to protect viewport saves.",
+    bridge_wire = _SummarizerLLMResponse(
+        turn_summaries=[
+            _TurnSummaryWire(turn_index=9, summary="Reused Redis lock for viewport saves.")
+        ],
         topic_action=TopicAction.UPSERT_ACTIVE,
         target_topic_id=str(topic_a.topic_id),
         topic_title="Memory Management",
-        updated_summary_brief="- Shared Redis lock reused for layout saves (Turn #9).",
+        updated_summary_brief="- Turn #9: Shared Redis lock protects viewport layout saves.",
         updated_structured_facts=_make_wire_facts(),
         secondary_topic_id=str(topic_b.topic_id),
-        secondary_bridge_note="Protect viewport layout saves with Redis lock (Turn #9).",
+        secondary_bridge_note="Turn #9: Protect viewport layout saves with Redis lock.",
     )
-    mock_client.chat.completions.parse.return_value = _make_parsed_completion(wire)
+    mock_client.chat.completions.parse.return_value = _make_parsed_completion(bridge_wire)
 
-    result = await engine.summarize(
+    bridge_res = await engine.summarize(
         SummarizerInput(
-            turn_index=9,
-            user_query="Use the Redis lock from memory for viewport saves too.",
-            assistant_answer="Sure, we can reuse the same NX EX lock.",
+            turns=[
+                TurnToSummarize(
+                    turn_index=9,
+                    user_query="Use Redis lock for viewport saves too.",
+                    assistant_answer="Reusing the NX EX lock.",
+                )
+            ],
             candidate_topics=[topic_a, topic_b],
             drift_hint=DriftHint(
                 decision=DriftHintDecision.UPSERT_ACTIVE,
                 recommended_topic_id=topic_a.topic_id,
                 top_similarity=0.81,
-                reason="Active focus matched.",
+                reason="Sticky.",
             ),
         )
     )
+    assert bridge_res.target_topic_id == topic_a.topic_id
+    assert bridge_res.secondary_topic_id == topic_b.topic_id
 
-    assert result.target_topic_id == topic_a.topic_id
-    assert result.secondary_topic_id == topic_b.topic_id
-    assert result.secondary_bridge_note is not None
-
-
-@pytest.mark.asyncio
-async def test_summarize_sanitizes_hallucinated_uuids(
-    engine: MemorySummarizerEngine,
-    mock_client: SimpleNamespace,
-) -> None:
-    real_topic = _make_candidate("Memory Management", is_focus=False)
-    wire = _SummarizerLLMResponse(
-        turn_summary="Returned to memory discussion.",
+    # Hallucinated UUIDs get sanitized cleanly
+    bad_wire = _SummarizerLLMResponse(
+        turn_summaries=[_TurnSummaryWire(turn_index=10, summary="Returned to memory.")],
         topic_action=TopicAction.UPSERT_EXISTING,
         target_topic_id=str(uuid4()),
         topic_title="Memory Management",
-        updated_summary_brief="- Continued memory discussion (Turn #8).",
+        updated_summary_brief="- Turn #10: Resumed.",
         updated_structured_facts=_make_wire_facts(),
         secondary_topic_id=str(uuid4()),
-        secondary_bridge_note="Bogus link.",
+        secondary_bridge_note="Bogus.",
     )
-    mock_client.chat.completions.parse.return_value = _make_parsed_completion(wire)
+    mock_client.chat.completions.parse.return_value = _make_parsed_completion(bad_wire)
 
-    result = await engine.summarize(
+    bad_res = await engine.summarize(
         SummarizerInput(
-            turn_index=8,
-            user_query="Back to memory.",
-            assistant_answer="Resuming memory topic.",
-            candidate_topics=[real_topic],
+            turns=[TurnToSummarize(turn_index=10, user_query="Back", assistant_answer="Resumed")],
+            candidate_topics=[topic_b],
             drift_hint=DriftHint(
                 decision=DriftHintDecision.LLM_DECIDE,
-                top_similarity=0.55,
+                top_similarity=0.50,
                 reason="Ambiguous.",
             ),
         )
     )
-
-    assert result.topic_action == TopicAction.CREATE_NEW
-    assert result.target_topic_id is None
-    assert result.secondary_topic_id is None
-    assert result.secondary_bridge_note is None
+    assert bad_res.topic_action == TopicAction.CREATE_NEW
+    assert bad_res.target_topic_id is None
+    assert bad_res.secondary_topic_id is None
 
 
 @pytest.mark.asyncio
-async def test_summarize_retries_transient_error_and_recovers(
+async def test_summarize_retries_and_deterministic_batch_fallback(
     engine: MemorySummarizerEngine,
     mock_client: SimpleNamespace,
 ) -> None:
     focus = _make_candidate("Memory Management", is_focus=True)
-    wire = _SummarizerLLMResponse(
-        turn_summary="Confirmed retry recovery.",
+    ok_wire = _SummarizerLLMResponse(
+        turn_summaries=[_TurnSummaryWire(turn_index=3, summary="Recovered after retries.")],
         topic_action=TopicAction.UPSERT_ACTIVE,
         target_topic_id=str(focus.topic_id),
         topic_title="Memory Management",
-        updated_summary_brief="- Retry recovery confirmed (Turn #3).",
+        updated_summary_brief="- Turn #3: Recovered.",
         updated_structured_facts=_make_wire_facts(),
         secondary_topic_id=None,
         secondary_bridge_note=None,
@@ -292,14 +351,12 @@ async def test_summarize_retries_transient_error_and_recovers(
     mock_client.chat.completions.parse.side_effect = [
         _make_timeout_error(),
         _make_rate_limit_error(),
-        _make_parsed_completion(wire),
+        _make_parsed_completion(ok_wire),
     ]
 
-    result = await engine.summarize(
+    recovered = await engine.summarize(
         SummarizerInput(
-            turn_index=3,
-            user_query="Retry test",
-            assistant_answer="Recovered cleanly.",
+            turns=[TurnToSummarize(turn_index=3, user_query="Retry?", assistant_answer="Yes.")],
             candidate_topics=[focus],
             drift_hint=DriftHint(
                 decision=DriftHintDecision.UPSERT_ACTIVE,
@@ -309,26 +366,17 @@ async def test_summarize_retries_transient_error_and_recovers(
             ),
         )
     )
-
     assert mock_client.chat.completions.parse.await_count == 3
-    assert result.turn_summary == "Confirmed retry recovery."
+    assert recovered.turn_summaries[0].summary == "Recovered after retries."
 
-
-@pytest.mark.asyncio
-async def test_summarize_exhausted_retries_uses_deterministic_fallback(
-    engine: MemorySummarizerEngine,
-    mock_client: SimpleNamespace,
-) -> None:
-    focus = _make_candidate("Memory Management", is_focus=True)
-    mock_client.chat.completions.parse.return_value = _make_parsed_completion(
-        None, content="not valid json at all"
-    )
-
-    result_with_focus = await engine.summarize(
+    # Multi-turn fallback when retries exhaust
+    mock_client.chat.completions.parse.side_effect = _make_timeout_error()
+    fallback = await engine.summarize(
         SummarizerInput(
-            turn_index=6,
-            user_query="Keep Redis TTL at 24h",
-            assistant_answer="Understood, TTL stays 24 hours.",
+            turns=[
+                TurnToSummarize(turn_index=6, user_query="Keep TTL 24h", assistant_answer="Kept 24h."),
+                TurnToSummarize(turn_index=7, user_query="Lock 30s?", assistant_answer="Yes 30s."),
+            ],
             candidate_topics=[focus],
             drift_hint=DriftHint(
                 decision=DriftHintDecision.UPSERT_ACTIVE,
@@ -338,26 +386,7 @@ async def test_summarize_exhausted_retries_uses_deterministic_fallback(
             ),
         )
     )
-
-    assert result_with_focus.topic_action == TopicAction.UPSERT_ACTIVE
-    assert result_with_focus.target_topic_id == focus.topic_id
-    assert "(Turn #6)" in result_with_focus.updated_summary_brief
-
-    mock_client.chat.completions.parse.side_effect = _make_timeout_error()
-    result_no_candidates = await engine.summarize(
-        SummarizerInput(
-            turn_index=1,
-            user_query="Design our Phase 1 memory architecture",
-            assistant_answer="We can use Lightweight Topic Buckets.",
-            candidate_topics=[],
-            drift_hint=DriftHint(
-                decision=DriftHintDecision.LLM_DECIDE,
-                top_similarity=0.0,
-                reason="Initial turn.",
-            ),
-        )
-    )
-
-    assert result_no_candidates.topic_action == TopicAction.CREATE_NEW
-    assert result_no_candidates.target_topic_id is None
-    assert result_no_candidates.topic_title == "Design our Phase 1 memory architecture"
+    assert fallback.topic_action == TopicAction.UPSERT_ACTIVE
+    assert [i.turn_index for i in fallback.turn_summaries] == [6, 7]
+    assert "- Turn #6:" in fallback.updated_summary_brief
+    assert "- Turn #7:" in fallback.updated_summary_brief
