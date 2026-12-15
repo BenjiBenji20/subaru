@@ -27,7 +27,7 @@ flowchart LR
 
 ## 1. Overview
 
-**Source & Schema:** `src/modules/model_memory/personal_chat/model.py` (`memory.conversation_topics`, `memory.memory_turns`, `memory.memory_turn_topics`), `src/modules/mcp_server/turn_memory/tool.py` (`inspect_prev_turns`)
+**Source & Schema:** `src/modules/personal_chat/model_memory/personal_chat/model.py` (`memory.conversation_topics`, `memory.memory_turns`, `memory.memory_turn_topics`), `src/modules/mcp_server/turn_memory/tool.py` (`inspect_prev_turns`)
 
 Memory is split cleanly into three storage responsibilities—all strictly scoped to the active `conversation_id` (Phase 2 multi-user workspace channels will use a separate, isolated memory design):
 
