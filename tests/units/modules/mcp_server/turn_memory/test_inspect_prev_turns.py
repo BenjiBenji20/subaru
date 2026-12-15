@@ -1,5 +1,6 @@
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
@@ -17,6 +18,8 @@ from modules.mcp_server.turn_memory import (
     TurnMemoryRepository,
     TurnMemoryService,
 )
+from modules.model_memory.personal_chat.schema import MemoryTurnSummary
+from utils.maintain_cache_key import MEMORY_HOT_CACHE_TTL_SEC
 
 
 @pytest.mark.anyio
@@ -134,3 +137,181 @@ class TestInspectPrevTurnsMCPTool:
                         "inspect_prev_turns",
                         {"turn_ids": ["turn-1"], "thread_id": "thread-b"},
                     )
+
+
+
+@pytest.mark.anyio
+class TestInspectPrevTurnsPostgresFallback:
+    async def test_redis_hit_skips_postgres_query(
+        self,
+        mock_redis_client: SimpleNamespace,
+    ) -> None:
+        user_id = uuid4()
+        conv_id = uuid4()
+        turn_uuid = str(uuid4())
+        mock_redis_client.store[f"thread:{conv_id}:turn:{turn_uuid}"] = json.dumps(
+            {
+                "turn_id": turn_uuid,
+                "turn_index": 2,
+                "user_query": "Check TTL?",
+                "assistant_answer": "24 hours.",
+            }
+        )
+        fake_db = SimpleNamespace()
+        scope = ToolRequestScope(user_id=user_id, thread_id=str(conv_id))
+        service = TurnMemoryService(
+            repo=TurnMemoryRepository(redis=mock_redis_client, db=fake_db),
+            memory_guardrail=MemoryGuardrail(max_turns=3),
+            scope=scope,
+        )
+
+        with patch(
+            "modules.mcp_server.turn_memory.repository.PersonalMemoryRepository.get_turn_details_by_ids_or_indices",
+            new=AsyncMock(),
+        ) as mock_pg_fetch:
+            res = await service.inspect_prev_turns(turn_ids=[turn_uuid])
+
+        assert len(res.turns) == 1
+        assert res.turns[0].turn_id == turn_uuid
+        assert res.missing_turn_ids == []
+        mock_pg_fetch.assert_not_awaited()
+
+    async def test_redis_miss_falls_back_to_postgres_rewarms_redis_and_resolves_turn_index(
+        self,
+        mock_redis_client: SimpleNamespace,
+    ) -> None:
+        user_id = uuid4()
+        conv_id = uuid4()
+        turn_4_id = uuid4()
+        turn_7_id = uuid4()
+        fake_db = SimpleNamespace()
+
+        pg_rows = [
+            MemoryTurnSummary(
+                turn_id=str(turn_4_id),
+                turn_index=4,
+                summary="Turn #4 locked Redis TTL at 90s.",
+                user_query="What lock TTL should we use?",
+                assistant_answer="Use NX EX 90.",
+            ),
+            MemoryTurnSummary(
+                turn_id=str(turn_7_id),
+                turn_index=7,
+                summary="Turn #7 approved Alembic migration.",
+                user_query="Approve migration?",
+                assistant_answer="Approved.",
+            ),
+        ]
+
+        scope = ToolRequestScope(user_id=user_id, thread_id=str(conv_id))
+        service = TurnMemoryService(
+            repo=TurnMemoryRepository(redis=mock_redis_client, db=fake_db),
+            memory_guardrail=MemoryGuardrail(max_turns=3),
+            scope=scope,
+        )
+
+        with patch(
+            "modules.mcp_server.turn_memory.repository.PersonalMemoryRepository.get_turn_details_by_ids_or_indices",
+            new=AsyncMock(return_value=pg_rows),
+        ) as mock_pg_fetch:
+            res = await service.inspect_prev_turns(
+                turn_ids=["turn_4", str(turn_7_id), "99"]
+            )
+
+        assert res.thread_id == str(conv_id)
+        assert [t.turn_id for t in res.turns] == [str(turn_4_id), str(turn_7_id)]
+        assert res.turns[0].turn_index == 4
+        assert res.turns[0].assistant_answer == "Use NX EX 90."
+        assert res.missing_turn_ids == ["99"]
+
+        # Strict tenant scoping: owner_user_id and conversation_id come strictly from ToolRequestScope
+        pg_kwargs = mock_pg_fetch.call_args.kwargs
+        assert pg_kwargs["owner_user_id"] == user_id
+        assert pg_kwargs["conversation_id"] == conv_id
+        assert pg_kwargs["turn_ids"] == [turn_7_id]
+        assert pg_kwargs["turn_indices"] == [4, 99]
+
+        # Redis re-warmed under canonical turn UUID keys with 24h TTL
+        key_4 = f"thread:{conv_id}:turn:{turn_4_id}"
+        key_7 = f"thread:{conv_id}:turn:{turn_7_id}"
+        assert key_4 in mock_redis_client.store
+        assert key_7 in mock_redis_client.store
+        assert await mock_redis_client.ttl(key_4) == MEMORY_HOT_CACHE_TTL_SEC
+
+    async def test_deduplicates_alias_turn_references_and_handles_redis_error_via_postgres(
+        self,
+        mock_redis_client: SimpleNamespace,
+    ) -> None:
+        user_id = uuid4()
+        conv_id = uuid4()
+        turn_4_id = uuid4()
+        fake_db = SimpleNamespace()
+
+        mock_redis_client.mget.side_effect = ConnectionError("redis down")
+        pg_rows = [
+            MemoryTurnSummary(
+                turn_id=str(turn_4_id),
+                turn_index=4,
+                summary="Turn #4 detail",
+                user_query="Q4",
+                assistant_answer="A4",
+            )
+        ]
+
+        scope = ToolRequestScope(user_id=user_id, thread_id=str(conv_id))
+        service = TurnMemoryService(
+            repo=TurnMemoryRepository(redis=mock_redis_client, db=fake_db),
+            memory_guardrail=MemoryGuardrail(max_turns=3),
+            scope=scope,
+        )
+
+        with patch(
+            "modules.mcp_server.turn_memory.repository.PersonalMemoryRepository.get_turn_details_by_ids_or_indices",
+            new=AsyncMock(return_value=pg_rows),
+        ):
+            res = await service.inspect_prev_turns(turn_ids=["4", "#4", "turn_4"])
+
+        assert len(res.turns) == 1
+        assert res.turns[0].turn_id == str(turn_4_id)
+        assert res.missing_turn_ids == []
+
+    async def test_mcp_tool_uses_optional_postgres_fallback_end_to_end(
+        self,
+        mock_redis_client: SimpleNamespace,
+        mock_postgres_client: SimpleNamespace,
+    ) -> None:
+        user_id = uuid4()
+        conv_id = uuid4()
+        turn_4_id = uuid4()
+
+        pg_rows = [
+            MemoryTurnSummary(
+                turn_id=str(turn_4_id),
+                turn_index=4,
+                summary="Turn #4 resolved from Postgres after Redis TTL expiry.",
+                user_query="What was our Q4 target?",
+                assistant_answer="$1.2M ARR.",
+            )
+        ]
+
+        with patch(
+            "modules.mcp_server.turn_memory.repository.PersonalMemoryRepository.get_turn_details_by_ids_or_indices",
+            new=AsyncMock(return_value=pg_rows),
+        ) as mock_pg_fetch:
+            async with Client(rag_mcp) as client:
+                async with tool_request_scope(
+                    ToolRequestScope(user_id=user_id, thread_id=str(conv_id))
+                ):
+                    result = await client.call_tool(
+                        "inspect_prev_turns",
+                        {"turn_ids": ["4"]},
+                    )
+
+        parsed = InspectPrevTurnsResponse.model_validate(result.structured_content)
+        assert parsed.thread_id == str(conv_id)
+        assert len(parsed.turns) == 1
+        assert parsed.turns[0].turn_id == str(turn_4_id)
+        assert parsed.turns[0].assistant_answer == "$1.2M ARR."
+        assert parsed.missing_turn_ids == []
+        assert mock_pg_fetch.call_args.kwargs["owner_user_id"] == user_id
+        assert mock_pg_fetch.call_args.kwargs["conversation_id"] == conv_id
