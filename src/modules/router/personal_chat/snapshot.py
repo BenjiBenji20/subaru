@@ -1,6 +1,8 @@
-from loguru import logger
+from collections.abc import AsyncIterator
 import time
+from typing import Any
 
+from loguru import logger
 from openai import (
     APIConnectionError,
     APITimeoutError,
@@ -18,7 +20,13 @@ from tenacity import (
 
 from clients.openai_client import get_llm_client
 from core.settings import settings
-from modules.router.personal_chat.schema import SnapshotRequest, SnapshotResponse
+from modules.model_memory.personal_chat.schema import MemoryTurnSummary
+from modules.router.personal_chat.schema import (
+    RouterStreamEvent,
+    SnapshotRequest,
+    SnapshotResponse,
+)
+from shares.route_enums import PipelineRoute
 
 _BASE_INSTRUCTION = (
     "Respond concisely to simple queries (general knowledge, "
@@ -31,9 +39,7 @@ _FALLBACK_REPLY = "Hello! How can I help you today?"
 
 
 class SnapshotRouter:
-    """For fast super short conversation only such as greetings, rephrasing, basic
-    questions and tasks, obvious, and simple math.
-    """
+    """Fast direct-reply route capped to 2-3 recent turns of memory (no RAG, no tools)."""
 
     def __init__(
         self,
@@ -50,7 +56,6 @@ class SnapshotRouter:
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout
-
 
     @retry(
         retry=retry_if_exception_type(
@@ -82,8 +87,56 @@ class SnapshotRouter:
             ],
         )
 
+    @retry(
+        retry=retry_if_exception_type(
+            (
+                APIConnectionError,
+                APITimeoutError,
+                RateLimitError,
+                InternalServerError,
+            )
+        ),
+        wait=wait_random_exponential(min=0.5, max=8),
+        stop=stop_after_attempt(3),
+        reraise=True,
+    )
+    async def _chat_stream(
+        self,
+        query: str,
+        instruction: str,
+        temperature: float = 0.3,
+    ) -> Any:
+        return await self.client.chat.completions.create(
+            model=self.model_name,
+            temperature=temperature,
+            max_tokens=self.max_tokens,
+            timeout=self.timeout,
+            stream=True,
+            messages=[
+                {"role": "system", "content": instruction},
+                {"role": "user", "content": query},
+            ],
+        )
+
+    def _build_instruction(self, request: SnapshotRequest) -> str:
+        sections: list[str] = [_BASE_INSTRUCTION]
+
+        custom = (request.custom_instructions or "").strip()
+        if custom:
+            sections.append(f"Custom Instructions:\n{custom}")
+
+        history = self._build_history(
+            prev_turn_summaries=request.prev_turn_summaries,
+            conversation_summary=request.conversation_summary,
+            recent_turns=request.recent_turns,
+        )
+        if history:
+            sections.append(f"History:\n{history}")
+
+        return "\n\n".join(sections)
+
     async def snapshot(self, request: SnapshotRequest) -> SnapshotResponse:
-        """Answer short conversational queries quickly using optional thread summary context."""
+        """Answer short conversational queries quickly using up to 3 recent turns of memory."""
         start = time.perf_counter()
 
         if not request.query:
@@ -94,15 +147,7 @@ class SnapshotRouter:
             )
 
         logger.info("Routed in snapshot. Answering real quick.")
-        history = self._build_history(
-            prev_turn_summaries=request.prev_turn_summaries,
-            conversation_summary=request.conversation_summary,
-        )
-        instruction = (
-            f"{_BASE_INSTRUCTION}\n\nHistory:\n{history}"
-            if history
-            else _BASE_INSTRUCTION
-        )
+        instruction = self._build_instruction(request)
 
         try:
             response = await self._chat(
@@ -110,7 +155,11 @@ class SnapshotRouter:
                 instruction=instruction,
                 temperature=self.temperature,
             )
-            answer = (response.choices[0].message.content or "").strip() or _FALLBACK_REPLY
+            answer = (
+                (response.choices[0].message.content or "").strip()
+                if response.choices
+                else ""
+            ) or _FALLBACK_REPLY
         except Exception as exc:
             logger.error(
                 "Snapshot response failed (%s: %s). Returning fallback reply.",
@@ -125,23 +174,120 @@ class SnapshotRouter:
             latency_ms=(time.perf_counter() - start) * 1000,
         )
 
+    async def stream_snapshot(
+        self,
+        request: SnapshotRequest,
+    ) -> AsyncIterator[RouterStreamEvent]:
+        """Stream snapshot tokens as typed `RouterStreamEvent` events (`token`..., `done`)."""
+        start = time.perf_counter()
+
+        if not request.query:
+            yield RouterStreamEvent(
+                event="token",
+                route=PipelineRoute.SNAPSHOT,
+                data={"delta": _FALLBACK_REPLY},
+            )
+            payload = SnapshotResponse(
+                model_name=self.model_name,
+                model_answer=_FALLBACK_REPLY,
+                latency_ms=(time.perf_counter() - start) * 1000,
+            )
+            yield RouterStreamEvent(
+                event="done",
+                route=PipelineRoute.SNAPSHOT,
+                data=payload.model_dump(mode="json"),
+            )
+            return
+
+        logger.info("Streaming snapshot response.")
+        instruction = self._build_instruction(request)
+        parts: list[str] = []
+
+        try:
+            stream = await self._chat_stream(
+                query=request.query,
+                instruction=instruction,
+                temperature=self.temperature,
+            )
+            async for chunk in stream:
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                delta_obj = getattr(choices[0], "delta", None)
+                delta = getattr(delta_obj, "content", None) if delta_obj else None
+                if delta:
+                    parts.append(delta)
+                    yield RouterStreamEvent(
+                        event="token",
+                        route=PipelineRoute.SNAPSHOT,
+                        data={"delta": delta},
+                    )
+        except Exception as exc:
+            logger.error(
+                "Snapshot stream failed (%s: %s). Falling back safely.",
+                type(exc).__name__,
+                exc,
+            )
+            yield RouterStreamEvent(
+                event="error",
+                route=PipelineRoute.SNAPSHOT,
+                data={"message": f"Snapshot stream error: {type(exc).__name__}"},
+            )
+
+        answer = "".join(parts).strip()
+        if not answer:
+            answer = _FALLBACK_REPLY
+            yield RouterStreamEvent(
+                event="token",
+                route=PipelineRoute.SNAPSHOT,
+                data={"delta": answer},
+            )
+
+        payload = SnapshotResponse(
+            model_name=self.model_name,
+            model_answer=answer,
+            latency_ms=(time.perf_counter() - start) * 1000,
+        )
+        yield RouterStreamEvent(
+            event="done",
+            route=PipelineRoute.SNAPSHOT,
+            data=payload.model_dump(mode="json"),
+        )
+
     @staticmethod
     def _build_history(
         prev_turn_summaries: list[str] | None,
         conversation_summary: str | None,
+        recent_turns: list[MemoryTurnSummary] | None = None,
     ) -> str | None:
-        """Build compact history block from conversation summary and/or recent turn summaries."""
+        """Build compact history block from optional summary and up to 3 recent turns."""
         parts: list[str] = []
 
         convo = conversation_summary.strip() if conversation_summary else ""
         if convo:
             parts.append(f"Conversation summary: {convo}")
 
-        cleaned_turns = [t.strip() for t in (prev_turn_summaries or []) if t and t.strip()]
+        if recent_turns:
+            for turn in recent_turns[-3:]:
+                if turn.user_query or turn.assistant_answer:
+                    q = (turn.user_query or "").strip()
+                    a = (turn.assistant_answer or "").strip()
+                    parts.append(f"Turn #{turn.turn_index}: User: {q} | Assistant: {a}")
+                elif turn.summary:
+                    parts.append(f"Turn #{turn.turn_index}: {turn.summary.strip()}")
+            return "\n".join(parts) if parts else None
+
+        cleaned_turns = [
+            t.strip() for t in (prev_turn_summaries or []) if t and t.strip()
+        ][-3:]
         if len(cleaned_turns) == 1:
             parts.append(f"Last turn: {cleaned_turns[0]}")
-        elif len(cleaned_turns) >= 2:
+        elif len(cleaned_turns) == 2:
             parts.append(f"Previous turn: {cleaned_turns[0]}")
             parts.append(f"Last turn: {cleaned_turns[1]}")
+        elif len(cleaned_turns) == 3:
+            parts.append(f"Earlier turn: {cleaned_turns[0]}")
+            parts.append(f"Previous turn: {cleaned_turns[1]}")
+            parts.append(f"Last turn: {cleaned_turns[2]}")
 
         return "\n".join(parts) if parts else None

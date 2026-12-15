@@ -1,0 +1,317 @@
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from tenacity import wait_none
+
+from modules.mcp_server.server import rag_mcp
+from modules.model_memory.personal_chat.schema import (
+    MemoryReadContext,
+    MemoryTurnPointer,
+    MemoryTurnSummary,
+    TopicBrief,
+)
+from modules.rag.retriever.schema import RetrievedChunk
+from modules.router.personal_chat.schema import SingleStepRequest
+from modules.router.personal_chat.single_step import (
+    _ZERO_CHUNK_HONESTY_ADDENDUM,
+    SingleStepRouter,
+)
+from shares.route_enums import PipelineRoute
+
+
+def _make_text_stream(*pieces: str):
+    async def _gen():
+        for piece in pieces:
+            yield SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        delta=SimpleNamespace(content=piece, tool_calls=None)
+                    )
+                ]
+            )
+
+    return _gen()
+
+
+def _make_tool_call_stream(tool_id: str, name: str, arguments_json: str):
+    async def _gen():
+        yield SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=None,
+                        tool_calls=[
+                            SimpleNamespace(
+                                index=0,
+                                id=tool_id,
+                                function=SimpleNamespace(
+                                    name=name,
+                                    arguments=arguments_json[:10],
+                                ),
+                            )
+                        ],
+                    )
+                )
+            ]
+        )
+        yield SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=None,
+                        tool_calls=[
+                            SimpleNamespace(
+                                index=0,
+                                id=None,
+                                function=SimpleNamespace(
+                                    name=None,
+                                    arguments=arguments_json[10:],
+                                ),
+                            )
+                        ],
+                    )
+                )
+            ]
+        )
+
+    return _gen()
+
+
+def _make_openai_mock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    monkeypatch.setattr(SingleStepRouter._create_stream.retry, "wait", wait_none())
+    return SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock()))
+    )
+
+
+@pytest.mark.anyio
+async def test_single_step_streams_retrieval_tokens_citations_and_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id = uuid4()
+    conv_id = uuid4()
+    doc_id = uuid4()
+    chunk_id = uuid4()
+    topic_id = uuid4()
+
+    chunk = RetrievedChunk(
+        chunk_id=chunk_id,
+        document_id=doc_id,
+        score=0.88,
+        chunk_type="text",
+        content="Remote work is permitted up to 3 days per week.",
+        source="hr_policy.pdf",
+        page=4,
+        path="HR > Remote Work",
+    )
+    retriever = SimpleNamespace(retrieve=AsyncMock(return_value=[chunk]))
+    reranker = SimpleNamespace(rerank=AsyncMock(return_value=[chunk]))
+    hydrator = SimpleNamespace(hydrate=AsyncMock(return_value=[chunk]))
+    openai_client = _make_openai_mock(monkeypatch)
+    openai_client.chat.completions.create.return_value = _make_text_stream(
+        "Employees may work remotely ", "up to 3 days/week [1]."
+    )
+
+    memory_ctx = MemoryReadContext(
+        route=PipelineRoute.SINGLE_STEP,
+        topic_briefs=[
+            TopicBrief(
+                id=topic_id,
+                conversation_id=conv_id,
+                title="HR Policy Review",
+                summary_brief="Turn #2: User asked about hybrid work rules.",
+            )
+        ],
+        recent_turns=[
+            MemoryTurnSummary(
+                turn_id=str(uuid4()),
+                turn_index=3,
+                summary="Confirmed Q4 handbook version.",
+                user_query="Is Q4 handbook latest?",
+                assistant_answer="Yes.",
+            )
+        ],
+        relevant_turns=[
+            MemoryTurnPointer(
+                turn_id=str(uuid4()),
+                turn_index=1,
+                summary="Turn #1 listed office locations.",
+            )
+        ],
+    )
+
+    router = SingleStepRouter(
+        client=openai_client,
+        retriever=retriever,
+        reranker=reranker,
+        hydrator=hydrator,
+        mcp_server=rag_mcp,
+    )
+    assert {"retrieve_and_hydrate", "generate", "execute_tools", "finalize"}.issubset(
+        set(router.graph.nodes.keys())
+    )
+
+    events = [
+        ev
+        async for ev in router.stream(
+            SingleStepRequest(
+                query="How many remote days are allowed?",
+                user_id=user_id,
+                thread_id=str(conv_id),
+                document_ids=[doc_id],
+                memory_context=memory_ctx,
+                custom_instructions="Respond in crisp bullet points.",
+                max_tool_calls=0,
+            )
+        )
+    ]
+
+    event_names = [ev.event for ev in events]
+    assert event_names == [
+        "step_started",
+        "step_completed",
+        "token",
+        "token",
+        "citations",
+        "done",
+    ]
+    done = events[-1].data
+    assert done["grounded"] is True
+    assert done["model_answer"] == "Employees may work remotely up to 3 days/week [1]."
+    assert len(done["citations"]) == 1
+    assert done["citations"][0]["chunk_id"] == str(chunk_id)
+
+    # Verify MemoryReadContext + custom_instructions + chunks were injected
+    sys_msg = openai_client.chat.completions.create.await_args.kwargs["messages"][0][
+        "content"
+    ]
+    assert "Respond in crisp bullet points." in sys_msg
+    assert "HR Policy Review" in sys_msg
+    assert "Turn #2: User asked about hybrid work rules." in sys_msg
+    assert "Remote work is permitted up to 3 days per week." in sys_msg
+    assert _ZERO_CHUNK_HONESTY_ADDENDUM not in sys_msg
+
+
+@pytest.mark.anyio
+async def test_single_step_zero_chunks_injects_honesty_rule_and_marks_ungrounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    retriever = SimpleNamespace(retrieve=AsyncMock(return_value=[]))
+    reranker = SimpleNamespace(rerank=AsyncMock(return_value=[]))
+    hydrator = SimpleNamespace(hydrate=AsyncMock(return_value=[]))
+    openai_client = _make_openai_mock(monkeypatch)
+    openai_client.chat.completions.create.return_value = _make_text_stream(
+        "No internal document matched this question."
+    )
+
+    router = SingleStepRouter(
+        client=openai_client,
+        retriever=retriever,
+        reranker=reranker,
+        hydrator=hydrator,
+        mcp_server=rag_mcp,
+    )
+    assert {"retrieve_and_hydrate", "generate", "execute_tools", "finalize"}.issubset(
+        set(router.graph.nodes.keys())
+    )
+    res = await router.run(
+        SingleStepRequest(
+            query="What is our Mars colonization policy?",
+            user_id=uuid4(),
+            max_tool_calls=0,
+        )
+    )
+
+    assert res.grounded is False
+    assert res.citations == []
+    assert "No internal document matched" in res.model_answer
+    sys_msg = openai_client.chat.completions.create.await_args.kwargs["messages"][0][
+        "content"
+    ]
+    assert _ZERO_CHUNK_HONESTY_ADDENDUM in sys_msg
+
+
+@pytest.mark.anyio
+async def test_single_step_executes_real_fastmcp_tool_and_enforces_max_tool_calls(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_redis_client: SimpleNamespace,
+) -> None:
+    user_id = uuid4()
+    thread_id = str(uuid4())
+    turn_uuid = str(uuid4())
+
+    mock_redis_client.store[f"thread:{thread_id}:turn:{turn_uuid}"] = json.dumps(
+        {
+            "turn_id": turn_uuid,
+            "turn_index": 2,
+            "user_query": "What was the Redis lock TTL?",
+            "assistant_answer": "Redis lock TTL is 90 seconds.",
+            "summary": "Set Redis lock TTL to 90s.",
+        }
+    )
+
+    openai_client = _make_openai_mock(monkeypatch)
+    # Round 1 requests inspect_prev_turns; Round 2 synthesizes final answer (tools=None because max_tool_calls=1)
+    openai_client.chat.completions.create.side_effect = [
+        _make_tool_call_stream(
+            "call_1",
+            "inspect_prev_turns",
+            json.dumps({"turn_ids": [turn_uuid]}),
+        ),
+        _make_text_stream("In Turn #2, we set the Redis lock TTL to 90 seconds."),
+    ]
+
+    router = SingleStepRouter(
+        client=openai_client,
+        retriever=SimpleNamespace(retrieve=AsyncMock(return_value=[])),
+        reranker=SimpleNamespace(rerank=AsyncMock(return_value=[])),
+        hydrator=SimpleNamespace(hydrate=AsyncMock(return_value=[])),
+        mcp_server=rag_mcp,
+    )
+
+    events = [
+        ev
+        async for ev in router.stream(
+            SingleStepRequest(
+                query="Remind me of the exact Redis lock TTL from Turn #2?",
+                user_id=user_id,
+                thread_id=thread_id,
+                allowed_tool_names={"inspect_prev_turns"},
+                max_tool_calls=1,
+            )
+        )
+    ]
+
+    tool_started = [
+        ev for ev in events if ev.event == "step_started" and ev.data.get("step") == "tool_call"
+    ]
+    tool_completed = [
+        ev for ev in events if ev.event == "step_completed" and ev.data.get("step") == "tool_call"
+    ]
+    assert len(tool_started) == 1
+    assert tool_started[0].data["tool_name"] == "inspect_prev_turns"
+    assert len(tool_completed) == 1
+    assert tool_completed[0].data["success"] is True
+
+    done = events[-1].data
+    assert "90 seconds" in done["model_answer"]
+    assert len(done["tool_calls"]) == 1
+    assert done["tool_calls"][0]["tool_name"] == "inspect_prev_turns"
+    assert done["tool_calls"][0]["success"] is True
+
+    # Round 1 had tools=[inspect_prev_turns]; Round 2 had no tools (max_tool_calls=1 exhausted)
+    first_call_kwargs = openai_client.chat.completions.create.call_args_list[0].kwargs
+    second_call_kwargs = openai_client.chat.completions.create.call_args_list[1].kwargs
+    assert len(first_call_kwargs["tools"]) == 1
+    assert first_call_kwargs["tools"][0]["function"]["name"] == "inspect_prev_turns"
+    assert "tools" not in second_call_kwargs
+
+    # Verify tool response message injected into round 2 contains Redis content
+    tool_messages = [
+        m for m in second_call_kwargs["messages"] if m.get("role") == "tool"
+    ]
+    assert len(tool_messages) == 1
+    assert "Redis lock TTL is 90 seconds." in tool_messages[0]["content"]

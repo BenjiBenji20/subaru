@@ -1,11 +1,28 @@
-from typing import Any
+from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
+
 from core.settings import settings
-from uuid import UUID
+from modules.model_memory.personal_chat.schema import (
+    MemoryReadContext,
+    MemoryTurnSummary,
+)
 from modules.rag.retriever.schema import RetrievedChunk
 from shares.route_enums import PipelineRoute
-    
+
+RouterEventType = Literal[
+    "route_selected",
+    "step_started",
+    "step_completed",
+    "token",
+    "citations",
+    "document_updated",
+    "hil_required",
+    "done",
+    "error",
+]
+
 
 class TurnPointer(BaseModel):
     """Compact pointer to a semantically relevant past turn from conversation memory.
@@ -31,23 +48,105 @@ class TurnPointer(BaseModel):
         description="Optional semantic similarity score from Qdrant conversation_memory lookup.",
     )
 
+
 # ===========================================================================================
-# ROUTER PIPELINE MODELS
+# ROUTER PIPELINE MODELS (CLASSIFIER + SHARED STREAM ENVELOPE)
 # ===========================================================================================
 
 
+class RoutingRequest(BaseModel):
+    """Input to `QueryRouter.classify` for selecting the lightest capable PipelineRoute."""
+
+    query: str = Field(default="", description="Incoming user message.")
+    has_pending_hil: bool = Field(
+        default=False,
+        description="True when the conversation has an active waiting_hil run (bypasses greetings).",
+    )
+    focus_topic_title: str | None = Field(
+        default=None,
+        description="Optional title of the active focus Topic Brief for follow-up awareness.",
+    )
+    recent_turn_hints: list[str] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Optional 1-3 compact recent turn hints to disambiguate short follow-ups.",
+    )
+    has_pinned_documents: bool = Field(
+        default=False,
+        description="True when the folder or conversation has pinned RAG documents in scope.",
+    )
+
+    @field_validator("query")
+    @classmethod
+    def strip_query(cls, value: str) -> str:
+        return value.strip()
+
+
+class RoutingDecision(BaseModel):
+    """Validated classification output from `QueryRouter.classify`."""
+
+    route: PipelineRoute = Field(description="Selected execution pipeline tier.")
+    confidence: float = Field(
+        ge=0.0,
+        le=1.0,
+        description="Clamped confidence score in [0.0, 1.0].",
+    )
+    reason: str = Field(description="Concise rationale or fast-path/fallback label.")
+    needs_clarification: bool = Field(
+        default=False,
+        description="True when the request appears ambiguous and may need user clarification.",
+    )
+    fallback_used: bool = Field(
+        default=False,
+        description="True when asymmetric confidence gate or runtime error escalated to single_step.",
+    )
+    latency_ms: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Classification execution time in milliseconds.",
+    )
+
+
+class RouterStreamEvent(BaseModel):
+    """Typed async event envelope yielded by router pipelines for FastAPI SSE streaming."""
+
+    event: RouterEventType = Field(description="SSE event type name.")
+    route: PipelineRoute | None = Field(
+        default=None,
+        description="Pipeline route emitting this event.",
+    )
+    data: dict[str, Any] = Field(
+        default_factory=dict,
+        description="JSON-serializable event payload.",
+    )
+
 
 # ===========================================================================================
-# SNAPSHOT MODELS
+# SNAPSHOT MODELS (2-3 RECENT TURNS MEMORY ONLY)
 # ===========================================================================================
+
+
 class SnapshotRequest(BaseModel):
-    """For fast super short conversation only such as greetings, rephrasing, basic questions and tasks, obvious, and simple math."""
+    """Fast direct-reply request capped to 2-3 recent turns of lightweight memory."""
+
     query: str | None = Field(default=None, description="User message.")
-    conversation_summary: str | None = Field(default=None, description="Optional conversation summary of the thread.")
+    conversation_summary: str | None = Field(
+        default=None,
+        description="Optional compact focus brief / conversation summary of the thread.",
+    )
     prev_turn_summaries: list[str] = Field(
         default_factory=list,
-        max_length=2,
-        description="Up to 2 previous summarised turns (oldest first).",
+        max_length=3,
+        description="Up to 3 previous turn summaries (oldest first).",
+    )
+    recent_turns: list[MemoryTurnSummary] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Optional up to 3 recent turns directly from MemoryReadContext.recent_turns.",
+    )
+    custom_instructions: str | None = Field(
+        default=None,
+        description="Optional Folder + Conversation custom instructions.",
     )
 
     @field_validator("query")
@@ -61,6 +160,7 @@ class SnapshotRequest(BaseModel):
 
 class SnapshotResponse(BaseModel):
     """Holding supershort, fast model response."""
+
     route: PipelineRoute = Field(
         default=PipelineRoute.SNAPSHOT,
         description="Pipeline route that produced this response.",
@@ -74,10 +174,13 @@ class SnapshotResponse(BaseModel):
 
 
 # ===========================================================================================
-# SINGLE STEP MODELS
+# SINGLE STEP MODELS (FULL MEMORY CONTEXT + HYBRID RAG + 5 READ-ONLY MCP TOOLS)
 # ===========================================================================================
+
+
 class Citation(BaseModel):
     """Lightweight grounding reference pointing back to a retrieved chunk."""
+
     chunk_id: UUID = Field(description="Chunk ID that supported the answer.")
     document_id: UUID | None = Field(default=None, description="Parent document ID.")
     source: str | None = Field(default=None, description="Document source URI or filename.")
@@ -89,6 +192,7 @@ class Citation(BaseModel):
 
 class ToolCallTrace(BaseModel):
     """Minimal execution trace for a precision tool call made during single-step synthesis."""
+
     tool_name: str = Field(description="MCP tool name invoked by the model.")
     arguments: dict[str, Any] = Field(default_factory=dict, description="Arguments passed to the tool.")
     success: bool = Field(description="Whether the tool call completed without error.")
@@ -97,11 +201,12 @@ class ToolCallTrace(BaseModel):
 
 
 class SingleStepRequest(BaseModel):
-    """Input payload for the single-step grounded RAG + precision tools route."""
+    """Input payload for the single-step grounded RAG + MemoryReadContext + precision tools route."""
+
     query: str = Field(description="User message to answer.")
     user_id: UUID | None = Field(
         default=None,
-        description="Owning user ID used to scope retrieval to this user's documents.",
+        description="Owning user ID used to scope retrieval and MCP tool execution.",
     )
     thread_id: str | None = Field(
         default=None,
@@ -109,25 +214,37 @@ class SingleStepRequest(BaseModel):
     )
     chunks: list[RetrievedChunk] = Field(
         default_factory=list,
-        description="Hydrated, reranked document chunks passed into the route.",
+        description="Optional pre-hydrated, reranked document chunks (skips internal retrieval when set).",
+    )
+    memory_context: MemoryReadContext | None = Field(
+        default=None,
+        description="Full Topic Bucket memory context from PersonalMemoryService.read_context.",
+    )
+    custom_instructions: str | None = Field(
+        default=None,
+        description="Optional Folder + Conversation custom instructions.",
     )
     conversation_summary: str | None = Field(
         default=None,
-        description="Optional rolling summary of the conversation thread.",
+        description="Legacy fallback rolling summary used only when memory_context is None.",
     )
     prev_turn_summaries: list[str] = Field(
         default_factory=list,
-        max_length=2,
-        description="Up to 2 previous summarized turns (oldest first).",
+        max_length=3,
+        description="Legacy fallback up to 3 previous summarized turns when memory_context is None.",
     )
     relevant_turns: list[TurnPointer] = Field(
         default_factory=list,
         max_length=5,
-        description="Compact pointers (turn_id + 1-2 sentence summary) to relevant past turns for on-demand inspection.",
+        description="Legacy fallback compact turn pointers when memory_context is None.",
     )
     document_ids: list[UUID] | None = Field(
         default=None,
-        description="Optional document ID scope enforced when expanding/re-retrieving chunks.",
+        description="Optional pinned document ID scope enforced during retrieval & MCP expansion.",
+    )
+    allowed_tool_names: set[str] | None = Field(
+        default=None,
+        description="Optional user policy allowlist intersecting single_step MCP tools.",
     )
     max_tool_calls: int = Field(
         default=3,
@@ -147,6 +264,7 @@ class SingleStepRequest(BaseModel):
 
 class SingleStepResponse(BaseModel):
     """Grounded response produced by the single-step route."""
+
     route: PipelineRoute = Field(
         default=PipelineRoute.SINGLE_STEP,
         description="Pipeline route that produced this response.",

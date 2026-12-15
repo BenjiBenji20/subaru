@@ -1,0 +1,822 @@
+from collections.abc import AsyncIterator
+import json
+import time
+from typing import Any, Literal, TypedDict
+from uuid import UUID
+
+from fastmcp import Client
+from langchain_core.runnables import RunnableConfig
+from langgraph.config import get_stream_writer
+from langgraph.graph import END, START, StateGraph
+from loguru import logger
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    AsyncOpenAI,
+    InternalServerError,
+    RateLimitError,
+)
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_random_exponential,
+)
+
+from clients.openai_client import get_llm_client
+from core.settings import settings
+from modules.mcp_server.context import tool_request_scope
+from modules.mcp_server.schema import ToolRequestScope
+from modules.rag.retriever.asset_hydrator import AssetHydrator
+from modules.rag.retriever.document_reranker import DocumentReranker
+from modules.rag.retriever.document_retriever import DocumentRetriever
+from modules.rag.retriever.schema import RetrievedChunk
+from modules.router.personal_chat.schema import (
+    Citation,
+    RouterStreamEvent,
+    SingleStepRequest,
+    SingleStepResponse,
+    ToolCallTrace,
+)
+from shares.route_enums import PipelineRoute
+
+_SINGLE_STEP_TAG = "single_step"
+_MAX_TOOL_RESULT_CHARS = 12_000
+_NO_EVIDENCE_FALLBACK_ANSWER = (
+    "I couldn't find strong supporting evidence in your internal documents for this question. "
+    "Please verify the relevant files are uploaded or share more details so I can help."
+)
+
+_GROUNDED_SYSTEM_DIRECTIVE = (
+    "You are an accurate office AI assistant answering on the `single_step` route.\n"
+    "Rules:\n"
+    "- Ground factual claims in the provided Retrieved Document Context and Conversation Memory.\n"
+    "- Cite document chunks using bracket numbers like [1], [2] when answering from documents.\n"
+    "- Use read-only precision tools only when needed (SQL aggregations on listed DuckDB tables, "
+    "VLM inspection of listed S3 image assets, expanding chunk neighbors, targeted follow-up search, "
+    "or `inspect_prev_turns` with exact turn UUIDs or 'Turn #N:' numbers when exact past wording matters).\n"
+    "- Never fabricate numbers, policies, citations, or file contents."
+)
+
+_ZERO_CHUNK_HONESTY_ADDENDUM = (
+    "IMPORTANT: Internal document retrieval returned NO matching chunks for this query. "
+    "Unless Conversation Memory directly answers it, be transparent that no strong internal "
+    "document match was found, respond cautiously without guessing internal facts, and invite "
+    "the user to check or upload relevant sources."
+)
+
+
+class SingleStepState(TypedDict, total=False):
+    """Typed LangGraph state flowing through the Single-Step RAG + FastMCP pipeline."""
+
+    request: SingleStepRequest
+    route_start: float
+    chunks: list[RetrievedChunk]
+    messages: list[dict[str, Any]]
+    pending_tool_calls: list[dict[str, Any]]
+    tool_calls_used: int
+    tool_traces: list[ToolCallTrace]
+    answer_parts: list[str]
+    response: SingleStepResponse
+
+
+def _extract_mcp_tags(tool: Any) -> set[str]:
+    meta = getattr(tool, "meta", None) or {}
+    fastmcp_meta = meta.get("fastmcp") if isinstance(meta, dict) else {}
+    tags = fastmcp_meta.get("tags", []) if isinstance(fastmcp_meta, dict) else []
+    if not tags:
+        raw_tags = getattr(tool, "tags", None)
+        if raw_tags:
+            tags = list(raw_tags)
+    return set(tags)
+
+
+def _mcp_tool_to_openai_schema(tool: Any) -> dict[str, Any]:
+    input_schema = (
+        getattr(tool, "input_schema", None)
+        or getattr(tool, "inputSchema", None)
+        or {
+            "type": "object",
+            "properties": {},
+        }
+    )
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": (getattr(tool, "description", None) or "").strip(),
+            "parameters": input_schema,
+        },
+    }
+
+
+def _serialize_tool_result(result: Any) -> str:
+    structured = getattr(result, "structured_content", None)
+    if structured is not None:
+        raw = json.dumps(structured, ensure_ascii=False, default=str)
+    else:
+        content = getattr(result, "content", None)
+        if isinstance(content, list):
+            parts = [
+                getattr(block, "text", None) or str(block)
+                for block in content
+            ]
+            raw = "\n".join(parts)
+        else:
+            raw = str(result)
+
+    if len(raw) > _MAX_TOOL_RESULT_CHARS:
+        return f"{raw[:_MAX_TOOL_RESULT_CHARS]}... [truncated]"
+    return raw
+
+
+def _chunks_to_citations(chunks: list[RetrievedChunk]) -> list[Citation]:
+    seen: set[UUID] = set()
+    citations: list[Citation] = []
+    for chunk in chunks:
+        if chunk.chunk_id in seen:
+            continue
+        seen.add(chunk.chunk_id)
+        citations.append(
+            Citation(
+                chunk_id=chunk.chunk_id,
+                document_id=chunk.document_id,
+                source=chunk.source,
+                page=chunk.page,
+                path=chunk.path,
+                chunk_type=chunk.chunk_type,
+                score=chunk.score,
+            )
+        )
+    return citations
+
+
+class SingleStepRouter:
+    """LangGraph-orchestrated single-step Hybrid RAG + MemoryReadContext + FastMCP router.
+
+    Compiled 4-node StateGraph topology:
+        START -> retrieve_and_hydrate -> generate
+                   ├── [pending_tool_calls] -> execute_tools -> generate
+                   └── [done / budget hit]  -> finalize      -> END
+
+    Every node emits typed ``RouterStreamEvent`` payloads via LangGraph's
+    ``get_stream_writer()`` consumed with ``stream_mode="custom"``.
+    """
+
+    def __init__(
+        self,
+        *,
+        client: AsyncOpenAI | None = None,
+        retriever: DocumentRetriever | None = None,
+        reranker: DocumentReranker | None = None,
+        hydrator: AssetHydrator | None = None,
+        mcp_server: Any | None = None,
+        model_name: str | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 1200,
+        timeout: float = 45.0,
+        retrieve_top_k: int = 16,
+        rerank_max_k: int = 8,
+        rerank_token_budget: int = 3000,
+    ) -> None:
+        self.client = client if client is not None else get_llm_client()
+        self._retriever = retriever
+        self._reranker = reranker
+        self._hydrator = hydrator
+        self._mcp_server = mcp_server
+        self.model_name = (
+            model_name if model_name is not None else settings.MAIN_LLM_MODEL_NAME
+        )
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self.timeout = timeout
+        self.retrieve_top_k = retrieve_top_k
+        self.rerank_max_k = rerank_max_k
+        self.rerank_token_budget = rerank_token_budget
+        self.graph = self._build_graph()
+
+    def _get_retriever(self) -> DocumentRetriever:
+        if self._retriever is None:
+            self._retriever = DocumentRetriever()
+        return self._retriever
+
+    def _get_reranker(self) -> DocumentReranker:
+        if self._reranker is None:
+            self._reranker = DocumentReranker()
+        return self._reranker
+
+    def _get_hydrator(self) -> AssetHydrator:
+        if self._hydrator is None:
+            self._hydrator = AssetHydrator()
+        return self._hydrator
+
+    def _get_mcp_server(self) -> Any:
+        if self._mcp_server is None:
+            from modules.mcp_server.server import rag_mcp
+
+            self._mcp_server = rag_mcp
+        return self._mcp_server
+
+    @retry(
+        retry=retry_if_exception_type(
+            (
+                APIConnectionError,
+                APITimeoutError,
+                RateLimitError,
+                InternalServerError,
+            )
+        ),
+        wait=wait_random_exponential(min=0.5, max=8),
+        stop=stop_after_attempt(3),
+        reraise=True,
+    )
+    async def _create_stream(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+    ) -> Any:
+        kwargs: dict[str, Any] = {
+            "model": self.model_name,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+            "timeout": self.timeout,
+            "stream": True,
+            "messages": messages,
+        }
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+        return await self.client.chat.completions.create(**kwargs)
+
+    async def _retrieve_and_hydrate(
+        self,
+        request: SingleStepRequest,
+    ) -> list[RetrievedChunk]:
+        if request.user_id is None:
+            return []
+
+        collection_name = settings.user_collection_name(request.user_id)
+        candidates = await self._get_retriever().retrieve(
+            query=request.query,
+            top_k=self.retrieve_top_k,
+            document_ids=request.document_ids,
+            collection_name=collection_name,
+        )
+        if not candidates:
+            return []
+
+        reranked = await self._get_reranker().rerank(
+            query=request.query,
+            documents=candidates,
+            max_k=self.rerank_max_k,
+            token_budget=self.rerank_token_budget,
+        )
+        if not reranked:
+            return []
+
+        return await self._get_hydrator().hydrate(reranked)
+
+    @staticmethod
+    def _format_memory_section(request: SingleStepRequest) -> str:
+        lines: list[str] = []
+        mem = request.memory_context
+
+        if mem is not None:
+            if mem.topic_briefs:
+                lines.append("### Relevant Conversation Topics")
+                for brief in mem.topic_briefs:
+                    lines.append(f"- **{brief.title}**: {brief.summary_brief}")
+            if mem.recent_turns:
+                lines.append("### Recent Conversation Turns")
+                for turn in mem.recent_turns:
+                    if turn.user_query or turn.assistant_answer:
+                        lines.append(
+                            f"- Turn #{turn.turn_index} (id={turn.turn_id}): "
+                            f"User: {(turn.user_query or '').strip()} | "
+                            f"Assistant: {(turn.assistant_answer or '').strip()}"
+                        )
+                    else:
+                        lines.append(
+                            f"- Turn #{turn.turn_index} (id={turn.turn_id}): {turn.summary}"
+                        )
+            if mem.relevant_turns:
+                lines.append(
+                    "### Older Relevant Turn Pointers (call `inspect_prev_turns` if exact detail is needed)"
+                )
+                for ptr in mem.relevant_turns:
+                    idx_label = f"Turn #{ptr.turn_index} " if ptr.turn_index else ""
+                    lines.append(f"- {idx_label}(turn_id={ptr.turn_id}): {ptr.summary}")
+            return "\n".join(lines)
+
+        if request.conversation_summary and request.conversation_summary.strip():
+            lines.append(f"Conversation summary: {request.conversation_summary.strip()}")
+        for idx, turn_sum in enumerate(request.prev_turn_summaries, start=1):
+            if turn_sum and turn_sum.strip():
+                lines.append(f"Recent turn {idx}: {turn_sum.strip()}")
+        if request.relevant_turns:
+            lines.append("Relevant past turn pointers (call `inspect_prev_turns` if needed):")
+            for ptr in request.relevant_turns:
+                lines.append(f"- (turn_id={ptr.turn_id}): {ptr.summary}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_chunks_section(chunks: list[RetrievedChunk]) -> str:
+        if not chunks:
+            return ""
+        blocks: list[str] = ["### Retrieved Document Context"]
+        for idx, chunk in enumerate(chunks, start=1):
+            meta_bits = [f"chunk_id={chunk.chunk_id}", f"type={chunk.chunk_type}"]
+            if chunk.source:
+                meta_bits.append(f"source={chunk.source}")
+            if chunk.page is not None:
+                meta_bits.append(f"page={chunk.page}")
+            if chunk.path:
+                meta_bits.append(f"path={chunk.path}")
+            if chunk.tabular_schema is not None:
+                cols = ", ".join(chunk.tabular_schema.columns[:20])
+                meta_bits.append(
+                    f"duckdb_table={chunk.tabular_schema.table_name}({cols})"
+                )
+            if (
+                chunk.asset_metadata is not None
+                and chunk.asset_metadata.asset_key
+                and chunk.asset_metadata.asset_key.startswith("s3://")
+            ):
+                meta_bits.append(f"s3_asset_key={chunk.asset_metadata.asset_key}")
+
+            header = f"[{idx}] ({', '.join(meta_bits)})"
+            body = (chunk.content or chunk.embed_text or "").strip()
+            blocks.append(f"{header}\n{body}")
+        return "\n\n".join(blocks)
+
+    def _build_system_prompt(
+        self,
+        request: SingleStepRequest,
+        chunks: list[RetrievedChunk],
+    ) -> str:
+        sections: list[str] = [_GROUNDED_SYSTEM_DIRECTIVE]
+
+        if not chunks:
+            sections.append(_ZERO_CHUNK_HONESTY_ADDENDUM)
+
+        custom = (request.custom_instructions or "").strip()
+        if custom:
+            sections.append(f"### Custom Instructions\n{custom}")
+
+        memory_block = self._format_memory_section(request)
+        if memory_block:
+            sections.append(f"## Conversation Memory\n{memory_block}")
+
+        chunks_block = self._format_chunks_section(chunks)
+        if chunks_block:
+            sections.append(chunks_block)
+
+        return "\n\n".join(sections)
+
+    def _build_graph(self) -> Any:
+        router = self
+
+        async def retrieve_and_hydrate(
+            state: SingleStepState,
+            config: RunnableConfig | None = None,
+        ) -> dict[str, Any]:
+            writer = get_stream_writer()
+            req = state["request"]
+            configurable = (config or {}).get("configurable") or {}
+            scope: ToolRequestScope | None = configurable.get("scope")
+
+            chunks: list[RetrievedChunk] = list(req.chunks)
+            if not chunks and req.user_id is not None:
+                retrieval_start = time.perf_counter()
+                writer(
+                    RouterStreamEvent(
+                        event="step_started",
+                        route=PipelineRoute.SINGLE_STEP,
+                        data={"step": "retrieval"},
+                    )
+                )
+                try:
+                    chunks = await router._retrieve_and_hydrate(req)
+                    writer(
+                        RouterStreamEvent(
+                            event="step_completed",
+                            route=PipelineRoute.SINGLE_STEP,
+                            data={
+                                "step": "retrieval",
+                                "chunk_count": len(chunks),
+                                "latency_ms": (time.perf_counter() - retrieval_start)
+                                * 1000,
+                            },
+                        )
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Single-step retrieval failed (%s: %s); continuing with zero chunks.",
+                        type(exc).__name__,
+                        exc,
+                    )
+                    chunks = []
+                    writer(
+                        RouterStreamEvent(
+                            event="step_completed",
+                            route=PipelineRoute.SINGLE_STEP,
+                            data={
+                                "step": "retrieval",
+                                "chunk_count": 0,
+                                "error": type(exc).__name__,
+                                "latency_ms": (time.perf_counter() - retrieval_start)
+                                * 1000,
+                            },
+                        )
+                    )
+
+            if scope is not None:
+                scope.register_chunks(chunks)
+
+            system_prompt = router._build_system_prompt(req, chunks)
+            messages: list[dict[str, Any]] = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": req.query},
+            ]
+            return {
+                "chunks": chunks,
+                "messages": messages,
+                "pending_tool_calls": [],
+                "tool_calls_used": 0,
+                "tool_traces": [],
+                "answer_parts": [],
+            }
+
+        async def generate(
+            state: SingleStepState,
+            config: RunnableConfig | None = None,
+        ) -> dict[str, Any]:
+            writer = get_stream_writer()
+            req = state["request"]
+            configurable = (config or {}).get("configurable") or {}
+            mcp_client = configurable.get("mcp_client")
+            openai_tools: list[dict[str, Any]] = configurable.get("openai_tools") or []
+
+            messages = list(state.get("messages") or [])
+            answer_parts = list(state.get("answer_parts") or [])
+            tool_calls_used = int(state.get("tool_calls_used") or 0)
+            remaining_tools = req.max_tool_calls - tool_calls_used
+            active_tools = (
+                openai_tools
+                if (remaining_tools > 0 and mcp_client is not None and openai_tools)
+                else None
+            )
+
+            round_text: list[str] = []
+            accumulated_calls: dict[int, dict[str, str]] = {}
+
+            try:
+                stream = await router._create_stream(
+                    messages=messages,
+                    tools=active_tools,
+                )
+                async for chunk in stream:
+                    choices = getattr(chunk, "choices", None) or []
+                    if not choices:
+                        continue
+                    delta = getattr(choices[0], "delta", None)
+                    if delta is None:
+                        continue
+
+                    content_delta = getattr(delta, "content", None)
+                    if content_delta:
+                        round_text.append(content_delta)
+                        answer_parts.append(content_delta)
+                        writer(
+                            RouterStreamEvent(
+                                event="token",
+                                route=PipelineRoute.SINGLE_STEP,
+                                data={"delta": content_delta},
+                            )
+                        )
+
+                    tc_deltas = getattr(delta, "tool_calls", None) or []
+                    for tc_delta in tc_deltas:
+                        idx = getattr(tc_delta, "index", 0) or 0
+                        entry = accumulated_calls.setdefault(
+                            idx,
+                            {"id": "", "name": "", "arguments": ""},
+                        )
+                        if getattr(tc_delta, "id", None):
+                            entry["id"] = tc_delta.id
+                        fn = getattr(tc_delta, "function", None)
+                        if fn is not None:
+                            if getattr(fn, "name", None):
+                                entry["name"] += fn.name
+                            if getattr(fn, "arguments", None):
+                                entry["arguments"] += fn.arguments
+            except Exception as exc:
+                logger.error(
+                    "Single-step generation round failed (%s: %s).",
+                    type(exc).__name__,
+                    exc,
+                )
+                writer(
+                    RouterStreamEvent(
+                        event="error",
+                        route=PipelineRoute.SINGLE_STEP,
+                        data={"message": f"Generation error: {type(exc).__name__}"},
+                    )
+                )
+                return {
+                    "messages": messages,
+                    "answer_parts": answer_parts,
+                    "pending_tool_calls": [],
+                }
+
+            if not accumulated_calls or mcp_client is None or remaining_tools <= 0:
+                return {
+                    "messages": messages,
+                    "answer_parts": answer_parts,
+                    "pending_tool_calls": [],
+                }
+
+            ordered_calls = [
+                accumulated_calls[idx] for idx in sorted(accumulated_calls.keys())
+            ][:remaining_tools]
+
+            assistant_tool_calls_payload = [
+                {
+                    "id": tc["id"] or f"call_{tool_calls_used + pos}",
+                    "type": "function",
+                    "function": {
+                        "name": tc["name"],
+                        "arguments": tc["arguments"] or "{}",
+                    },
+                }
+                for pos, tc in enumerate(ordered_calls)
+            ]
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": "".join(round_text) or None,
+                    "tool_calls": assistant_tool_calls_payload,
+                }
+            )
+            return {
+                "messages": messages,
+                "answer_parts": answer_parts,
+                "pending_tool_calls": assistant_tool_calls_payload,
+            }
+
+        def route_after_generate(
+            state: SingleStepState,
+        ) -> Literal["execute_tools", "finalize"]:
+            if state.get("pending_tool_calls"):
+                return "execute_tools"
+            return "finalize"
+
+        async def execute_tools(
+            state: SingleStepState,
+            config: RunnableConfig | None = None,
+        ) -> dict[str, Any]:
+            writer = get_stream_writer()
+            configurable = (config or {}).get("configurable") or {}
+            mcp_client = configurable.get("mcp_client")
+
+            messages = list(state.get("messages") or [])
+            tool_traces = list(state.get("tool_traces") or [])
+            tool_calls_used = int(state.get("tool_calls_used") or 0)
+            pending = list(state.get("pending_tool_calls") or [])
+
+            for tc_payload in pending:
+                tool_calls_used += 1
+                tool_name = tc_payload["function"]["name"]
+                raw_args = tc_payload["function"]["arguments"]
+                try:
+                    parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+                    if not isinstance(parsed_args, dict):
+                        parsed_args = {}
+                except json.JSONDecodeError:
+                    parsed_args = {}
+
+                writer(
+                    RouterStreamEvent(
+                        event="step_started",
+                        route=PipelineRoute.SINGLE_STEP,
+                        data={
+                            "step": "tool_call",
+                            "tool_name": tool_name,
+                            "arguments": parsed_args,
+                        },
+                    )
+                )
+
+                tc_start = time.perf_counter()
+                try:
+                    call_res = await mcp_client.call_tool(tool_name, parsed_args)
+                    serialized = _serialize_tool_result(call_res)
+                    tc_latency = (time.perf_counter() - tc_start) * 1000
+                    tool_traces.append(
+                        ToolCallTrace(
+                            tool_name=tool_name,
+                            arguments=parsed_args,
+                            success=True,
+                            latency_ms=tc_latency,
+                        )
+                    )
+                    writer(
+                        RouterStreamEvent(
+                            event="step_completed",
+                            route=PipelineRoute.SINGLE_STEP,
+                            data={
+                                "step": "tool_call",
+                                "tool_name": tool_name,
+                                "success": True,
+                                "latency_ms": tc_latency,
+                            },
+                        )
+                    )
+                except Exception as exc:
+                    tc_latency = (time.perf_counter() - tc_start) * 1000
+                    err_msg = str(exc) or type(exc).__name__
+                    serialized = json.dumps({"error": err_msg})
+                    tool_traces.append(
+                        ToolCallTrace(
+                            tool_name=tool_name,
+                            arguments=parsed_args,
+                            success=False,
+                            latency_ms=tc_latency,
+                            error=err_msg,
+                        )
+                    )
+                    writer(
+                        RouterStreamEvent(
+                            event="step_completed",
+                            route=PipelineRoute.SINGLE_STEP,
+                            data={
+                                "step": "tool_call",
+                                "tool_name": tool_name,
+                                "success": False,
+                                "error": err_msg,
+                                "latency_ms": tc_latency,
+                            },
+                        )
+                    )
+
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc_payload["id"],
+                        "content": serialized,
+                    }
+                )
+
+            return {
+                "messages": messages,
+                "tool_traces": tool_traces,
+                "tool_calls_used": tool_calls_used,
+                "pending_tool_calls": [],
+            }
+
+        def finalize(state: SingleStepState) -> dict[str, Any]:
+            writer = get_stream_writer()
+            chunks = list(state.get("chunks") or [])
+            answer_parts = list(state.get("answer_parts") or [])
+            tool_traces = list(state.get("tool_traces") or [])
+            route_start = float(state.get("route_start") or time.perf_counter())
+
+            citations = _chunks_to_citations(chunks)
+            if citations:
+                writer(
+                    RouterStreamEvent(
+                        event="citations",
+                        route=PipelineRoute.SINGLE_STEP,
+                        data={
+                            "citations": [c.model_dump(mode="json") for c in citations]
+                        },
+                    )
+                )
+
+            final_answer = "".join(answer_parts).strip()
+            if not final_answer:
+                final_answer = _NO_EVIDENCE_FALLBACK_ANSWER
+                writer(
+                    RouterStreamEvent(
+                        event="token",
+                        route=PipelineRoute.SINGLE_STEP,
+                        data={"delta": final_answer},
+                    )
+                )
+
+            response = SingleStepResponse(
+                route=PipelineRoute.SINGLE_STEP,
+                model_answer=final_answer,
+                grounded=bool(chunks),
+                citations=citations,
+                tool_calls=tool_traces,
+                model_name=router.model_name,
+                latency_ms=(time.perf_counter() - route_start) * 1000,
+            )
+            writer(
+                RouterStreamEvent(
+                    event="done",
+                    route=PipelineRoute.SINGLE_STEP,
+                    data=response.model_dump(mode="json"),
+                )
+            )
+            return {"response": response}
+
+        graph = StateGraph(SingleStepState)
+        graph.add_node("retrieve_and_hydrate", retrieve_and_hydrate)
+        graph.add_node("generate", generate)
+        graph.add_node("execute_tools", execute_tools)
+        graph.add_node("finalize", finalize)
+
+        graph.add_edge(START, "retrieve_and_hydrate")
+        graph.add_edge("retrieve_and_hydrate", "generate")
+        graph.add_conditional_edges(
+            "generate",
+            route_after_generate,
+            {
+                "execute_tools": "execute_tools",
+                "finalize": "finalize",
+            },
+        )
+        graph.add_edge("execute_tools", "generate")
+        graph.add_edge("finalize", END)
+
+        return graph.compile()
+
+    async def stream(
+        self,
+        request: SingleStepRequest,
+    ) -> AsyncIterator[RouterStreamEvent]:
+        """Run the compiled Single-Step LangGraph and yield typed `RouterStreamEvent` events."""
+        route_start = time.perf_counter()
+        scope = ToolRequestScope(
+            user_id=request.user_id,
+            thread_id=request.thread_id,
+            document_ids=request.document_ids,
+        )
+        initial_state: SingleStepState = {
+            "request": request,
+            "route_start": route_start,
+        }
+
+        async with tool_request_scope(scope):
+            if request.max_tool_calls > 0:
+                async with Client(self._get_mcp_server()) as mcp_client:
+                    openai_tools: list[dict[str, Any]] = []
+                    raw_tools = await mcp_client.list_tools()
+                    for tool in raw_tools:
+                        if _SINGLE_STEP_TAG not in _extract_mcp_tags(tool):
+                            continue
+                        if (
+                            request.allowed_tool_names is not None
+                            and tool.name not in request.allowed_tool_names
+                        ):
+                            continue
+                        openai_tools.append(_mcp_tool_to_openai_schema(tool))
+
+                    async for event in self.graph.astream(
+                        initial_state,
+                        config={
+                            "configurable": {
+                                "scope": scope,
+                                "mcp_client": mcp_client,
+                                "openai_tools": openai_tools,
+                            }
+                        },
+                        stream_mode="custom",
+                    ):
+                        yield event
+            else:
+                async for event in self.graph.astream(
+                    initial_state,
+                    config={
+                        "configurable": {
+                            "scope": scope,
+                            "mcp_client": None,
+                            "openai_tools": [],
+                        }
+                    },
+                    stream_mode="custom",
+                ):
+                    yield event
+
+    async def run(self, request: SingleStepRequest) -> SingleStepResponse:
+        """Non-streaming convenience wrapper consuming `stream(request)` into `SingleStepResponse`."""
+        done_payload: dict[str, Any] | None = None
+        async for event in self.stream(request):
+            if event.event == "done":
+                done_payload = event.data
+
+        if done_payload is None:
+            return SingleStepResponse(
+                route=PipelineRoute.SINGLE_STEP,
+                model_answer=_NO_EVIDENCE_FALLBACK_ANSWER,
+                grounded=False,
+                model_name=self.model_name,
+                latency_ms=0.0,
+            )
+        return SingleStepResponse.model_validate(done_payload)
+
+
+__all__ = ["SingleStepState", "SingleStepRouter"]

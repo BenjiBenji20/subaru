@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from tenacity import wait_none
 
 import modules.router.personal_chat.snapshot as snapshot_mod
+from modules.model_memory.personal_chat.schema import MemoryTurnSummary
 from modules.router.personal_chat.query_router import QueryRouter
 from modules.router.personal_chat.schema import PipelineRoute, SnapshotRequest, SnapshotResponse
 from modules.router.personal_chat.snapshot import _BASE_INSTRUCTION, _FALLBACK_REPLY, SnapshotRouter
@@ -51,6 +52,7 @@ def mock_openai_client(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         chat=SimpleNamespace(completions=SimpleNamespace(create=create_mock))
     )
     monkeypatch.setattr(SnapshotRouter._chat.retry, "wait", wait_none())
+    monkeypatch.setattr(SnapshotRouter._chat_stream.retry, "wait", wait_none())
     return client
 
 
@@ -70,9 +72,11 @@ class TestSnapshotSchemas:
         assert SnapshotRequest(query="   \n\t ").query is None
         assert SnapshotRequest(query="  Hello!  ").query == "Hello!"
 
-    def test_prev_turn_summaries_rejects_more_than_two_items(self) -> None:
+    def test_prev_turn_summaries_allows_up_to_three_and_rejects_four(self) -> None:
+        valid = SnapshotRequest(query="hi", prev_turn_summaries=["t1", "t2", "t3"])
+        assert len(valid.prev_turn_summaries) == 3
         with pytest.raises(ValidationError):
-            SnapshotRequest(query="hi", prev_turn_summaries=["t1", "t2", "t3"])
+            SnapshotRequest(query="hi", prev_turn_summaries=["t1", "t2", "t3", "t4"])
 
 
 # ---------------------------------------------------------------------------
@@ -196,3 +200,50 @@ class TestSnapshotRouter:
         mock_openai_client.chat.completions.create.return_value = SimpleNamespace(choices=[])
         res_empty = await snapshot_router.snapshot(SnapshotRequest(query="Hello"))
         assert res_empty.model_answer == _FALLBACK_REPLY
+
+
+    async def test_three_recent_turns_and_custom_instructions_in_stream_snapshot(
+        self,
+        snapshot_router: SnapshotRouter,
+        mock_openai_client: SimpleNamespace,
+    ) -> None:
+        async def _fake_stream():
+            for piece in ["Hello ", "from ", "stream!"]:
+                yield SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content=piece))]
+                )
+
+        mock_openai_client.chat.completions.create.return_value = _fake_stream()
+        turns = [
+            MemoryTurnSummary(
+                turn_id=f"t-{i}",
+                turn_index=i,
+                summary=f"Turn {i} summary",
+                user_query=f"Q{i}",
+                assistant_answer=f"A{i}",
+            )
+            for i in (1, 2, 3)
+        ]
+
+        events = [
+            ev
+            async for ev in snapshot_router.stream_snapshot(
+                SnapshotRequest(
+                    query="Quick recap?",
+                    recent_turns=turns,
+                    custom_instructions="Keep answers under 1 sentence.",
+                )
+            )
+        ]
+
+        token_deltas = [ev.data["delta"] for ev in events if ev.event == "token"]
+        assert token_deltas == ["Hello ", "from ", "stream!"]
+        assert events[-1].event == "done"
+        assert events[-1].data["model_answer"] == "Hello from stream!"
+
+        sys_prompt = mock_openai_client.chat.completions.create.await_args.kwargs[
+            "messages"
+        ][0]["content"]
+        assert "Keep answers under 1 sentence." in sys_prompt
+        assert "Turn #1:" in sys_prompt
+        assert "Turn #3:" in sys_prompt

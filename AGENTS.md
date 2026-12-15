@@ -27,7 +27,7 @@ Load only the index or document relevant to the current task:
 | --- | --- | --- |
 | **N-Tier Architecture** (Modules & Access Layers) | `.agents/n_tier_architecture/README.md` | Navigation hub for module separation and 5-layer design architecture |
 | **Feature & Architecture Plans** | `.AGENTS.DEVELOPMENT.PLAN/README.md` | Active, pending, and archived implementation plans |
-| **Framework & Tool Skills** | `.agents/skills/<skill>/SKILL.md` | Technical runbooks: `fastapi`, `sqlalchemy`, `alembic-migrations`, `pydantic`, `redis`, `uv`, `async-concurrency`, `qdrant-llamaindex`, `llm-clients`, `fastmcp`, `storage-duckdb` |
+| **Framework & Tool Skills** | `.agents/skills/<skill>/SKILL.md` | Technical runbooks: `fastapi`, `sqlalchemy`, `alembic-migrations`, `pydantic`, `redis`, `uv`, `async-concurrency`, `qdrant-llamaindex`, `llm-clients`, `fastmcp`, `storage-duckdb`, `langgraph` |
 | **Async Unit & Integration Tests** | `.agents/quality-assurance/PYTEST_ASYNC_STANDARDS.md` | Pytest-asyncio conventions, mocking, and test structure |
 | **REST Client Specs** | `.agents/quality-assurance/REST_CLIENT_API_SPEC_STANDARDS.md` | `.http` API test specifications (`docs/api/`) |
 | **System & Pipeline Docs** | `docs/architecture/`, `docs/pipeline/` | Client lifecycles, `.env` recipes, and RAG pipeline flows |
