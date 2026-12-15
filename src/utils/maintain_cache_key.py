@@ -252,6 +252,63 @@ class MaintainCacheKeyUtils:
         except Exception as exc:
             logger.warning(f"Failed to cache memory hot state for {conversation_id}: {exc}")
 
+    async def get_memory_focus_topic(
+        self,
+        conversation_id: str | UUID,
+    ) -> dict | None:
+        """Read cached active focus Topic Brief from Redis; returns None on miss or error."""
+        key = self.get_memory_focus_topic_key(conversation_id)
+        try:
+            raw = await self.async_cache.get(key)
+            if raw is None:
+                return None
+            data = json.loads(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
+            return data if isinstance(data, dict) else None
+        except Exception as exc:
+            logger.warning(f"Failed to read memory focus topic for {conversation_id}: {exc}")
+            return None
+
+    async def get_memory_recent_turns(
+        self,
+        conversation_id: str | UUID,
+    ) -> list[dict] | None:
+        """Read cached recent active-branch turns from Redis; returns None on miss or error."""
+        key = self.get_memory_recent_turns_key(conversation_id)
+        try:
+            raw = await self.async_cache.get(key)
+            if raw is None:
+                return None
+            data = json.loads(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
+            if not isinstance(data, list):
+                return None
+            return [item for item in data if isinstance(item, dict)]
+        except Exception as exc:
+            logger.warning(f"Failed to read memory recent turns for {conversation_id}: {exc}")
+            return None
+
+    async def cache_memory_turn_details(
+        self,
+        conversation_id: str | UUID,
+        turns: list[dict],
+        ttl_sec: int = MEMORY_HOT_CACHE_TTL_SEC,
+    ) -> None:
+        """Batch-cache individual TurnDetail payloads in Redis with mandatory TTL."""
+        valid_turns = [t for t in turns if isinstance(t, dict) and t.get("turn_id")]
+        if not valid_turns:
+            return
+        try:
+            async with self.async_cache.pipeline(transaction=True) as pipe:
+                for turn in valid_turns:
+                    turn_key = self.get_memory_turn_key(conversation_id, turn["turn_id"])
+                    pipe.set(
+                        name=turn_key,
+                        value=json.dumps(turn, default=str),
+                        ex=ttl_sec,
+                    )
+                await pipe.execute()
+        except Exception as exc:
+            logger.warning(f"Failed to batch-cache memory turn details for {conversation_id}: {exc}")
+
 
     async def invalidate_conversation_memory_cache(
         self,

@@ -71,3 +71,53 @@ async def test_memory_lock_and_pipeline_caching() -> None:
         f"memory:focus:{conv_id}",
         f"memory:recent:{conv_id}",
     )
+
+
+@pytest.mark.asyncio
+async def test_memory_read_helpers_and_batch_turn_caching() -> None:
+    conv_id = uuid4()
+    t1 = str(uuid4())
+    t2 = str(uuid4())
+
+    pipe = MagicMock()
+    pipe.set = MagicMock()
+    pipe.execute = AsyncMock(return_value=[True, True])
+    pipe.__aenter__ = AsyncMock(return_value=pipe)
+    pipe.__aexit__ = AsyncMock(return_value=None)
+
+    redis_mock = MagicMock()
+    redis_mock.get = AsyncMock(
+        side_effect=[
+            json.dumps({"id": str(uuid4()), "title": "Memory"}),
+            None,
+            "{bad-json",
+            json.dumps([{"turn_id": t1, "summary": "S1"}]),
+            None,
+            json.dumps({"not": "a-list"}),
+        ]
+    )
+    redis_mock.pipeline = MagicMock(return_value=pipe)
+
+    utils = MaintainCacheKeyUtils(async_cache=redis_mock)
+
+    focus_hit = await utils.get_memory_focus_topic(conv_id)
+    assert focus_hit is not None and focus_hit["title"] == "Memory"
+    assert await utils.get_memory_focus_topic(conv_id) is None
+    assert await utils.get_memory_focus_topic(conv_id) is None
+
+    recent_hit = await utils.get_memory_recent_turns(conv_id)
+    assert recent_hit == [{"turn_id": t1, "summary": "S1"}]
+    assert await utils.get_memory_recent_turns(conv_id) is None
+    assert await utils.get_memory_recent_turns(conv_id) is None
+
+    await utils.cache_memory_turn_details(
+        conv_id,
+        [
+            {"turn_id": t1, "summary": "S1"},
+            {"turn_id": t2, "summary": "S2"},
+            {"summary": "missing-id-skipped"},
+        ],
+    )
+    assert pipe.set.call_count == 2
+    for call in pipe.set.call_args_list:
+        assert call.kwargs["ex"] == MEMORY_HOT_CACHE_TTL_SEC

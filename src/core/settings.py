@@ -248,13 +248,8 @@ class Settings(BaseSettings):
     QDRANT_PREFER_GRPC: bool = False
     QDRANT_COLLECTION_PREFIX: str = "subaru_prototype"
 
-    def user_collection_name(self, user_id: UUID | str) -> str:
-        """Derive a per-user Qdrant collection name from the owning user ID.
-
-        Each user gets their own physically isolated Qdrant collection:
-        ``{prefix}_user_{user_id}``. Chunks from one user can never reach
-        another user's collection.
-        """
+    def _normalize_qdrant_user_id(self, user_id: UUID | str) -> tuple[str, str]:
+        """Validate user_id and QDRANT_COLLECTION_PREFIX for per-user collection derivation."""
         if user_id is None:
             raise ValueError("user_id is required to derive a Qdrant collection name.")
 
@@ -273,7 +268,26 @@ class Settings(BaseSettings):
         if not prefix:
             raise ValueError("QDRANT_COLLECTION_PREFIX must not be empty.")
 
+        return prefix, normalized_id
+
+    def user_collection_name(self, user_id: UUID | str) -> str:
+        """Derive a per-user Qdrant collection name from the owning user ID.
+
+        Each user gets their own physically isolated Qdrant collection:
+        ``{prefix}_user_{user_id}``. Chunks from one user can never reach
+        another user's collection.
+        """
+        prefix, normalized_id = self._normalize_qdrant_user_id(user_id)
         return f"{prefix}_user_{normalized_id}"
+
+    def user_memory_collection_name(self, user_id: UUID | str) -> str:
+        """Derive a per-user Qdrant collection name for Personal Conversational Memory.
+
+        Physically isolated from both other users and document RAG collections:
+        ``{prefix}_memory_{user_id}``.
+        """
+        prefix, normalized_id = self._normalize_qdrant_user_id(user_id)
+        return f"{prefix}_memory_{normalized_id}"
     
     # Postgres - Supabase or cloud-based compatible
     DATABASE_URL: OptionalStr = None
