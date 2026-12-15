@@ -14,8 +14,9 @@ A production-oriented, **model-, infrastructure-, and environment-agnostic** mul
 
 1. **[System Architecture & Agnostic Design](#1-system-architecture--agnostic-design)**
 2. **[Ingestion Pipeline](#2-ingestion-pipeline)**
-3. **[Retrieval Pipeline](#3-retrieval-pipeline)**
-4. **[System Security](#4-system-security)**
+3. **[Query Complexity Router](#3-query-complexity-router)**
+4. **[Retrieval Pipeline](#4-retrieval-pipeline)**
+5. **[System Security](#5-system-security)**
 
 ---
 
@@ -84,24 +85,40 @@ Finally, the generated document chunks are passed to the configured **Text Embed
 
 ---
 
-## 3. Retrieval Pipeline
+## 3. Query Complexity Router
+
+<div align="center">
+    <img width="375" height="755" alt="image" src="https://github.com/user-attachments/assets/a32e92a0-256d-426f-905c-4e0bd6a3e687" />
+</div>
+
+Before invoking vector search or spawning agents, every incoming request passes through a lightweight routing layer that matches query complexity to the least expensive execution tier capable of answering reliably.
+
+* **Zero-Cost Fast-Path:** Everyday greetings and empty inputs are intercepted deterministically at zero model or retrieval cost, returning immediately without touching downstream search infrastructure.
+* **Four-Tier Execution Escalation:** Substantive requests are classified into four progressive tiers—direct conversational replies, single-pass grounded retrieval, multi-document tool synthesis, and autonomous agentic workflows—so simple questions stay fast while complex tasks unlock full tool orchestration.
+* **Zero Extra Model Footprint:** Classification reuses the primary language model through structured output contracts rather than hosting a separate local classifier, keeping deployment overhead lean while remaining context-aware for short conversational follow-ups.
+* **Asymmetric Safety & Resilient Fallback:** Misrouting carries unequal risk—sending a general question through retrieval is harmlessly filtered out downstream, whereas answering an internal policy question without evidence risks hallucination. Low-confidence direct replies and transient routing failures therefore escalate safely into grounded retrieval by default.
+
+### Read the Full Documentation
+- **[Query Complexity Router](docs/pipeline/query-router.md)**
+
+---
+
+## 4. Retrieval Pipeline
 
 <img width="2879" height="448" alt="Retrieval Pipeline" src="https://github.com/user-attachments/assets/65b2b83f-ec47-4788-83f5-47755a8710c2" />
 
-Retrieval is designed as a **precision-recall funnel**: route simple queries cheaply first, cast a broad hybrid net to avoid missing relevant evidence, then score, calibrate, and prune dynamically for grounded, token-efficient context.
+Once a query enters a grounded tier, retrieval operates as a **precision-recall funnel**: cast a broad hybrid net to avoid missing relevant evidence, then score, calibrate, and prune dynamically for grounded, token-efficient context.
 
-* **Complexity-Aware Routing:** Trivial greetings fast-path immediately at zero retrieval cost, while substantive queries are routed to the lightest capable tier (direct generation, single-step RAG, multi-step synthesis, or agentic workflows). Low-confidence predictions escalate asymmetrically toward RAG to favor grounding over hallucination.
 * **Hybrid Recall (Semantic + Lexical):** Queries are encoded concurrently into dense semantic vectors and sparse BM25 keyword vectors, then fused via server-side weighted Reciprocal Rank Fusion (RRF)—capturing both conceptual intent and exact identifiers without maintaining a separate keyword index.
 * **Model-Agnostic Score Calibration:** Different cross-encoder rerankers output incompatible score scales (bounded probabilities, compressed decimals, or unbounded logits). Two-anchor calibration projects any reranker onto a universal `0.0–1.0` scale so relevance cutoffs remain reliable when swapping models.
 * **Dynamic Pruning & Asset Hydration:** Instead of forcing a fixed top-K into prompts, layered cutoffs (minimum score floor, relative drop-off, and token budget) eliminate noise early and fall back safely to RRF on transient reranker failures. Surviving chunks are deterministically hydrated with presigned visual links and structured tabular schemas. Evaluation results show Dynamic pruning successfully decouples context size from a hardcoded top_k, keeping prompts lean while filtering out off-topic noise before generation.
 
 ### Read the Full Documentation
 - **[Retrieval Pipeline](docs/pipeline/retrieval-pipeline.md)**
-- **[Query Complexity Router](docs/pipeline/query-router.md)**
 
 ---
 
-## 4. System Security
+## 5. System Security
 
 Security follows a **defense-in-depth** architecture engineered to keep authenticated request latency near zero while maintaining strict session, credential, and multi-tenant isolation.
 
