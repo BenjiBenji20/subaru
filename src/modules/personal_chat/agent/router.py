@@ -17,6 +17,7 @@ from modules.personal_chat.agent.schema import (
     CancelRunResponse,
     ChatTurnResponse,
     RegenerateMessageRequest,
+    ResumeRunRequest,
     SendChatMessageRequest,
 )
 
@@ -153,6 +154,50 @@ async def reattach_run_stream(
         media_type="text/event-stream",
         headers={**_SSE_HEADERS, "X-Agent-Run-Id": str(run_id)},
     )
+
+
+@router.post(
+    "/runs/{run_id}/resume",
+    summary="Resume a failed or checkpoint-paused agent run from its exact LangGraph checkpoint",
+    status_code=status.HTTP_200_OK,
+    response_model=ChatTurnResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=20, window_sec=60))],
+)
+async def resume_agent_run(
+    run_id: UUID,
+    payload: ResumeRunRequest,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    orchestrator: ChatOrchestratorService = Depends(get_chat_orchestrator_service),
+):
+    handle, resumed_run_id, _user_msg_id, _assistant_msg_id = (
+        await orchestrator.start_resume_run(
+            owner_user_id=user_id,
+            run_id=run_id,
+            payload=payload,
+        )
+    )
+
+    if payload.stream:
+        async def _event_gen():
+            async for buffered in handle.subscribe(after_seq=0):
+                yield buffered.to_sse()
+
+        return StreamingResponse(
+            _event_gen(),
+            media_type="text/event-stream",
+            headers={**_SSE_HEADERS, "X-Agent-Run-Id": str(resumed_run_id)},
+        )
+
+    result = await orchestrator.run_manager.await_completion(
+        run_id=resumed_run_id,
+        owner_user_id=user_id,
+    )
+    if result is None:
+        raise InternalServerException(
+            message="Resumed agent run failed before completing.",
+            error_code="CHAT_TURN_FAILED",
+        )
+    return result
 
 
 @router.post(

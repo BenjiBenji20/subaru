@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import Depends
 from loguru import logger
 
+from clients.langgraph_checkpointer import get_langgraph_checkpointer
 from clients.postgres_client import postgres_session
 from core.settings import settings
 from exceptions.app_exception import ConflictException, NotFoundException
@@ -41,6 +42,7 @@ from modules.personal_chat.agent.schema import (
     CancelRunResponse,
     ChatTurnResponse,
     RegenerateMessageRequest,
+    ResumeRunRequest,
     SendChatMessageRequest,
 )
 from modules.personal_chat.chat.model import (
@@ -128,12 +130,14 @@ def _map_step_type(raw_step: str) -> StepType:
         return StepType.TOOL_CALL
     if "doc" in lowered:
         return StepType.DOCUMENT_EDIT
-    if "validat" in lowered:
+    if "validat" in lowered or "verif" in lowered:
         return StepType.VALIDATION
     return StepType.SUBAGENT
 
 
 def _run_to_response(run: AgentRun) -> AgentRunResponse:
+    cp = getattr(run, "checkpoint_state", None)
+    cp_dict = cp if isinstance(cp, dict) else {}
     return AgentRunResponse(
         id=run.id,
         conversation_id=run.conversation_id,
@@ -150,6 +154,12 @@ def _run_to_response(run: AgentRun) -> AgentRunResponse:
         estimated_cost_usd=quantize_cost(Decimal(str(run.estimated_cost_usd or 0))),
         latency_ms=run.latency_ms,
         error_message=run.error_message,
+        resumable=bool(cp_dict.get("resumable")),
+        pause_reason=(
+            str(cp_dict["pause_reason"])
+            if cp_dict.get("pause_reason") is not None
+            else None
+        ),
         started_at=run.started_at,
         completed_at=run.completed_at,
         created_at=run.created_at,
@@ -175,8 +185,11 @@ def _step_to_response(step: AgentStep) -> AgentStepResponse:
 
 
 def get_query_router() -> QueryRouter:
-    """DI provider for the compiled QueryRouter orchestrator."""
-    return QueryRouter(memory_service=get_personal_memory_service())
+    """DI provider for the compiled QueryRouter orchestrator backed by durable checkpointing."""
+    return QueryRouter(
+        memory_service=get_personal_memory_service(),
+        checkpointer=get_langgraph_checkpointer(),
+    )
 
 
 def get_agent_run_manager() -> AgentRunManager:
@@ -386,6 +399,7 @@ class ChatOrchestratorService:
             query=payload.content,
             user_id=owner_user_id,
             thread_id=str(conversation_id),
+            graph_thread_id=str(run_id),
             has_pending_hil=has_pending_hil,
             custom_instructions=effective_ctx.custom_instructions,
             document_ids=effective_ctx.pinned_document_ids or None,
@@ -523,6 +537,7 @@ class ChatOrchestratorService:
             query=user_query,
             user_id=owner_user_id,
             thread_id=str(conversation_id),
+            graph_thread_id=str(run_id),
             has_pending_hil=False,
             custom_instructions=effective_ctx.custom_instructions,
             document_ids=effective_ctx.pinned_document_ids or None,
@@ -549,6 +564,168 @@ class ChatOrchestratorService:
                 dispatch_req=dispatch_req,
                 prompt_tokens_est=prompt_tokens_est,
                 increment_turn_count=False,
+            ),
+        )
+        return handle, run_id, user_msg_id, assistant_msg_id
+
+    async def start_resume_run(
+        self,
+        *,
+        owner_user_id: UUID,
+        run_id: UUID,
+        payload: ResumeRunRequest,
+    ) -> tuple[RunHandle, UUID, UUID, UUID]:
+        """Resume a failed or soft-checkpoint-paused run from its exact LangGraph checkpoint."""
+        existing_handle = self.run_manager.get_handle(
+            run_id=run_id,
+            owner_user_id=owner_user_id,
+        )
+        if existing_handle is not None and not existing_handle.finished:
+            raise ConflictException(
+                message="Agent run is already actively executing.",
+                error_code="AGENT_RUN_ALREADY_RUNNING",
+            )
+
+        session_factory = self._require_session_factory()
+        async with session_factory() as db:
+            chat_repo = ChatRepository(db=db)
+            agent_repo = AgentRunRepository(db=db)
+            chat_svc = ChatService(
+                repo=chat_repo,
+                memory_service=self.memory_service,
+                s3_service=None,
+            )
+
+            run = await agent_repo.get_run_by_id(
+                owner_user_id=owner_user_id,
+                run_id=run_id,
+            )
+            if run is None:
+                raise NotFoundException(
+                    message="Agent run not found.",
+                    error_code="AGENT_RUN_NOT_FOUND",
+                )
+            if run.status == RunStatus.RUNNING:
+                raise ConflictException(
+                    message="Agent run is currently running.",
+                    error_code="AGENT_RUN_ALREADY_RUNNING",
+                )
+
+            cp = run.checkpoint_state if isinstance(run.checkpoint_state, dict) else {}
+            if not cp.get("resumable") or not cp.get("langgraph_thread_id"):
+                raise ConflictException(
+                    message="This agent run does not have a resumable LangGraph checkpoint.",
+                    error_code="RUN_NOT_RESUMABLE",
+                )
+            pause_reason = str(cp.get("pause_reason") or "error")
+            if pause_reason == "hil":
+                raise ConflictException(
+                    message="This run is awaiting Human-in-the-Loop approval; use the HIL decision endpoint.",
+                    error_code="RUN_WAITING_HIL",
+                )
+
+            route_raw = cp.get("route") or run.route
+            resume_route = (
+                route_raw
+                if isinstance(route_raw, PipelineRoute)
+                else PipelineRoute(str(route_raw))
+            )
+            if resume_route not in (PipelineRoute.MULTI_STEP, PipelineRoute.AGENTIC):
+                raise ConflictException(
+                    message=f"Route '{resume_route.value}' does not support checkpoint resume.",
+                    error_code="RUN_NOT_RESUMABLE",
+                )
+
+            conversation_id = run.conversation_id
+            user_msg_id = run.trigger_message_id
+            assistant_msg_id = run.response_message_id
+            if assistant_msg_id is None:
+                raise ConflictException(
+                    message="Agent run has no target assistant message to resume.",
+                    error_code="RUN_NOT_RESUMABLE",
+                )
+
+            trigger_msg = await agent_repo.get_message_by_id(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+                message_id=user_msg_id,
+            )
+            user_query = trigger_msg.content if trigger_msg is not None else ""
+            turn_index = trigger_msg.turn_index if trigger_msg is not None else 1
+            prompt_tokens_est = (
+                trigger_msg.token_count
+                if (trigger_msg is not None and trigger_msg.token_count)
+                else count_tokens(user_query)
+            )
+
+            # Re-verify LIVE RBAC tools & fresh effective context on resume!
+            effective_ctx = await chat_svc.resolve_effective_context(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+            )
+            resolved_tools, allowed_tool_names, hil_tools = (
+                await self._resolve_user_mcp_tools(
+                    db=db,
+                    owner_user_id=owner_user_id,
+                )
+            )
+            model_name = effective_ctx.effective_model or run.model_name
+            langgraph_thread_id = str(cp["langgraph_thread_id"])
+
+            try:
+                await agent_repo.update_run(
+                    run_id=run_id,
+                    updates={
+                        "status": RunStatus.RUNNING,
+                        "error_message": None,
+                        "completed_at": None,
+                    },
+                )
+                await agent_repo.update_message(
+                    message_id=assistant_msg_id,
+                    updates={"status": MessageStatus.STREAMING},
+                )
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+        resume_cmd: dict[str, Any] | None = None
+        if pause_reason == "soft_checkpoint":
+            resume_cmd = {"user_guidance": payload.user_guidance}
+
+        dispatch_req = RouterDispatchRequest(
+            query=payload.user_guidance or user_query,
+            user_id=owner_user_id,
+            thread_id=str(conversation_id),
+            graph_thread_id=langgraph_thread_id,
+            resume_from_checkpoint=(resume_cmd is None),
+            resume_command=resume_cmd,
+            custom_instructions=effective_ctx.custom_instructions,
+            document_ids=effective_ctx.pinned_document_ids or None,
+            allowed_tool_names=allowed_tool_names,
+            resolved_tools=resolved_tools,
+            approval_required_tools=hil_tools,
+            checkpoint_state=cp,
+        )
+
+        handle = self.run_manager.start_run(
+            run_id=run_id,
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+            worker_factory=lambda h: self._execute_detached_run(
+                handle=h,
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+                run_id=run_id,
+                user_message_id=user_msg_id,
+                assistant_message_id=assistant_msg_id,
+                turn_index=turn_index,
+                model_name=model_name,
+                dispatch_req=dispatch_req,
+                prompt_tokens_est=prompt_tokens_est,
+                increment_turn_count=False,
+                resume_route=resume_route,
             ),
         )
         return handle, run_id, user_msg_id, assistant_msg_id
@@ -659,9 +836,10 @@ class ChatOrchestratorService:
         dispatch_req: RouterDispatchRequest,
         prompt_tokens_est: int,
         increment_turn_count: bool = True,
+        resume_route: PipelineRoute | None = None,
     ) -> ChatTurnResponse | None:
         start_ts = time.perf_counter()
-        selected_route = PipelineRoute.SINGLE_STEP
+        selected_route = resume_route or PipelineRoute.SINGLE_STEP
         router_reason: str | None = None
         answer_tokens: list[str] = []
         raw_citations: list[dict[str, Any]] = []
@@ -671,17 +849,26 @@ class ChatOrchestratorService:
 
         await handle.publish(
             event="run_started",
-            route=None,
+            route=resume_route.value if resume_route is not None else None,
             data={
                 "run_id": str(run_id),
                 "conversation_id": str(conversation_id),
                 "user_message_id": str(user_message_id),
                 "assistant_message_id": str(assistant_message_id),
+                "resumed": resume_route is not None,
             },
         )
 
         try:
-            async for router_event in self.query_router.stream(dispatch_req):
+            event_stream = (
+                self.query_router.stream_resume(
+                    route=resume_route,
+                    request=dispatch_req,
+                )
+                if resume_route is not None
+                else self.query_router.stream(dispatch_req)
+            )
+            async for router_event in event_stream:
                 ev_name = router_event.event
                 ev_route = router_event.route
                 ev_data = dict(router_event.data or {})
@@ -731,14 +918,28 @@ class ChatOrchestratorService:
                 pending_hil_payload is not None
                 or done_payload.get("status") == "waiting_hil"
             )
+            is_paused_checkpoint = done_payload.get("status") == "paused_checkpoint"
+            is_paused = is_waiting_hil or is_paused_checkpoint
+
             final_run_status = (
-                RunStatus.WAITING_HIL if is_waiting_hil else RunStatus.COMPLETED
+                RunStatus.WAITING_HIL if is_paused else RunStatus.COMPLETED
             )
             final_conv_status = (
                 ConversationStatus.WAITING_HIL
                 if is_waiting_hil
                 else ConversationStatus.ACTIVE
             )
+
+            persisted_checkpoint: dict[str, Any] | None = None
+            if is_paused:
+                raw_cp = pending_hil_payload or done_payload.get("pending_hil") or {}
+                persisted_checkpoint = {
+                    **(raw_cp if isinstance(raw_cp, dict) else {}),
+                    "langgraph_thread_id": dispatch_req.graph_thread_id or str(run_id),
+                    "route": selected_route.value,
+                    "resumable": True,
+                    "pause_reason": "hil" if is_waiting_hil else "soft_checkpoint",
+                }
 
             # Post-stream finalization in a fresh short-lived DB transaction
             session_factory = self._require_session_factory()
@@ -772,8 +973,7 @@ class ChatOrchestratorService:
                         "status": final_run_status,
                         "router_reason": router_reason,
                         "plan_json": done_payload.get("plan"),
-                        "checkpoint_state": pending_hil_payload
-                        or done_payload.get("pending_hil"),
+                        "checkpoint_state": persisted_checkpoint,
                         "model_name": final_model,
                         "prompt_tokens": prompt_tokens_est,
                         "completion_tokens": completion_tokens_est,
@@ -795,8 +995,8 @@ class ChatOrchestratorService:
                 )
                 await db.commit()
 
-            # Background Topic Bucket memory write (isolated task, non-blocking)
-            if not is_waiting_hil:
+            # Background Topic Bucket memory write (NEVER on waiting_hil or paused_checkpoint)
+            if not is_paused:
                 self._schedule_background_memory_write(
                     owner_user_id=owner_user_id,
                     conversation_id=conversation_id,
@@ -888,6 +1088,21 @@ class ChatOrchestratorService:
                 exc,
             )
             partial_answer = "".join(answer_tokens).strip()
+            resumable_on_error = selected_route in (
+                PipelineRoute.MULTI_STEP,
+                PipelineRoute.AGENTIC,
+            )
+            error_checkpoint: dict[str, Any] | None = (
+                {
+                    "langgraph_thread_id": dispatch_req.graph_thread_id or str(run_id),
+                    "route": selected_route.value,
+                    "resumable": True,
+                    "pause_reason": "error",
+                    "failed_error": f"{type(exc).__name__}: {exc}"[:500],
+                }
+                if resumable_on_error
+                else None
+            )
             await self._finalize_terminated_run(
                 run_id=run_id,
                 assistant_message_id=assistant_message_id,
@@ -896,11 +1111,18 @@ class ChatOrchestratorService:
                 run_status=RunStatus.FAILED,
                 error_message=f"{type(exc).__name__}: {exc}"[:1000],
                 start_ts=start_ts,
+                route=selected_route,
+                checkpoint_state=error_checkpoint,
             )
             await handle.publish(
                 event="error",
                 route=selected_route.value,
-                data={"code": "RUN_FAILED", "message": f"Chat execution failed: {type(exc).__name__}"},
+                data={
+                    "code": "RUN_FAILED",
+                    "message": f"Chat execution failed: {type(exc).__name__}",
+                    "run_id": str(run_id),
+                    "resumable": resumable_on_error,
+                },
             )
             await handle.mark_finished(None)
             return None
@@ -915,8 +1137,10 @@ class ChatOrchestratorService:
         run_status: RunStatus,
         error_message: str,
         start_ts: float,
+        route: PipelineRoute | None = None,
+        checkpoint_state: dict[str, Any] | None = None,
     ) -> None:
-        """Short-lived cleanup transaction marking cancelled/failed and releasing doc locks."""
+        """Short-lived cleanup transaction marking cancelled/failed, saving resumable checkpoint & releasing locks."""
         try:
             session_factory = self._require_session_factory()
             async with session_factory() as db:
@@ -928,14 +1152,19 @@ class ChatOrchestratorService:
                         "status": msg_status,
                     },
                 )
+                run_updates: dict[str, Any] = {
+                    "status": run_status,
+                    "error_message": error_message,
+                    "latency_ms": int((time.perf_counter() - start_ts) * 1000),
+                    "completed_at": datetime.now(timezone.utc),
+                }
+                if route is not None:
+                    run_updates["route"] = route
+                if checkpoint_state is not None:
+                    run_updates["checkpoint_state"] = checkpoint_state
                 await repo.update_run(
                     run_id=run_id,
-                    updates={
-                        "status": run_status,
-                        "error_message": error_message,
-                        "latency_ms": int((time.perf_counter() - start_ts) * 1000),
-                        "completed_at": datetime.now(timezone.utc),
-                    },
+                    updates=run_updates,
                 )
                 await repo.release_document_locks_for_run(run_id=run_id)
                 await db.commit()

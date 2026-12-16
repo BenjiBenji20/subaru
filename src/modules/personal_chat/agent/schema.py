@@ -44,6 +44,28 @@ class RegenerateMessageRequest(BaseSchema):
     max_steps: int = Field(default=6, ge=1, le=10)
 
 
+class ResumeRunRequest(BaseSchema):
+    """Request payload to resume a checkpointed run from the exact node where it failed or paused."""
+
+    user_guidance: str | None = Field(
+        default=None,
+        max_length=4000,
+        description="Optional guidance supplied when resuming from a soft checkpoint or error.",
+    )
+    stream: bool = Field(
+        default=True,
+        description="True for live SSE `text/event-stream`; False to await completion and return JSON.",
+    )
+
+    @field_validator("user_guidance")
+    @classmethod
+    def clean_guidance(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
 class AgentStepResponse(BaseSchema):
     """Serialized audit trace for one discrete RAG, tool, subagent, or doc step."""
 
@@ -80,6 +102,14 @@ class AgentRunResponse(BaseSchema):
     estimated_cost_usd: Decimal = Field(default=Decimal("0.000000"))
     latency_ms: int | None = None
     error_message: str | None = None
+    resumable: bool = Field(
+        default=False,
+        description="True when a durable LangGraph checkpoint exists so this run can be resumed.",
+    )
+    pause_reason: str | None = Field(
+        default=None,
+        description="Optional reason for resumable pause ('error' | 'soft_checkpoint' | 'hil').",
+    )
     started_at: datetime
     completed_at: datetime | None = None
     created_at: datetime
@@ -127,6 +157,7 @@ class CancelRunResponse(BaseSchema):
 __all__ = [
     "SendChatMessageRequest",
     "RegenerateMessageRequest",
+    "ResumeRunRequest",
     "AgentStepResponse",
     "AgentRunResponse",
     "AgentRunListResponse",

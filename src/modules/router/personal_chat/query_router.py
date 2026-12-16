@@ -574,6 +574,81 @@ class QueryRouter:
         ):
             yield event
 
+    async def stream(
+        self,
+        request: RouterDispatchRequest,
+        *,
+        memory_service: ConversationMemoryPort | None = None,
+    ) -> AsyncIterator[RouterStreamEvent]:
+        """Alias for ``stream_route`` consumed by ChatOrchestratorService."""
+        async for event in self.stream_route(request, memory_service=memory_service):
+            yield event
+
+    async def stream_resume(
+        self,
+        *,
+        route: PipelineRoute,
+        request: RouterDispatchRequest,
+    ) -> AsyncIterator[RouterStreamEvent]:
+        """Resume a checkpointed ``multi_step`` or ``agentic`` run directly without re-classifying."""
+        yield RouterStreamEvent(
+            event="route_selected",
+            route=route,
+            data={
+                "route": route.value,
+                "confidence": 1.0,
+                "reason": "checkpoint_resume",
+                "needs_clarification": False,
+                "fallback_used": False,
+                "latency_ms": 0.0,
+            },
+        )
+        if route == PipelineRoute.MULTI_STEP:
+            ms_req = MultiStepRequest(
+                query=request.query,
+                user_id=request.user_id,
+                thread_id=request.thread_id,
+                graph_thread_id=request.graph_thread_id,
+                resume_from_checkpoint=request.resume_from_checkpoint,
+                resume_command=request.resume_command,
+                chunks=request.chunks,
+                memory_context=request.memory_context,
+                custom_instructions=request.custom_instructions,
+                document_ids=request.document_ids,
+                allowed_tool_names=request.allowed_tool_names,
+                resolved_tools=request.resolved_tools,
+                max_steps=request.max_steps,
+                per_step_timeout_sec=request.per_step_timeout_sec,
+            )
+            async for event in self._get_multi_step_router().stream(ms_req):
+                yield event
+            return
+
+        if route == PipelineRoute.AGENTIC:
+            ag_req = AgenticRequest(
+                query=request.query,
+                user_id=request.user_id,
+                thread_id=request.thread_id,
+                graph_thread_id=request.graph_thread_id,
+                resume_from_checkpoint=request.resume_from_checkpoint,
+                resume_command=request.resume_command,
+                chunks=request.chunks,
+                memory_context=request.memory_context,
+                custom_instructions=request.custom_instructions,
+                document_ids=request.document_ids,
+                allowed_tool_names=request.allowed_tool_names,
+                resolved_tools=request.resolved_tools,
+                approval_required_tools=request.approval_required_tools,
+                checkpoint_state=request.checkpoint_state,
+                hil_decision=request.hil_decision,
+                per_step_timeout_sec=request.per_step_timeout_sec,
+            )
+            async for event in self._get_agentic_router().stream(ag_req):
+                yield event
+            return
+
+        raise ValueError(f"Route '{route.value}' does not support checkpoint resume.")
+
     async def route(
         self,
         request: RouterDispatchRequest,
