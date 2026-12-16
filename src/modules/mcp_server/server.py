@@ -1,10 +1,10 @@
 from fastmcp import FastMCP
 
 from core.settings import settings
-from modules.mcp_server.document_retrieval.tool import document_retrieval_mcp
-from modules.mcp_server.duckdb_sql.tool import duckdb_sql_mcp
-from modules.mcp_server.image_vision.tool import image_vision_mcp
-from modules.mcp_server.turn_memory.tool import turn_memory_mcp
+from modules.mcp_server.resources.document_retrieval.tool import document_retrieval_mcp
+from modules.mcp_server.resources.duckdb_sql.tool import duckdb_sql_mcp
+from modules.mcp_server.resources.image_vision.tool import image_vision_mcp
+from modules.mcp_server.resources.turn_memory.tool import turn_memory_mcp
 
 
 def create_mcp_server(name: str | None = None) -> FastMCP:

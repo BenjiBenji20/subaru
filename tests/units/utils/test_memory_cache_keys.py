@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from modules.mcp_server.turn_memory.repository import _turn_redis_key
+from modules.mcp_server.resources.turn_memory.repository import _turn_redis_key
 from utils.maintain_cache_key import (
     MEMORY_HOT_CACHE_TTL_SEC,
     MEMORY_WRITE_LOCK_TTL_SEC,

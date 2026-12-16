@@ -58,9 +58,9 @@ from modules.system.rbac import rbac_model  # noqa: F401
 from modules.system.session import session_model  # noqa: F401
 
 # import routers & MCP server
-from modules.mcp_server.registry.repository import MCPRegistryRepository
-from modules.mcp_server.registry.router import router as mcp_registry_router
-from modules.mcp_server.registry.service import MCPRegistryService
+from modules.mcp_server.resources.registry.repository import MCPRegistryRepository
+from modules.mcp_server.resources.registry.router import router as mcp_registry_router
+from modules.mcp_server.resources.registry.service import MCPRegistryService
 from modules.mcp_server.server import mcp_http_app
 from modules.personal_chat.chat.router import router as personal_chat_router
 from modules.personal_chat.folders.router import router as personal_chat_folders_router

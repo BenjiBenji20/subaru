@@ -8,7 +8,7 @@ from fastmcp.dependencies import Depends, Shared
 
 import modules.mcp_server.dependencies as deps
 from modules.mcp_server.context import tool_request_scope
-from modules.mcp_server.duckdb_sql import DuckDBSQLGuardrail
+from modules.mcp_server.resources.duckdb_sql import DuckDBSQLGuardrail
 from modules.mcp_server.schema import ToolRequestScope
 from modules.mcp_server.server import create_mcp_server, mcp_http_app, rag_mcp
 

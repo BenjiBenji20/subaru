@@ -25,15 +25,15 @@ from modules.mcp_server.model import (
     MCPToolRisk,
     MCPTransport,
 )
-from modules.mcp_server.registry.router import router as mcp_registry_router
-from modules.mcp_server.registry.schema import (
+from modules.mcp_server.resources.registry.router import router as mcp_registry_router
+from modules.mcp_server.resources.registry.schema import (
     CreateMCPConnectionRequest,
     CreateMCPServerRequest,
     UpdateMCPToolRequest,
     UpsertUserToolPolicyRequest,
     UserMCPConnectionResponse,
 )
-from modules.mcp_server.registry.service import (
+from modules.mcp_server.resources.registry.service import (
     BUILTIN_RAG_MCP_SLUG,
     MCPRegistryService,
 )
