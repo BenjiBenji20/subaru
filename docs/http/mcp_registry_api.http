@@ -1,0 +1,198 @@
+# ==============================================================================
+# MCP ADMIN REGISTRY, TOOL GOVERNANCE & USER CONNECTIONS API
+# ==============================================================================
+# Admin Prefix: /api/private/admin/mcp/... (Requires MCP_* RBAC permissions)
+# User Prefix:  /api/private/mcp/...       (Requires MCP_SERVER_READ / MCP_CONNECTION_*)
+# Security:     SSRF-guarded endpoints, Fernet-encrypted credentials (zero secrets
+#               ever returned in API responses), destructive tools cannot auto-approve.
+# ==============================================================================
+
+###
+# 0. Login (Public Access - Capture Access Token)
+# @name login
+POST {{host}}/api/public/auth/login
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+
+{
+  "username": "superadmin1",
+  "plain_password": "Admin@123456"
+}
+
+@accessToken = {{login.response.body.$.authTokenPayload.accessToken}}
+
+
+# ==============================================================================
+# ADMIN MCP REGISTRY & TOOL GOVERNANCE
+# ==============================================================================
+
+###
+# 1. Admin: Register External MCP Server (Private - MCP_SERVER_CREATE)
+# Validates endpoint URL against SSRF guard (blocks private IPs, localhost, metadata IPs).
+# `serverType`: internal | self_hosted | provider
+# `transport`:  in_process | http_sse | streamable_http
+# `authType`:   none | api_key | bearer | oauth2
+# Expected: HTTP 201 Created.
+# @name registerServer
+POST {{host}}/api/private/admin/mcp/servers
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "slug": "jira-cloud-mcp",
+  "name": "Jira Cloud MCP",
+  "description": "Issue lookup, sprint tracking, and ticket updates in Jira Cloud.",
+  "serverType": "provider",
+  "transport": "streamable_http",
+  "endpointUrl": "https://mcp.jira.example.com/mcp",
+  "authType": "bearer",
+  "isActive": true
+}
+
+@serverId = {{registerServer.response.body.$.server.id}}
+
+
+###
+# 2. Admin: List All Registered MCP Servers (Private - MCP_SERVER_READ)
+# Includes the auto-seeded built-in `internal-rag` server plus any admin-registered servers.
+# Expected: HTTP 200 OK.
+# @name listAdminServers
+GET {{host}}/api/private/admin/mcp/servers
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+@internalServerId = {{listAdminServers.response.body.$.servers.0.id}}
+
+
+###
+# 3. Admin: Update MCP Server Configuration (Private - MCP_SERVER_UPDATE)
+# Toggle `isActive`, update description/authType/requiredPermissionId, or change endpointUrl.
+# Expected: HTTP 200 OK.
+PATCH {{host}}/api/private/admin/mcp/servers/{{serverId}}
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "description": "Jira Cloud MCP server for engineering & operations teams.",
+  "isActive": true
+}
+
+
+###
+# 4. Admin: Sync Live Tool Schemas & Re-Index Qdrant Catalog (Private - MCP_SERVER_UPDATE)
+# Syncs tool schemas into `mcp.mcp_tools` and updates the shared Qdrant `mcp_tools_catalog` collection.
+# Expected: HTTP 200 OK.
+# @name syncTools
+POST {{host}}/api/private/admin/mcp/servers/{{internalServerId}}/sync-tools
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+@sampleToolId = {{syncTools.response.body.$.tools.0.id}}
+
+
+###
+# 5. Admin: Configure Tool Risk Tier, HIL Default & RBAC Gate (Private - MCP_TOOL_UPDATE)
+# `riskLevel`: read_only | write | destructive
+# `defaultApprovalMode`: auto_approve | require_hil (destructive tools forbid auto_approve -> 400).
+# Expected: HTTP 200 OK.
+PATCH {{host}}/api/private/admin/mcp/tools/{{sampleToolId}}
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "riskLevel": "read_only",
+  "defaultApprovalMode": "auto_approve",
+  "isEnabledGlobally": true
+}
+
+
+# ==============================================================================
+# USER MCP CATALOG, ENCRYPTED CONNECTIONS & PER-TOOL POLICIES
+# ==============================================================================
+
+###
+# 6. User: Get Authorized MCP Catalog (Private - MCP_SERVER_READ + MCP_TOOL_READ)
+# Returns ONLY active servers & globally enabled tools passing the user's live RBAC permissions.
+# Expected: HTTP 200 OK (zero secrets returned).
+GET {{host}}/api/private/mcp/catalog
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 7. User: Connect Personal Credentials to an MCP Server (Private - MCP_CONNECTION_CREATE)
+# Encrypts `apiKey` / `bearerToken` / `oauthTokens` using Fernet (`MCP_CREDENTIAL_ENCRYPTION_KEY`)
+# before storing as BYTEA. Never returns plaintext secrets in any response.
+# Expected: HTTP 201 Created.
+# @name createConnection
+POST {{host}}/api/private/mcp/connections
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "serverId": "{{serverId}}",
+  "bearerToken": "replace-with-personal-bearer-token",
+  "externalAccountLabel": "work-jira@company.local"
+}
+
+@connectionId = {{createConnection.response.body.$.connection.id}}
+
+
+###
+# 8. User: List My MCP Connections (Private - MCP_CONNECTION_READ)
+# Expected: HTTP 200 OK (zero credential fields exposed).
+GET {{host}}/api/private/mcp/connections
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 9. User: Rotate Credentials or Toggle Connection Status (Private - MCP_CONNECTION_UPDATE)
+# Expected: HTTP 200 OK.
+PATCH {{host}}/api/private/mcp/connections/{{connectionId}}
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "isEnabled": true,
+  "bearerToken": "replace-with-rotated-bearer-token"
+}
+
+
+###
+# 10. User: Upsert Per-Tool Policy & HIL Preference (Private - MCP_CONNECTION_UPDATE)
+# Allows disabling specific tools or upgrading approvalMode to `require_hil`.
+# Cannot downgrade destructive tools to `auto_approve` (returns 400).
+# Expected: HTTP 200 OK.
+PUT {{host}}/api/private/mcp/connections/{{connectionId}}/policies/{{sampleToolId}}
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "isEnabled": true,
+  "approvalMode": "require_hil"
+}
+
+
+###
+# 11. User: Disconnect & Delete MCP Connection (Private - MCP_CONNECTION_DELETE)
+# Deletes encrypted credentials and cascades per-tool policies.
+# Expected: HTTP 200 OK.
+DELETE {{host}}/api/private/mcp/connections/{{connectionId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 12. Admin: Delete Registered MCP Server (Private - MCP_SERVER_DELETE)
+# Cascades tools/connections and deletes server vectors from Qdrant `mcp_tools_catalog`.
+# Expected: HTTP 200 OK.
+DELETE {{host}}/api/private/admin/mcp/servers/{{serverId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}

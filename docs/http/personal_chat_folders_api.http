@@ -1,0 +1,117 @@
+# ==============================================================================
+# PERSONAL CHAT: FOLDERS & PINNED RAG DOCUMENTS API
+# ==============================================================================
+# Prefix: /api/private/chat/folders
+# Auth:   HTTP-Only access_token cookie OR Authorization: Bearer {{accessToken}}
+# DTOs:   camelCase JSON via BaseSchema
+# ==============================================================================
+
+###
+# 0. Login (Public Access - Capture Access Token & Set Cookies)
+# Authenticates seeded Super Admin and captures the JWT access token for downstream requests.
+# @name login
+POST {{host}}/api/public/auth/login
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+
+{
+  "username": "superadmin1",
+  "plain_password": "Admin@123456"
+}
+
+@accessToken = {{login.response.body.$.authTokenPayload.accessToken}}
+@sampleDocumentId = 018f3a21-9876-7cb1-a012-3456789abcde
+
+
+###
+# 1. Create Personal Chat Folder (Private - Authenticated User)
+# Creates a folder with standing custom instructions and optional default model override.
+# Expected: HTTP 201 Created (returns `folder` + empty `pinnedDocuments`).
+# @name createFolder
+POST {{host}}/api/private/chat/folders
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "name": "Q4 Finance Reviews",
+  "description": "Quarterly revenue reports, travel policies, and budget memos.",
+  "customInstructions": "Always format financial figures in USD with two decimals and cite exact source sections.",
+  "defaultModel": "gpt-4o-mini"
+}
+
+@folderId = {{createFolder.response.body.$.folder.id}}
+
+
+###
+# 2. List Personal Chat Folders (Private - Authenticated User)
+# Returns folders owned by the authenticated user. Supports `include_archived`, `limit`, `offset`.
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/folders?include_archived=false&limit=50&offset=0
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 3. Get Folder Detail & Pinned Documents (Private - Owner Only)
+# Fetches folder metadata and all RAG documents pinned to this folder.
+# Expected: HTTP 200 OK (404 Not Found for nonexistent or cross-tenant folder).
+GET {{host}}/api/private/chat/folders/{{folderId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 4. Update Personal Chat Folder (Private - Owner Only)
+# Partially updates folder name, description, customInstructions, defaultModel, or isArchived.
+# Expected: HTTP 200 OK (409 Conflict if renaming to an existing folder name owned by user).
+PATCH {{host}}/api/private/chat/folders/{{folderId}}
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "description": "Updated Q4 financial reviews and board decks.",
+  "isArchived": false
+}
+
+
+###
+# 5. Pin Owned RAG Document to Folder (Private - Owner Only)
+# Pins an `ingestion.documents` row owned by the authenticated user into this folder's retrieval scope.
+# Expected: HTTP 201 Created (404 if document not owned by user; 409 if already pinned).
+POST {{host}}/api/private/chat/folders/{{folderId}}/documents
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "documentId": "{{sampleDocumentId}}"
+}
+
+
+###
+# 6. List Pinned Documents in Folder (Private - Owner Only)
+# Returns all RAG documents currently pinned to the specified folder.
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/folders/{{folderId}}/documents
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 7. Unpin Document from Folder (Private - Owner Only)
+# Removes the document pin from the folder (does NOT delete the underlying RAG document).
+# Expected: HTTP 200 OK.
+DELETE {{host}}/api/private/chat/folders/{{folderId}}/documents/{{sampleDocumentId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 8. Delete Personal Chat Folder (Private - Owner Only)
+# Deletes the folder (conversations inside have folder_id set to NULL).
+# Expected: HTTP 200 OK.
+DELETE {{host}}/api/private/chat/folders/{{folderId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}

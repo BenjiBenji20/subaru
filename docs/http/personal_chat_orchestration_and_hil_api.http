@@ -1,0 +1,201 @@
+# ==============================================================================
+# PERSONAL CHAT: ORCHESTRATION, DETACHED SSE STREAMING, RESUME & HIL API
+# ==============================================================================
+# Prefix: /api/private/chat
+# Auth:   HTTP-Only access_token cookie OR Authorization: Bearer {{accessToken}}
+# Notes:
+#   - Every turn runs inside a detached background AgentRunManager task so
+#     disconnecting HTTP or sending requests in other chats never interrupts it.
+#   - Set `"stream": false` for synchronous JSON testing in REST Client;
+#     set `"stream": true` for live `text/event-stream` (SSE) with `X-Agent-Run-Id`.
+# ==============================================================================
+
+###
+# 0. Login (Public Access - Capture Access Token)
+# @name login
+POST {{host}}/api/public/auth/login
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+
+{
+  "username": "superadmin1",
+  "plain_password": "Admin@123456"
+}
+
+@accessToken = {{login.response.body.$.authTokenPayload.accessToken}}
+
+
+###
+# 1. Create a Conversation for Chat Testing (Private)
+# @name createConv
+POST {{host}}/api/private/chat/conversations
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "title": "Orchestration & HIL Test Thread"
+}
+
+@conversationId = {{createConv.response.body.$.conversation.id}}
+
+
+###
+# 2. Send Chat Message — Non-Streaming JSON Mode (Private - Owner Only)
+# Awaits detached background worker completion and returns full ChatTurnResponse JSON
+# (including `run` audit, exact 6dp Decimal `estimatedCostUsd`, `answer`, and `citations`).
+# Expected: HTTP 200 OK.
+# @name sendMessageJson
+POST {{host}}/api/private/chat/conversations/{{conversationId}}/messages
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "content": "Compare our 2022 and 2024 remote work policies and summarize key changes.",
+  "stream": false
+}
+
+@runId = {{sendMessageJson.response.body.$.run.id}}
+@assistantMessageId = {{sendMessageJson.response.body.$.assistantMessageId}}
+
+
+###
+# 3. Send Chat Message — Live SSE Streaming Mode (Private - Owner Only)
+# Returns `text/event-stream` (`run_started`, `route_selected`, `step_started`, `step_completed`,
+# `token`, `citations`, `document_updated`, `hil_required`, `done`, `error`) + `X-Agent-Run-Id` header.
+# Disconnecting does NOT cancel the background worker.
+# Expected: HTTP 200 OK (text/event-stream).
+POST {{host}}/api/private/chat/conversations/{{conversationId}}/messages
+Content-Type: application/json
+Accept: text/event-stream
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "content": "Research our travel policy and draft a markdown summary guide.",
+  "stream": true
+}
+
+
+###
+# 4. Regenerate Assistant Message as Sibling Branch (Private - Owner Only)
+# Creates a new sibling assistant reply under the original user prompt via detached background run.
+# Expected: HTTP 200 OK (JSON when stream=false, SSE when stream=true).
+POST {{host}}/api/private/chat/conversations/{{conversationId}}/messages/{{assistantMessageId}}/regenerate
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "stream": false
+}
+
+
+###
+# 5. Re-Attach to Active or Recently Finished Run SSE Stream (Private - Owner Only)
+# Replays missed events after `after_seq` from memory / Redis Streams and tails live events.
+# Expected: HTTP 200 OK (text/event-stream).
+GET {{host}}/api/private/chat/runs/{{runId}}/stream?after_seq=0
+Accept: text/event-stream
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 6. Resume Failed or Soft-Checkpoint-Paused Run (Private - Owner Only)
+# Re-verifies live RBAC tools and resumes the exact LangGraph Postgres checkpoint node
+# without re-running completed steps.
+# Expected: HTTP 200 OK (409 RUN_NOT_RESUMABLE if already completed or not checkpointed).
+POST {{host}}/api/private/chat/runs/{{runId}}/resume
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "userGuidance": "The external service is back online, please continue from where you stopped.",
+  "stream": false
+}
+
+
+###
+# 7. Explicitly Cancel an In-Flight Background Run (Private - Owner Only)
+# Cancels the detached asyncio task, marks run/message `cancelled`, and releases document locks.
+# Expected: HTTP 200 OK.
+POST {{host}}/api/private/chat/runs/{{runId}}/cancel
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 8. List Keyset-Paginated Runs for Conversation (Private - Owner Only)
+# Backed by composite B-tree `ix_agent_runs_conv_created_id_desc`. Includes `resumable` & `pauseReason`.
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/conversations/{{conversationId}}/runs?limit=20
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 9. List Discrete Execution Steps for a Run (Private - Owner Only)
+# Returns sanitized audit trace of RAG, tool calls, subagent tasks, document edits, and verification steps.
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/runs/{{runId}}/steps
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 10. List Pending HIL Approvals Inbox (Private - Authenticated User)
+# Sweeps expired approvals and returns active non-expired pending HIL checkpoints.
+# Optional filter: `?conversation_id={{conversationId}}&limit=50`.
+# Expected: HTTP 200 OK.
+# @name listPendingHil
+GET {{host}}/api/private/chat/hil/pending?limit=50
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+@approvalId = {{listPendingHil.response.body.$.approvals.0.id}}
+
+
+###
+# 11. Inspect Single HIL Approval Detail (Private - Owner Only)
+# Returns `actionSummary`, sanitized `proposedPayload`, `toolName`, and `expiresAt`.
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/hil/{{approvalId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 12. Decide HIL Approval — Approve & Deterministically Resume (Private - Owner Only)
+# Atomically claims the pending approval (409 on double-click or expiry), re-verifies live RBAC
+# (403 if revoked while paused), and resumes the exact LangGraph thread via Command(resume=...).
+# Expected: HTTP 200 OK (JSON when stream=false, SSE when stream=true).
+POST {{host}}/api/private/chat/hil/{{approvalId}}/decide
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "decision": "approved",
+  "userFeedback": "Verified recipient and summary, proceed.",
+  "stream": false
+}
+
+
+###
+# 13. Decide HIL Approval — Reject & Clean Up (Private - Owner Only)
+# Atomically marks approval `rejected`, releases document locks, and resumes LangGraph with
+# approved=False so the agent transparently reports cancellation without executing the tool.
+# Expected: HTTP 200 OK.
+POST {{host}}/api/private/chat/hil/{{approvalId}}/decide
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "decision": "rejected",
+  "userFeedback": "Do not send external email yet.",
+  "stream": false
+}

@@ -1,0 +1,159 @@
+# ==============================================================================
+# PERSONAL CHAT: CO-AUTHORED WORKSPACE DOCUMENTS, REVISIONS & EXPORT API
+# ==============================================================================
+# Prefix: /api/private/chat/documents
+# Auth:   HTTP-Only access_token cookie OR Authorization: Bearer {{accessToken}}
+# Notes:  Immutable revisions (SHA-256 deduplicated), stateless .md/.docx/.pdf
+#         export, and publish-to-RAG ingestion pipeline bridge.
+# ==============================================================================
+
+###
+# 0. Login (Public Access - Capture Access Token)
+# @name login
+POST {{host}}/api/public/auth/login
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+
+{
+  "username": "superadmin1",
+  "plain_password": "Admin@123456"
+}
+
+@accessToken = {{login.response.body.$.authTokenPayload.accessToken}}
+
+
+###
+# 1. Create Workspace Document with Initial v1 Revision (Private)
+# Creates a co-authored document (`docType`: document|spreadsheet_spec|code|report,
+# `contentFormat`: markdown|plain_text|json|csv).
+# Expected: HTTP 201 Created.
+# @name createWorkspaceDoc
+POST {{host}}/api/private/chat/documents
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "title": "Q4 Remote Work Policy Draft",
+  "docType": "document",
+  "contentFormat": "markdown",
+  "initialContent": "# Q4 Remote Work Policy\n\n## Core Guidelines\n- Up to 3 remote days per week.\n- Core collaboration hours: 10:00–15:00 local time.\n",
+  "changeSummary": "Initial v1 draft"
+}
+
+@workspaceDocId = {{createWorkspaceDoc.response.body.$.document.id}}
+
+
+###
+# 2. List Workspace Documents (Private - Authenticated User)
+# Supports optional query filters: `folder_id`, `conversation_id`, `status` (draft|finalized|archived).
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/documents?limit=50&offset=0
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 3. Get Workspace Document & Current Revision (Private - Owner Only)
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/documents/{{workspaceDocId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 4. Update Workspace Document Metadata (Private - Owner Only)
+# Updates title, folderId, or status. Returns 409 Conflict if actively locked by an agent run.
+# Expected: HTTP 200 OK.
+PATCH {{host}}/api/private/chat/documents/{{workspaceDocId}}
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "title": "Q4 Hybrid & Remote Work Policy"
+}
+
+
+###
+# 5. Append New Immutable Revision v(N+1) (Private - Owner Only)
+# SHA-256 deduplicated: identical content returns existing revision without incrementing version.
+# Returns 409 Conflict if locked by an active agent run.
+# Expected: HTTP 201 Created.
+POST {{host}}/api/private/chat/documents/{{workspaceDocId}}/revisions
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "contentText": "# Q4 Hybrid & Remote Work Policy\n\n## Core Guidelines\n- Up to 3 remote days per week.\n- Core collaboration hours: 10:00–15:00 local time.\n- Home office stipend: $500/year.\n",
+  "changeSummary": "Added home office stipend bullet"
+}
+
+
+###
+# 6. List Immutable Revisions (Private - Owner Only)
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/documents/{{workspaceDocId}}/revisions?limit=50&offset=0
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 7. Get Specific Revision by Version Number (Private - Owner Only)
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/documents/{{workspaceDocId}}/revisions/1
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 8. Compute Unified Diff Between Two Versions (Private - Owner Only)
+# Query params: `from` and `to` version numbers.
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/documents/{{workspaceDocId}}/diff?from=1&to=2
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 9. Immutable Rollback to Prior Version (Private - Owner Only)
+# Restores `targetVersion` by appending a new immutable revision v(N+1) preserving full history.
+# Expected: HTTP 201 Created.
+POST {{host}}/api/private/chat/documents/{{workspaceDocId}}/rollback
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "targetVersion": 1,
+  "changeSummary": "Rollback to v1 pending budget approval"
+}
+
+
+###
+# 10. Export Workspace Document On-Demand (.md | .docx | .pdf) (Private - Owner Only)
+# Stateless conversion in memory (zero S3 pollution). Change `format=md`, `docx`, or `pdf`.
+# Optional `&version=1` exports a specific historical revision.
+# Expected: HTTP 200 OK (attachment download with Content-Disposition).
+GET {{host}}/api/private/chat/documents/{{workspaceDocId}}/export?format=pdf
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 11. Publish Workspace Document to User RAG Pipeline (Private - Owner Only)
+# Uploads current markdown to S3, creates an `ingestion.documents` record owned by the user,
+# triggers background RAG ingestion into the user's Qdrant collection, and marks status `finalized`.
+# Expected: HTTP 202 Accepted.
+POST {{host}}/api/private/chat/documents/{{workspaceDocId}}/publish-to-rag
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 12. Delete Workspace Document & Revisions (Private - Owner Only)
+# Expected: HTTP 200 OK.
+DELETE {{host}}/api/private/chat/documents/{{workspaceDocId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}

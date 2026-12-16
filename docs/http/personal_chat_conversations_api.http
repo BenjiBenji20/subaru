@@ -1,0 +1,168 @@
+# ==============================================================================
+# PERSONAL CHAT: CONVERSATIONS, KEYSET PAGINATION, BRANCHING & FORK API
+# ==============================================================================
+# Prefix: /api/private/chat/conversations
+# Auth:   HTTP-Only access_token cookie OR Authorization: Bearer {{accessToken}}
+# Notes:  Uses cursor-based (keyset) pagination backed by composite B-tree indexes.
+# ==============================================================================
+
+###
+# 0. Login (Public Access - Capture Access Token)
+# @name login
+POST {{host}}/api/public/auth/login
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+
+{
+  "username": "superadmin1",
+  "plain_password": "Admin@123456"
+}
+
+@accessToken = {{login.response.body.$.authTokenPayload.accessToken}}
+@sampleDocumentId = 018f3a21-9876-7cb1-a012-3456789abcde
+@sampleMessageId = 018f3a21-9876-7cb1-a012-3456789ab001
+
+
+###
+# 1. Create Conversation (Private - Authenticated User)
+# Starts a new personal chat thread with optional folderId, customInstructions, and modelOverride.
+# Expected: HTTP 201 Created.
+# @name createConversation
+POST {{host}}/api/private/chat/conversations
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "title": "2024 Remote Work Policy Review",
+  "customInstructions": "Keep responses concise and use bullet points.",
+  "modelOverride": "gpt-4o-mini"
+}
+
+@conversationId = {{createConversation.response.body.$.conversation.id}}
+
+
+###
+# 2. List Conversations — Page 1 (Keyset Cursor Pagination) (Private)
+# Uses composite B-tree `ix_chat_conv_owner_activity_id_desc (owner_user_id, last_message_at DESC, id DESC)`.
+# Optional query params: `folder_id`, `status` (active|archived|waiting_hil), `limit` (1-100), `cursor`.
+# Expected: HTTP 200 OK (returns `conversations`, `nextCursor`, `hasMore`).
+# @name listConversations
+GET {{host}}/api/private/chat/conversations?limit=20&status=active
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+@nextConvCursor = {{listConversations.response.body.$.nextCursor}}
+
+
+###
+# 3. List Conversations — Next Page via Cursor (Private)
+# Pass `nextCursor` from the previous response to fetch the next keyset page in O(log N).
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/conversations?limit=20&cursor={{nextConvCursor}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 4. Get Conversation Detail (Private - Owner Only)
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/conversations/{{conversationId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 5. Update Conversation Metadata (Private - Owner Only)
+# Partially updates title, folderId, customInstructions, modelOverride, or status.
+# Expected: HTTP 200 OK.
+PATCH {{host}}/api/private/chat/conversations/{{conversationId}}
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "title": "2024 Remote Work & Travel Policy Review",
+  "status": "active"
+}
+
+
+###
+# 6. List Active-Branch Messages — Keyset Paginated (Private - Owner Only)
+# Bounded `WITH RECURSIVE` walk over active branch stopping at `limit + 1`, with sibling counts & citations.
+# Pass `before_cursor` (from `nextCursor`) to load older messages in the thread.
+# Expected: HTTP 200 OK.
+# @name listMessages
+GET {{host}}/api/private/chat/conversations/{{conversationId}}/messages?limit=30&hydrate_images=true
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 7. Switch Active Message Branch (Private - Owner Only)
+# Switches `active_leaf_message_id` to the selected sibling's newest leaf and syncs PersonalMemoryService.
+# Expected: HTTP 200 OK.
+POST {{host}}/api/private/chat/conversations/{{conversationId}}/branches/switch
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "targetMessageId": "{{sampleMessageId}}"
+}
+
+
+###
+# 8. Copy-on-Fork Conversation (Private - Owner Only)
+# Creates an independent child conversation copying messages up to `sourceMessageId` and forking memory.
+# Expected: HTTP 201 Created.
+# @name forkConversation
+POST {{host}}/api/private/chat/conversations/{{conversationId}}/fork
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "sourceMessageId": "{{sampleMessageId}}",
+  "title": "Forked Policy Exploration",
+  "copyPinnedDocuments": true
+}
+
+
+###
+# 9. Pin RAG Document to Conversation (Private - Owner Only)
+# Restricts retrieval for this conversation to the union of Folder + Conversation pinned docs.
+# Expected: HTTP 201 Created.
+POST {{host}}/api/private/chat/conversations/{{conversationId}}/documents
+Content-Type: application/json
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+{
+  "documentId": "{{sampleDocumentId}}"
+}
+
+
+###
+# 10. List Conversation Pinned Documents (Private - Owner Only)
+# Expected: HTTP 200 OK.
+GET {{host}}/api/private/chat/conversations/{{conversationId}}/documents
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 11. Unpin RAG Document from Conversation (Private - Owner Only)
+# Expected: HTTP 200 OK.
+DELETE {{host}}/api/private/chat/conversations/{{conversationId}}/documents/{{sampleDocumentId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
+
+
+###
+# 12. Delete Conversation (Private - Owner Only)
+# Cascades messages, runs, steps, HIL approvals, and cleans up conversation memory.
+# Expected: HTTP 200 OK.
+DELETE {{host}}/api/private/chat/conversations/{{conversationId}}
+X-Header: {{secret_header_value}}
+Authorization: Bearer {{accessToken}}
