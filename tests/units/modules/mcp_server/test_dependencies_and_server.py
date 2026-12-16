@@ -10,7 +10,7 @@ import modules.mcp_server.dependencies as deps
 from modules.mcp_server.context import tool_request_scope
 from modules.mcp_server.resources.duckdb_sql import DuckDBSQLGuardrail
 from modules.mcp_server.schema import ToolRequestScope
-from modules.mcp_server.server import create_mcp_server, mcp_http_app, rag_mcp
+from modules.mcp_server.server import create_mcp_server, mcp_http_app, mcp
 
 
 class TestDependencies:
@@ -85,7 +85,7 @@ class TestDependencies:
 
 class TestFastMCPServerAndDI:
     def test_root_server_and_http_app_exist(self) -> None:
-        assert isinstance(rag_mcp, FastMCP)
+        assert isinstance(mcp, FastMCP)
         assert mcp_http_app is not None
         assert hasattr(mcp_http_app, "lifespan")
 

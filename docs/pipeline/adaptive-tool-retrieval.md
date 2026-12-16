@@ -57,7 +57,7 @@ flowchart TD
   Inputs: {comma-separated top-level input_schema property names}
   ```
   Including parameter *names* (without boilerplate field descriptions) preserves helpful lexical anchors for terse third-party MCP tools while keeping each tool mapped cleanly to one hybrid vector (`dense` cosine + FastEmbed `bm25` `Modifier.IDF`).
-- **Idempotent Sync & Hash Diffing:** `MCPRegistryService` automatically calls `ToolCatalogIndexer` during startup `seed_internal_rag_mcp()`, `sync_server_tools()`, `update_tool()`, and `delete_server()`. Each point stores a SHA-256 `content_hash` + `risk_level` + `is_enabled_globally`, skipping unchanged tools on startup. When `ENABLE_QDRANT=False` or Qdrant is unreachable, indexing degrades safely without rolling back PostgreSQL commits.
+- **Idempotent Sync & Hash Diffing:** `MCPRegistryService` automatically calls `ToolCatalogIndexer` during startup `seed_internal_mcp()`, `sync_server_tools()`, `update_tool()`, and `delete_server()`. Each point stores a SHA-256 `content_hash` + `risk_level` + `is_enabled_globally`, skipping unchanged tools on startup. When `ENABLE_QDRANT=False` or Qdrant is unreachable, indexing degrades safely without rolling back PostgreSQL commits.
 
 ---
 

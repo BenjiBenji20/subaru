@@ -194,7 +194,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     repo=MCPRegistryRepository(db=session),
                     rbac_service=None,  # type: ignore[arg-type]
                 )
-                seeded_mcp = await mcp_registry_service.seed_internal_rag_mcp()
+                seeded_mcp = await mcp_registry_service.seed_internal_mcp()
                 logger.info(
                     f"Built-in MCP server seed on startup completed: slug={seeded_mcp.slug}"
                 )

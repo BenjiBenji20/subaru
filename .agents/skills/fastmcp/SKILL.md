@@ -10,7 +10,7 @@ description: >-
 
 ## 1. Server Setup & FastAPI Mounting (`server.py`)
 
-- Create the server via `create_mcp_server()` (`FastMCP`), compose tool-domain sub-servers with `rag_mcp.mount(<domain>_mcp)` (`duckdb_sql_mcp`, `document_retrieval_mcp`, `turn_memory_mcp`, `image_vision_mcp`), and expose `mcp_http_app = rag_mcp.http_app(path="/")`.
+- Create the server via `create_mcp_server()` (`FastMCP`), compose tool-domain sub-servers with `mcp.mount(<domain>_mcp)` (`duckdb_sql_mcp`, `document_retrieval_mcp`, `turn_memory_mcp`, `image_vision_mcp`), and expose `mcp_http_app = mcp.http_app(path="/")`.
 - Mount in `src/main.py` via `app.mount("/mcp", mcp_http_app)` and wrap `yield` inside `async with mcp_http_app.lifespan(app):` so MCP startup/shutdown runs cleanly with FastAPI.
 
 ---

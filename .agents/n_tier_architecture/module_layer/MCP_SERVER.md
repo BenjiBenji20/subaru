@@ -5,7 +5,7 @@ Expose safe, user-scoped, guardrailed tools (`server.py`, `context.py`, `depende
 
 ## Internal Flow (`<tool_domain>/`)
 `tool.py (Tool Entry) -> guardrail.py (Validation) -> service.py / repository.py -> schema.py (Compact LLM Output)`
-- Isolate each tool domain into its own package (`image_vision/`, `duckdb_sql/`, `document_retrieval/`, `turn_memory/`) mounted onto `rag_mcp` in `server.py`.
+- Isolate each tool domain into its own package (`image_vision/`, `duckdb_sql/`, `document_retrieval/`, `turn_memory/`) mounted onto `mcp` in `server.py`.
 - Keep one dedicated guardrail per domain (`guardrail.py`) rather than coupling tools by route tier.
 
 ## Rules & Conventions

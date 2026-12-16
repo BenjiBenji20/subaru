@@ -182,7 +182,7 @@ def build_authorized_catalog(
             ToolCatalogItem(
                 tool_id=tid,
                 server_id=None,
-                server_slug="builtin-rag-mcp",
+                server_slug="builtin-mcp",
                 server_name="Built-in RAG & Memory Tools",
                 tool_name=tname,
                 display_name=getattr(raw, "title", None),

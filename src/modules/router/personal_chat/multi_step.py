@@ -224,9 +224,9 @@ class MultiStepRouter:
 
     def _get_mcp_server(self) -> Any:
         if self._mcp_server is None:
-            from modules.mcp_server.server import rag_mcp
+            from modules.mcp_server.server import mcp
 
-            self._mcp_server = rag_mcp
+            self._mcp_server = mcp
         return self._mcp_server
 
     def _get_tool_retriever(self) -> AdaptiveToolRetriever:

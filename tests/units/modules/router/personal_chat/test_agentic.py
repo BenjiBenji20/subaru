@@ -6,7 +6,7 @@ from uuid import uuid4
 from langgraph.checkpoint.memory import InMemorySaver
 import pytest
 
-from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.server import mcp
 from modules.mcp_server.tool_retrieval.retriever import AdaptiveToolRetriever
 from modules.mcp_server.tool_retrieval.schema import ToolCatalogItem
 from modules.router.personal_chat.agentic import (
@@ -85,7 +85,7 @@ async def test_agentic_clarification_stops_early_without_running_labourers() -> 
 
     router = AgenticRouter(
         client=client,
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
         tool_retriever=_offline_tool_retriever(),
         checkpointer=InMemorySaver(),
         retry_policy=None,
@@ -246,7 +246,7 @@ async def test_agentic_supervisor_send_parallel_labourers_replan_and_verify() ->
     router = AgenticRouter(
         client=supervisor_client,
         worker_client=worker_client,
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
         tool_retriever=_offline_tool_retriever(),
         checkpointer=InMemorySaver(),
         retry_policy=None,
@@ -394,7 +394,7 @@ async def test_agentic_native_hil_interrupt_and_resume_preserves_parallel_branch
         router = AgenticRouter(
             client=sup_client,
             worker_client=w_client,
-            mcp_server=rag_mcp,
+            mcp_server=mcp,
             tool_retriever=_offline_tool_retriever(),
             checkpointer=InMemorySaver(),
             retry_policy=None,
@@ -527,7 +527,7 @@ async def test_agentic_supervisor_stagnation_warns_and_blocks_repetitive_dispatc
     router = AgenticRouter(
         client=sup_client,
         worker_client=worker_client,
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
         tool_retriever=_offline_tool_retriever(),
         checkpointer=InMemorySaver(),
         retry_policy=None,

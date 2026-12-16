@@ -34,7 +34,7 @@ from modules.mcp_server.resources.registry.schema import (
     UserMCPConnectionResponse,
 )
 from modules.mcp_server.resources.registry.service import (
-    BUILTIN_RAG_MCP_SLUG,
+    BUILTIN_MCP_SLUG,
     MCPRegistryService,
 )
 from shares.rbac_enums import RoleName, SystemPermission
@@ -324,7 +324,7 @@ def test_ssrf_allows_public_and_explicitly_allowlisted_hosts() -> None:
 
 
 # =====================================================================
-# 4. Admin Governance & Built-In `rag_mcp` Seeding
+# 4. Admin Governance & Built-In `mcp` Seeding
 # =====================================================================
 
 
@@ -371,10 +371,10 @@ async def test_register_server_blocks_ssrf_and_duplicate_slug() -> None:
 
 
 @pytest.mark.asyncio
-async def test_seed_internal_rag_mcp_syncs_builtin_tools() -> None:
+async def test_seed_internal_mcp_syncs_builtin_tools() -> None:
     repo = _make_mock_repo()
     builtin_server = _make_server(
-        slug=BUILTIN_RAG_MCP_SLUG,
+        slug=BUILTIN_MCP_SLUG,
         name="Built-in RAG & Memory Tools",
         server_type=MCPServerType.INTERNAL,
         transport=MCPTransport.IN_PROCESS,
@@ -390,8 +390,8 @@ async def test_seed_internal_rag_mcp_syncs_builtin_tools() -> None:
         cipher=MCPCredentialCipher(encryption_key=""),
     )
 
-    seeded = await service.seed_internal_rag_mcp()
-    assert seeded.slug == BUILTIN_RAG_MCP_SLUG
+    seeded = await service.seed_internal_mcp()
+    assert seeded.slug == BUILTIN_MCP_SLUG
     repo.create_server.assert_awaited_once()
     repo.upsert_synced_tools.assert_awaited_once()
     repo.db.commit.assert_awaited_once()
@@ -605,7 +605,7 @@ async def test_resolve_user_tools_enforces_live_rbac_revocation_and_hil_floor() 
     perm_jira = _make_perm("CUSTOM:JIRA:EXECUTE")
 
     builtin_srv = _make_server(
-        slug=BUILTIN_RAG_MCP_SLUG,
+        slug=BUILTIN_MCP_SLUG,
         name="Built-in RAG",
         server_type=MCPServerType.INTERNAL,
         transport=MCPTransport.IN_PROCESS,
@@ -735,7 +735,7 @@ async def test_resolve_user_tools_isolates_corrupted_server_credentials() -> Non
     cipher = MCPCredentialCipher(encryption_key=Fernet.generate_key().decode("utf-8"))
 
     builtin_srv = _make_server(
-        slug=BUILTIN_RAG_MCP_SLUG,
+        slug=BUILTIN_MCP_SLUG,
         name="Built-in RAG",
         server_type=MCPServerType.INTERNAL,
         transport=MCPTransport.IN_PROCESS,

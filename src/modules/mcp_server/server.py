@@ -15,11 +15,11 @@ def create_mcp_server(name: str | None = None) -> FastMCP:
     return FastMCP(name=name or f"{settings.APP_NAME}-mcp")
 
 
-rag_mcp: FastMCP = create_mcp_server()
-rag_mcp.mount(duckdb_sql_mcp)
-rag_mcp.mount(document_retrieval_mcp)
-rag_mcp.mount(turn_memory_mcp)
-rag_mcp.mount(image_vision_mcp)
-rag_mcp.mount(workspace_documents_mcp)
+mcp: FastMCP = create_mcp_server()
+mcp.mount(duckdb_sql_mcp)
+mcp.mount(document_retrieval_mcp)
+mcp.mount(turn_memory_mcp)
+mcp.mount(image_vision_mcp)
+mcp.mount(workspace_documents_mcp)
 
-mcp_http_app = rag_mcp.http_app(path="/")
+mcp_http_app = mcp.http_app(path="/")

@@ -17,7 +17,7 @@ from modules.mcp_server.resources.workspace_documents.service import (
     AgentWorkspaceDocumentService,
 )
 from modules.mcp_server.schema import ToolRequestScope
-from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.server import mcp
 from modules.personal_chat.chat.model import Visibility
 from modules.personal_chat.documents.exporter import WorkspaceDocumentExporter
 from modules.personal_chat.documents.model import (
@@ -481,7 +481,7 @@ async def test_publish_to_rag_uploads_markdown_and_marks_finalized() -> None:
 
 @pytest.mark.asyncio
 async def test_mcp_workspace_document_tools_registered_and_scope_guarded() -> None:
-    async with Client(rag_mcp) as client:
+    async with Client(mcp) as client:
         tools = await client.list_tools()
 
     by_name = {t.name: t for t in tools}

@@ -19,7 +19,7 @@ from modules.mcp_server.resources.image_vision import (
     VisionGuardrail,
 )
 from modules.mcp_server.schema import ToolRequestScope
-from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.server import mcp
 
 
 def _make_vlm_completion(text: str | None) -> SimpleNamespace:
@@ -312,7 +312,7 @@ class TestInspectImageMCPTool:
 
         asset_key = "s3://project-storage/docs/arch.png"
         user_id = uuid4()
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             tools = {t.name: t for t in await client.list_tools()}
             assert "inspect_image" in tools
             tool = tools["inspect_image"]
@@ -342,7 +342,7 @@ class TestInspectImageMCPTool:
         mock_model_client: MagicMock,
     ) -> None:
         user_id = uuid4()
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             async with tool_request_scope(
                 ToolRequestScope(user_id=user_id, allowed_asset_keys={"s3://project-storage/docs/a.png"})
             ):

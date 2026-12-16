@@ -6,7 +6,7 @@ from uuid import uuid4
 from langgraph.checkpoint.memory import InMemorySaver
 import pytest
 
-from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.server import mcp
 from modules.mcp_server.tool_retrieval.retriever import AdaptiveToolRetriever
 from modules.model_memory.personal_chat.schema import (
     MemoryReadContext,
@@ -145,7 +145,7 @@ async def test_multi_step_plans_subqueries_deduplicates_retrieval_verifies_and_s
         retriever=retriever,
         reranker=reranker,
         hydrator=hydrator,
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
         tool_retriever=_offline_tool_retriever(),
         checkpointer=InMemorySaver(),
         retry_policy=None,
@@ -288,7 +288,7 @@ async def test_multi_step_cyclical_react_verify_adjustment_with_real_fastmcp_too
         retriever=SimpleNamespace(retrieve=AsyncMock(return_value=[])),
         reranker=SimpleNamespace(rerank=AsyncMock(return_value=[])),
         hydrator=SimpleNamespace(hydrate=AsyncMock(return_value=[])),
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
         tool_retriever=_offline_tool_retriever(),
         checkpointer=InMemorySaver(),
         retry_policy=None,
@@ -358,7 +358,7 @@ async def test_multi_step_recovers_from_tool_failure_via_observe_cycle(
 
     router = MultiStepRouter(
         client=client,
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
         tool_retriever=_offline_tool_retriever(),
         checkpointer=InMemorySaver(),
         retry_policy=None,
@@ -476,7 +476,7 @@ async def test_multi_step_resumes_exact_node_after_mcp_connection_error() -> Non
         retriever=retriever,
         reranker=reranker,
         hydrator=hydrator,
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
         tool_retriever=_offline_tool_retriever(),
         checkpointer=checkpointer,
         retry_policy=None,

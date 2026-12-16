@@ -38,9 +38,9 @@ class TestAppLifespan:
                 self.repo = repo
                 self.rbac_service = rbac_service
 
-            async def seed_internal_rag_mcp(self):
-                events.append("seed_internal_rag_mcp")
-                return SimpleNamespace(slug="internal-rag-mcp")
+            async def seed_internal_mcp(self):
+                events.append("seed_internal_mcp")
+                return SimpleNamespace(slug="internal-mcp")
 
         monkeypatch.setattr(main_module.settings, "ENABLE_LANGGRAPH_CHECKPOINTER", True)
         monkeypatch.setattr(main_module.settings, "ENABLE_QDRANT", True)
@@ -130,7 +130,7 @@ class TestAppLifespan:
                 "init_duckdb",
                 "init_models",
                 "init_embedder",
-                "seed_internal_rag_mcp",
+                "seed_internal_mcp",
                 "mcp_lifespan_enter",
             ]
 
@@ -144,7 +144,7 @@ class TestAppLifespan:
             "init_duckdb",
             "init_models",
             "init_embedder",
-            "seed_internal_rag_mcp",
+            "seed_internal_mcp",
             "mcp_lifespan_enter",
             "mcp_lifespan_exit",
             "shutdown_agent_runs",
@@ -188,8 +188,8 @@ class TestAppLifespan:
                 self.repo = repo
                 self.rbac_service = rbac_service
 
-            async def seed_internal_rag_mcp(self):
-                return SimpleNamespace(slug="internal-rag-mcp")
+            async def seed_internal_mcp(self):
+                return SimpleNamespace(slug="internal-mcp")
 
         class FakeMCPLifespan:
             def __call__(self, app):
@@ -390,9 +390,9 @@ class TestAppLifespan:
                 self.repo = repo
                 self.rbac_service = rbac_service
 
-            async def seed_internal_rag_mcp(self):
-                events.append("seed_internal_rag_mcp")
-                return SimpleNamespace(slug="internal-rag-mcp")
+            async def seed_internal_mcp(self):
+                events.append("seed_internal_mcp")
+                return SimpleNamespace(slug="internal-mcp")
 
         monkeypatch.setattr(main_module.settings, "ENABLE_LANGGRAPH_CHECKPOINTER", True)
         monkeypatch.setattr(main_module.settings, "ENABLE_QDRANT", True)
@@ -484,7 +484,7 @@ class TestAppLifespan:
             "init_duckdb",
             "init_models",
             "init_embedder",
-            "seed_internal_rag_mcp",
+            "seed_internal_mcp",
             "mcp_lifespan_enter",
             "mcp_lifespan_exit",
             "shutdown_agent_runs",
@@ -564,9 +564,9 @@ class TestCapabilityTogglesAndReadiness:
                 self.repo = repo
                 self.rbac_service = rbac_service
 
-            async def seed_internal_rag_mcp(self):
-                events.append("seed_internal_rag_mcp")
-                return SimpleNamespace(slug="internal-rag-mcp")
+            async def seed_internal_mcp(self):
+                events.append("seed_internal_mcp")
+                return SimpleNamespace(slug="internal-mcp")
 
         monkeypatch.setattr(main_module.settings, "ENABLE_LANGGRAPH_CHECKPOINTER", False)
         monkeypatch.setattr(main_module.settings, "ENABLE_QDRANT", False)
@@ -619,7 +619,7 @@ class TestCapabilityTogglesAndReadiness:
                 "sync_rbac_enums",
                 "init_models",
                 "init_embedder",
-                "seed_internal_rag_mcp",
+                "seed_internal_mcp",
                 "mcp_enter",
             ]
 

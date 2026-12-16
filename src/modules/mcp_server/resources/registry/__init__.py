@@ -11,12 +11,12 @@ from modules.mcp_server.resources.registry.schema import (
     UpsertUserToolPolicyRequest,
 )
 from modules.mcp_server.resources.registry.service import (
-    BUILTIN_RAG_MCP_SLUG,
+    BUILTIN_MCP_SLUG,
     MCPRegistryService,
 )
 
 __all__ = [
-    "BUILTIN_RAG_MCP_SLUG",
+    "BUILTIN_MCP_SLUG",
     "MCPRegistryRepository",
     "MCPRegistryService",
     "mcp_registry_router",

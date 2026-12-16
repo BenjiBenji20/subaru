@@ -10,7 +10,7 @@ from fastmcp.exceptions import ToolError
 from modules.mcp_server.context import tool_request_scope
 from modules.mcp_server.exceptions import GuardrailError
 from modules.mcp_server.schema import ToolRequestScope
-from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.server import mcp
 from modules.mcp_server.resources.turn_memory import (
     InspectPrevTurnsResponse,
     MemoryGuardrail,
@@ -101,7 +101,7 @@ class TestInspectPrevTurnsMCPTool:
             }
         )
 
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             tools = {t.name: t for t in await client.list_tools()}
             assert "inspect_prev_turns" in tools
             tool = tools["inspect_prev_turns"]
@@ -128,7 +128,7 @@ class TestInspectPrevTurnsMCPTool:
     async def test_tool_blocks_cross_thread_spoofing_in_scope(
         self, mock_redis_client: SimpleNamespace
     ) -> None:
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             async with tool_request_scope(
                 ToolRequestScope(user_id=uuid4(), thread_id="thread-a")
             ):
@@ -298,7 +298,7 @@ class TestInspectPrevTurnsPostgresFallback:
             "modules.mcp_server.resources.turn_memory.repository.PersonalMemoryRepository.get_turn_details_by_ids_or_indices",
             new=AsyncMock(return_value=pg_rows),
         ) as mock_pg_fetch:
-            async with Client(rag_mcp) as client:
+            async with Client(mcp) as client:
                 async with tool_request_scope(
                     ToolRequestScope(user_id=user_id, thread_id=str(conv_id))
                 ):

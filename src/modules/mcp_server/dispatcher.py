@@ -153,7 +153,7 @@ class MultiServerMCPClient:
     """Drop-in `fastmcp.Client`-compatible multiplexer for internal + external MCP servers.
 
     Design guarantees:
-    1. Built-in `in_process` tools (`rag_mcp`) keep zero-network in-process execution.
+    1. Built-in `in_process` tools (`mcp`) keep zero-network in-process execution.
     2. External `http_sse` / `streamable_http` servers are opened **lazily** on first
        `call_tool()` with SSRF re-validation and per-user decrypted auth headers.
     3. Parallel `Send()` `ChildLabourer` workers share one per-server `asyncio.Lock` so
@@ -316,7 +316,7 @@ class MultiServerMCPClient:
         tool_name: str,
         arguments: dict[str, Any] | None = None,
     ) -> Any:
-        """Route `call_tool` to either built-in in-process `rag_mcp` or lazy external MCP server."""
+        """Route `call_tool` to either built-in in-process `mcp` or lazy external MCP server."""
         if self._internal_client is None:
             raise RuntimeError("MultiServerMCPClient must be entered via 'async with'.")
 

@@ -1,13 +1,13 @@
 # MCP Tool Permission Registry & Runtime Scoping
 
-The **MCP Tool Permission Registry** implements **2-tier governance** over all Model Context Protocol (MCP) tools—both built-in read-only RAG tools (`rag_mcp`) and external self-hosted or provider MCP servers. **Admins** control what exists in the catalog, its risk tier, and which RBAC permission unlocks it. **Users** connect their own encrypted credentials and configure per-tool preferences only for servers they are authorized to see. On every chat turn, the runtime resolver evaluates **4 live security gates** before exposing any tool to the LLM.
+The **MCP Tool Permission Registry** implements **2-tier governance** over all Model Context Protocol (MCP) tools—both built-in read-only RAG tools (`mcp`) and external self-hosted or provider MCP servers. **Admins** control what exists in the catalog, its risk tier, and which RBAC permission unlocks it. **Users** connect their own encrypted credentials and configure per-tool preferences only for servers they are authorized to see. On every chat turn, the runtime resolver evaluates **4 live security gates** before exposing any tool to the LLM.
 
 ```mermaid
 flowchart TD
     subgraph T1["Tier 1 — Admin Governance (/api/private/admin/mcp/...)"]
         Admin["Admin / SUPER_ADMIN\n(MCP:MCP_SERVER:* & MCP:MCP_TOOL:*)"]
         SSRF["SSRF Endpoint Guard\nBlocks localhost, private CIDRs,\n169.254.169.254, .local/.internal"]
-        Reg["Register Server & Sync Tools\n• Auto-seeds built-in rag_mcp on startup\n• Assigns risk_level, default_approval_mode\n• Binds optional RBAC required_permission_id"]
+        Reg["Register Server & Sync Tools\n• Auto-seeds built-in mcp on startup\n• Assigns risk_level, default_approval_mode\n• Binds optional RBAC required_permission_id"]
         Admin --> SSRF --> Reg
     end
 
@@ -50,7 +50,7 @@ flowchart TD
 | `mcp.user_tool_policies` | User | Per-user, per-tool overrides (`is_enabled`, `approval_mode`: `auto_approve`, `require_hil`, `disabled`). |
 
 ### Built-In Server Startup Seeding
-During FastAPI `lifespan` startup (`src/main.py`), right after `rbac_repo.sync_enums_to_db()`, `MCPRegistryService.seed_internal_rag_mcp()` idempotently registers the in-process `builtin-rag-mcp` server (`server_type=internal`, `transport=in_process`, `auth_type=none`) and syncs its 5 built-in read-only tools (`search_document_chunks`, `expand_chunk_context`, `run_duckdb_sql`, `inspect_image`, `inspect_prev_turns`) as `risk_level=read_only` and `default_approval_mode=auto_approve`.
+During FastAPI `lifespan` startup (`src/main.py`), right after `rbac_repo.sync_enums_to_db()`, `MCPRegistryService.seed_internal_mcp()` idempotently registers the in-process `builtin-mcp` server (`server_type=internal`, `transport=in_process`, `auth_type=none`) and syncs its 5 built-in read-only tools (`search_document_chunks`, `expand_chunk_context`, `run_duckdb_sql`, `inspect_image`, `inspect_prev_turns`) as `risk_level=read_only` and `default_approval_mode=auto_approve`.
 
 ---
 

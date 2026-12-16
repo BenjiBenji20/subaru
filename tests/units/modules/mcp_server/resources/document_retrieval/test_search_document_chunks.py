@@ -15,7 +15,7 @@ from modules.mcp_server.resources.document_retrieval import (
 )
 from modules.mcp_server.exceptions import GuardrailError
 from modules.mcp_server.schema import ToolRequestScope
-from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.server import mcp
 from modules.rag.chunkings.schema import AssetMetadata
 from modules.rag.retriever.schema import RetrievedChunk
 
@@ -197,7 +197,7 @@ class TestSearchDocumentChunksMCPTool:
             lambda: fake_reranker,
         )
 
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             tools = {t.name: t for t in await client.list_tools()}
             assert "search_document_chunks" in tools
             tool = tools["search_document_chunks"]
@@ -230,7 +230,7 @@ class TestSearchDocumentChunksMCPTool:
             "modules.rag.retriever.document_reranker.DocumentReranker",
             lambda: MagicMock(),
         )
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             with pytest.raises(ToolError, match="must not be empty"):
                 await client.call_tool(
                     "search_document_chunks",

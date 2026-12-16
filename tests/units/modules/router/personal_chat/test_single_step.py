@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from tenacity import wait_none
 
-from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.server import mcp
 from modules.model_memory.personal_chat.schema import (
     MemoryReadContext,
     MemoryTurnPointer,
@@ -148,7 +148,7 @@ async def test_single_step_streams_retrieval_tokens_citations_and_done(
         retriever=retriever,
         reranker=reranker,
         hydrator=hydrator,
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
     )
     assert {"retrieve_and_hydrate", "generate", "execute_tools", "finalize"}.issubset(
         set(router.graph.nodes.keys())
@@ -212,7 +212,7 @@ async def test_single_step_zero_chunks_injects_honesty_rule_and_marks_ungrounded
         retriever=retriever,
         reranker=reranker,
         hydrator=hydrator,
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
     )
     assert {"retrieve_and_hydrate", "generate", "execute_tools", "finalize"}.issubset(
         set(router.graph.nodes.keys())
@@ -269,7 +269,7 @@ async def test_single_step_executes_real_fastmcp_tool_and_enforces_max_tool_call
         retriever=SimpleNamespace(retrieve=AsyncMock(return_value=[])),
         reranker=SimpleNamespace(rerank=AsyncMock(return_value=[])),
         hydrator=SimpleNamespace(hydrate=AsyncMock(return_value=[])),
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
     )
 
     events = [
@@ -341,7 +341,7 @@ async def test_single_step_applies_adaptive_tool_retrieval_when_more_than_three_
 
     router = SingleStepRouter(
         client=openai_client,
-        mcp_server=rag_mcp,
+        mcp_server=mcp,
         tool_retriever=tool_retriever,
     )
     res = await router.run(
@@ -366,7 +366,7 @@ async def test_single_step_applies_adaptive_tool_retrieval_when_more_than_three_
 
     assert "3 microservices" in res.model_answer
     sent_tools = openai_client.chat.completions.create.await_args.kwargs["tools"]
-    # rag_mcp has 5 tools (> 3), so adaptive retriever pruned tools to <= 3 including inspect_image
+    # mcp has 5 tools (> 3), so adaptive retriever pruned tools to <= 3 including inspect_image
     assert 1 <= len(sent_tools) <= 3
     sent_names = [t["function"]["name"] for t in sent_tools]
     assert "inspect_image" in sent_names

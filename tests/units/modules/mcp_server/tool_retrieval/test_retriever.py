@@ -32,7 +32,7 @@ def _make_tool(
     return ToolCatalogItem(
         tool_id=str(uuid4()),
         server_id=str(uuid4()),
-        server_slug="builtin-rag-mcp",
+        server_slug="builtin-mcp",
         server_name="Built-in RAG & Memory Tools",
         tool_name=name,
         display_name=name.replace("_", " ").title(),

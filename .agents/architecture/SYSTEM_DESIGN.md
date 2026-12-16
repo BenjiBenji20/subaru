@@ -8,7 +8,7 @@
   3. **`model_memory/`** — Scoped conversational memory subsystems isolated by interaction environment (e.g., `personal_chat/`, `workspace/`).
   4. **`router/`** — AI query classifiers and route executors isolated by interaction environment (e.g., `personal_chat/`, `workspace/`).
   5. **`personal_chat/`** *(and peer product domains)* — Product endpoints, conversations, messages, agent run/HIL tracking, and collaborative documents.
-  6. **`mcp_server/`** — Guardrailed, tenant-scoped tools mounted onto `rag_mcp` (one folder per tool domain).
+  6. **`mcp_server/`** — Guardrailed, tenant-scoped tools mounted onto `mcp` (one folder per tool domain).
 
 ## 2. One-Way Dependency Direction
 `Foundations ◄── system/ ◄── rag/ & model_memory/ ◄── router/ & mcp_server/ ◄── product domains (personal_chat/, ...)`

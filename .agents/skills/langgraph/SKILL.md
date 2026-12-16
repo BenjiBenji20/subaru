@@ -37,7 +37,7 @@ description: >-
   - `scope` (`ToolRequestScope`), `mcp_client`, and `openai_tools` (opened once around `astream(...)`).
 - **Outer `try/finally` Ownership Rule:**
   - Acquire/release distributed Redis locks (Lua token release) in the outer service wrapper (`service.py`), never inside a graph node that could be skipped on error.
-  - Open/close `async with tool_request_scope(scope):` and `async with Client(rag_mcp):` around `graph.astream(...)` so every tool round shares one tenant-scoped session.
+  - Open/close `async with tool_request_scope(scope):` and `async with Client(mcp):` around `graph.astream(...)` so every tool round shares one tenant-scoped session.
   - Close read DB sessions before LLM SSE streaming begins.
 
 ---

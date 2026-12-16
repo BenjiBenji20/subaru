@@ -18,10 +18,10 @@ from modules.mcp_server.model import (
 )
 from modules.mcp_server.resources.registry.schema import UpdateMCPToolRequest
 from modules.mcp_server.resources.registry.service import (
-    BUILTIN_RAG_MCP_SLUG,
+    BUILTIN_MCP_SLUG,
     MCPRegistryService,
 )
-from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.server import mcp
 from modules.mcp_server.tool_retrieval.indexer import (
     ToolCatalogIndexer,
     build_tool_retrieval_card,
@@ -44,7 +44,7 @@ def _make_catalog_item(
     return ToolCatalogItem(
         tool_id=tool_id or str(uuid4()),
         server_id=server_id or str(uuid4()),
-        server_slug="builtin-rag-mcp",
+        server_slug="builtin-mcp",
         server_name="Built-in RAG & Memory Tools",
         tool_name=tool_name,
         display_name=display_name,
@@ -87,8 +87,8 @@ def test_retrieval_card_includes_description_and_param_names_without_field_descr
 
 
 @pytest.mark.asyncio
-async def test_builtin_rag_mcp_tools_have_enriched_descriptions() -> None:
-    async with Client(rag_mcp) as client:
+async def test_builtin_mcp_tools_have_enriched_descriptions() -> None:
+    async with Client(mcp) as client:
         tools = await client.list_tools()
 
     by_name = {t.name: (t.description or "") for t in tools}
@@ -335,7 +335,7 @@ async def test_registry_service_triggers_indexer_on_seed_update_and_delete() -> 
     )
     server = SimpleNamespace(
         id=srv_id,
-        slug=BUILTIN_RAG_MCP_SLUG,
+        slug=BUILTIN_MCP_SLUG,
         name="Built-in RAG & Memory Tools",
         server_type=MCPServerType.INTERNAL,
         transport=MCPTransport.IN_PROCESS,
@@ -368,7 +368,7 @@ async def test_registry_service_triggers_indexer_on_seed_update_and_delete() -> 
     )
 
     # 1. Seed triggers upsert + removed_tool_ids cleanup
-    await service.seed_internal_rag_mcp()
+    await service.seed_internal_mcp()
     mock_indexer.upsert_tools.assert_awaited_once()
     seed_args, seed_kwargs = mock_indexer.upsert_tools.call_args
     assert [t.tool_name for t in seed_args[0]] == ["inspect_image"]

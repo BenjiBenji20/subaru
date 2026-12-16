@@ -16,7 +16,7 @@ from modules.mcp_server.resources.document_retrieval import (
 )
 from modules.mcp_server.exceptions import GuardrailError
 from modules.mcp_server.schema import ToolRequestScope
-from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.server import mcp
 
 
 def _qdrant_record(
@@ -216,7 +216,7 @@ class TestExpandChunkContextMCPTool:
             ]
         )
 
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             tools = {t.name: t for t in await client.list_tools()}
             assert "expand_chunk_context" in tools
             tool = tools["expand_chunk_context"]
@@ -245,7 +245,7 @@ class TestExpandChunkContextMCPTool:
     async def test_tool_rejects_invalid_uuid(
         self, mock_qdrant_client: MagicMock
     ) -> None:
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             with pytest.raises(ToolError, match="Invalid chunk_id"):
                 await client.call_tool(
                     "expand_chunk_context",

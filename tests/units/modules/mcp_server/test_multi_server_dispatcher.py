@@ -98,7 +98,7 @@ async def test_multi_server_dispatcher_lazy_connect_routing_collision_and_cleanu
         ResolvedToolEntry(
             tool_id=uuid4(),
             server_id=internal_srv_id,
-            server_slug="builtin-rag-mcp",
+            server_slug="builtin-mcp",
             server_name="Built-in RAG",
             transport=MCPTransport.IN_PROCESS,
             endpoint_url=None,

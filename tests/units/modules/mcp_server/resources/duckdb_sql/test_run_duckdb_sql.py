@@ -14,7 +14,7 @@ from modules.mcp_server.resources.duckdb_sql import (
     DuckDBSQLService,
 )
 from modules.mcp_server.exceptions import GuardrailError
-from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.server import mcp
 
 
 def _seed_sales_table(conn: duckdb.DuckDBPyConnection) -> None:
@@ -185,10 +185,10 @@ class TestDuckDBSQLService:
 
 @pytest.mark.anyio
 class TestRunDuckDBSQLMCPTool:
-    async def test_tool_is_mounted_on_rag_mcp_with_route_agnostic_metadata(
+    async def test_tool_is_mounted_on_mcp_with_route_agnostic_metadata(
         self, mock_duckdb_client: duckdb.DuckDBPyConnection
     ) -> None:
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             tools = await client.list_tools()
 
         tool_by_name = {t.name: t for t in tools}
@@ -206,7 +206,7 @@ class TestRunDuckDBSQLMCPTool:
     ) -> None:
         _seed_sales_table(mock_duckdb_client)
 
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             result = await client.call_tool(
                 "run_duckdb_sql",
                 {
@@ -227,7 +227,7 @@ class TestRunDuckDBSQLMCPTool:
     ) -> None:
         _seed_sales_table(mock_duckdb_client)
 
-        async with Client(rag_mcp) as client:
+        async with Client(mcp) as client:
             with pytest.raises(ToolError, match="read-only|Forbidden|SELECT"):
                 await client.call_tool(
                     "run_duckdb_sql",

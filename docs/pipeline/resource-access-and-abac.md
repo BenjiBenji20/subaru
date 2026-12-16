@@ -54,7 +54,7 @@ FastAPI enforces three layered checks before any router handler executes:
 
 **Source:** `src/modules/mcp_server/server.py`, `src/modules/mcp_server/context.py`, `src/modules/mcp_server/schema.py`
 
-Our built-in FastMCP server (`rag_mcp`) is invoked **in-process** by LangGraph routers (`Client(rag_mcp)`) rather than directly from a user's browser HTTP request. FastAPI `Depends(require_permission(...))` requires an HTTP `Request` object and cannot run inside FastMCP tool callbacks.
+Our built-in FastMCP server (`mcp`) is invoked **in-process** by LangGraph routers (`Client(mcp)`) rather than directly from a user's browser HTTP request. FastAPI `Depends(require_permission(...))` requires an HTTP `Request` object and cannot run inside FastMCP tool callbacks.
 
 Instead, security is split cleanly across two boundaries:
 

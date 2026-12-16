@@ -61,8 +61,8 @@ from modules.system.rbac.rbac_service import RBACService
 from shares.rbac_enums import RoleName, SystemPermission
 from utils.schema_response import SchemaResponseDetails
 
-BUILTIN_RAG_MCP_SLUG = "builtin-rag-mcp"
-BUILTIN_RAG_MCP_NAME = "Built-in RAG & Memory Tools"
+BUILTIN_MCP_SLUG = "builtin-mcp"
+BUILTIN_MCP_NAME = "Built-in RAG & Memory Tools"
 
 
 def get_mcp_credential_cipher() -> MCPCredentialCipher:
@@ -427,9 +427,9 @@ class MCPRegistryService:
         server: MCPServer,
     ) -> list[dict[str, Any]]:
         if server.transport == MCPTransport.IN_PROCESS:
-            from modules.mcp_server.server import rag_mcp
+            from modules.mcp_server.server import mcp
 
-            target: Any = rag_mcp
+            target: Any = mcp
         else:
             target = build_external_transport(
                 transport=server.transport,
@@ -564,13 +564,13 @@ class MCPRegistryService:
         )
 
     # ------------------------------------------------------------------
-    # Idempotent Startup Seeding for Built-In FastMCP Server (`rag_mcp`)
+    # Idempotent Startup Seeding for Built-In FastMCP Server (`mcp`)
     # ------------------------------------------------------------------
 
-    async def seed_internal_rag_mcp(self) -> MCPServer:
-        """Idempotently register the built-in in-process `rag_mcp` server and sync its tools."""
+    async def seed_internal_mcp(self) -> MCPServer:
+        """Idempotently register the built-in in-process `mcp` server and sync its tools."""
         server = await self.repo.get_server_by_slug(
-            BUILTIN_RAG_MCP_SLUG,
+            BUILTIN_MCP_SLUG,
             include_tools=True,
         )
         prev_tool_ids: set[UUID] = (
@@ -581,8 +581,8 @@ class MCPRegistryService:
         try:
             if server is None:
                 server = await self.repo.create_server(
-                    slug=BUILTIN_RAG_MCP_SLUG,
-                    name=BUILTIN_RAG_MCP_NAME,
+                    slug=BUILTIN_MCP_SLUG,
+                    name=BUILTIN_MCP_NAME,
                     description="Built-in guardrailed read-only RAG, DuckDB SQL, Vision, and Turn Memory tools.",
                     server_type=MCPServerType.INTERNAL,
                     transport=MCPTransport.IN_PROCESS,
