@@ -98,12 +98,6 @@ jobs:
       - name: Verify Alembic migrations apply cleanly on fresh Postgres
         run: uv run alembic upgrade head
 
-      - name: Run unit test suites
-        run: uv run pytest tests/units -v
-
-      - name: Run integration test suites
-        run: uv run pytest tests/integrations -v
-
       - name: Run full test suite
         run: uv run pytest -v
 
