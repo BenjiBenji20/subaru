@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 import main as main_module
@@ -31,13 +33,33 @@ class TestAppLifespan:
                 events.append("sync_rbac_enums")
                 return {}
 
+        class FakeMCPRegistryService:
+            def __init__(self, repo, rbac_service=None):
+                self.repo = repo
+                self.rbac_service = rbac_service
+
+            async def seed_internal_rag_mcp(self):
+                events.append("seed_internal_rag_mcp")
+                return SimpleNamespace(slug="internal-rag-mcp")
+
+        monkeypatch.setattr(main_module.settings, "ENABLE_LANGGRAPH_CHECKPOINTER", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_QDRANT", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_S3", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_REDIS", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_DUCKDB", True)
         monkeypatch.setattr(
             main_module, "init_postgres_client", record("init_postgres")
+        )
+        monkeypatch.setattr(
+            main_module,
+            "init_langgraph_checkpointer",
+            record("init_langgraph_checkpointer"),
         )
         monkeypatch.setattr(
             main_module, "postgres_session", lambda: (lambda: FakeSessionCtx())
         )
         monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
+        monkeypatch.setattr(main_module, "MCPRegistryService", FakeMCPRegistryService)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
         monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
         monkeypatch.setattr(
@@ -55,9 +77,17 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "init_embedder_client", record("init_embedder")
         )
+        monkeypatch.setattr(
+            main_module.agent_run_manager, "shutdown", record("shutdown_agent_runs")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
             main_module, "close_qdrant_connection", record("close_qdrant")
+        )
+        monkeypatch.setattr(
+            main_module,
+            "close_langgraph_checkpointer",
+            record("close_langgraph_checkpointer"),
         )
         monkeypatch.setattr(
             main_module, "close_postgres_connection", record("close_postgres")
@@ -92,6 +122,7 @@ class TestAppLifespan:
         async with main_module.lifespan(main_module.app):
             assert events == [
                 "init_postgres",
+                "init_langgraph_checkpointer",
                 "sync_rbac_enums",
                 "init_qdrant",
                 "init_s3",
@@ -99,11 +130,13 @@ class TestAppLifespan:
                 "init_duckdb",
                 "init_models",
                 "init_embedder",
+                "seed_internal_rag_mcp",
                 "mcp_lifespan_enter",
             ]
 
         assert events == [
             "init_postgres",
+            "init_langgraph_checkpointer",
             "sync_rbac_enums",
             "init_qdrant",
             "init_s3",
@@ -111,10 +144,13 @@ class TestAppLifespan:
             "init_duckdb",
             "init_models",
             "init_embedder",
+            "seed_internal_rag_mcp",
             "mcp_lifespan_enter",
             "mcp_lifespan_exit",
+            "shutdown_agent_runs",
             "close_s3",
             "close_qdrant",
+            "close_langgraph_checkpointer",
             "close_postgres",
             "close_embedder",
             "close_openai",
@@ -147,6 +183,14 @@ class TestAppLifespan:
             async def sync_enums_to_db(self) -> dict:
                 return {}
 
+        class FakeMCPRegistryService:
+            def __init__(self, repo, rbac_service=None):
+                self.repo = repo
+                self.rbac_service = rbac_service
+
+            async def seed_internal_rag_mcp(self):
+                return SimpleNamespace(slug="internal-rag-mcp")
+
         class FakeMCPLifespan:
             def __call__(self, app):
                 return self
@@ -157,14 +201,21 @@ class TestAppLifespan:
             async def __aexit__(self, exc_type, exc, tb) -> None:
                 return None
 
+        monkeypatch.setattr(main_module.settings, "ENABLE_LANGGRAPH_CHECKPOINTER", True)
         monkeypatch.setattr(main_module.settings, "RERANKER_ENABLED", True)
         monkeypatch.setattr(main_module.settings, "RERANKER_BACKEND", "litellm_rerank")
         monkeypatch.setattr(main_module.settings, "RERANKER_CALIBRATE_ON_STARTUP", True)
         monkeypatch.setattr(main_module, "init_postgres_client", record("init_postgres"))
         monkeypatch.setattr(
+            main_module,
+            "init_langgraph_checkpointer",
+            record("init_langgraph_checkpointer"),
+        )
+        monkeypatch.setattr(
             main_module, "postgres_session", lambda: (lambda: FakeSessionCtx())
         )
         monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
+        monkeypatch.setattr(main_module, "MCPRegistryService", FakeMCPRegistryService)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
         monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
         monkeypatch.setattr(
@@ -174,9 +225,17 @@ class TestAppLifespan:
         monkeypatch.setattr(main_module, "init_duckdb_client", record("init_duckdb"))
         monkeypatch.setattr(main_module, "init_model_clients", record("init_models"))
         monkeypatch.setattr(main_module, "init_embedder_client", record("init_embedder"))
+        monkeypatch.setattr(
+            main_module.agent_run_manager, "shutdown", record("shutdown_agent_runs")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
             main_module, "close_qdrant_connection", record("close_qdrant")
+        )
+        monkeypatch.setattr(
+            main_module,
+            "close_langgraph_checkpointer",
+            record("close_langgraph_checkpointer"),
         )
         monkeypatch.setattr(
             main_module, "close_postgres_connection", record("close_postgres")
@@ -230,8 +289,16 @@ class TestAppLifespan:
             events.append("init_s3_fail")
             raise RuntimeError("MinIO offline")
 
+        monkeypatch.setattr(main_module.settings, "ENABLE_LANGGRAPH_CHECKPOINTER", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_QDRANT", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_S3", True)
         monkeypatch.setattr(
             main_module, "init_postgres_client", record("init_postgres")
+        )
+        monkeypatch.setattr(
+            main_module,
+            "init_langgraph_checkpointer",
+            record("init_langgraph_checkpointer"),
         )
         monkeypatch.setattr(
             main_module, "postgres_session", lambda: (lambda: FakeSessionCtx())
@@ -239,9 +306,17 @@ class TestAppLifespan:
         monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
         monkeypatch.setattr(main_module, "init_s3_client", fail_s3)
+        monkeypatch.setattr(
+            main_module.agent_run_manager, "shutdown", record("shutdown_agent_runs")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
             main_module, "close_qdrant_connection", record("close_qdrant")
+        )
+        monkeypatch.setattr(
+            main_module,
+            "close_langgraph_checkpointer",
+            record("close_langgraph_checkpointer"),
         )
         monkeypatch.setattr(
             main_module, "close_postgres_connection", record("close_postgres")
@@ -265,11 +340,14 @@ class TestAppLifespan:
 
         assert events == [
             "init_postgres",
+            "init_langgraph_checkpointer",
             "sync_rbac_enums",
             "init_qdrant",
             "init_s3_fail",
+            "shutdown_agent_runs",
             "close_s3",
             "close_qdrant",
+            "close_langgraph_checkpointer",
             "close_postgres",
             "close_embedder",
             "close_openai",
@@ -307,13 +385,33 @@ class TestAppLifespan:
             events.append("close_qdrant_fail")
             raise RuntimeError("Qdrant close failed")
 
+        class FakeMCPRegistryService:
+            def __init__(self, repo, rbac_service=None):
+                self.repo = repo
+                self.rbac_service = rbac_service
+
+            async def seed_internal_rag_mcp(self):
+                events.append("seed_internal_rag_mcp")
+                return SimpleNamespace(slug="internal-rag-mcp")
+
+        monkeypatch.setattr(main_module.settings, "ENABLE_LANGGRAPH_CHECKPOINTER", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_QDRANT", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_S3", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_REDIS", True)
+        monkeypatch.setattr(main_module.settings, "ENABLE_DUCKDB", True)
         monkeypatch.setattr(
             main_module, "init_postgres_client", record("init_postgres")
+        )
+        monkeypatch.setattr(
+            main_module,
+            "init_langgraph_checkpointer",
+            record("init_langgraph_checkpointer"),
         )
         monkeypatch.setattr(
             main_module, "postgres_session", lambda: (lambda: FakeSessionCtx())
         )
         monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
+        monkeypatch.setattr(main_module, "MCPRegistryService", FakeMCPRegistryService)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
         monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
         monkeypatch.setattr(
@@ -331,9 +429,17 @@ class TestAppLifespan:
         monkeypatch.setattr(
             main_module, "init_embedder_client", record("init_embedder")
         )
+        monkeypatch.setattr(
+            main_module.agent_run_manager, "shutdown", record("shutdown_agent_runs")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(
             main_module, "close_qdrant_connection", fail_qdrant_close
+        )
+        monkeypatch.setattr(
+            main_module,
+            "close_langgraph_checkpointer",
+            record("close_langgraph_checkpointer"),
         )
         monkeypatch.setattr(
             main_module, "close_postgres_connection", record("close_postgres")
@@ -370,6 +476,7 @@ class TestAppLifespan:
 
         assert events == [
             "init_postgres",
+            "init_langgraph_checkpointer",
             "sync_rbac_enums",
             "init_qdrant",
             "init_s3",
@@ -377,10 +484,13 @@ class TestAppLifespan:
             "init_duckdb",
             "init_models",
             "init_embedder",
+            "seed_internal_rag_mcp",
             "mcp_lifespan_enter",
             "mcp_lifespan_exit",
+            "shutdown_agent_runs",
             "close_s3",
             "close_qdrant_fail",
+            "close_langgraph_checkpointer",
             "close_postgres",
             "close_embedder",
             "close_openai",
@@ -449,6 +559,16 @@ class TestCapabilityTogglesAndReadiness:
             async def __aexit__(self, exc_type, exc, tb) -> None:
                 events.append("mcp_exit")
 
+        class FakeMCPRegistryService:
+            def __init__(self, repo, rbac_service=None):
+                self.repo = repo
+                self.rbac_service = rbac_service
+
+            async def seed_internal_rag_mcp(self):
+                events.append("seed_internal_rag_mcp")
+                return SimpleNamespace(slug="internal-rag-mcp")
+
+        monkeypatch.setattr(main_module.settings, "ENABLE_LANGGRAPH_CHECKPOINTER", False)
         monkeypatch.setattr(main_module.settings, "ENABLE_QDRANT", False)
         monkeypatch.setattr(main_module.settings, "ENABLE_S3", False)
         monkeypatch.setattr(main_module.settings, "ENABLE_REDIS", False)
@@ -457,17 +577,31 @@ class TestCapabilityTogglesAndReadiness:
 
         monkeypatch.setattr(main_module, "init_postgres_client", record("init_postgres"))
         monkeypatch.setattr(
+            main_module,
+            "init_langgraph_checkpointer",
+            record("init_langgraph_checkpointer"),
+        )
+        monkeypatch.setattr(
             main_module, "postgres_session", lambda: (lambda: FakeSessionCtx())
         )
         monkeypatch.setattr(main_module, "RBACRepository", FakeRBACRepository)
+        monkeypatch.setattr(main_module, "MCPRegistryService", FakeMCPRegistryService)
         monkeypatch.setattr(main_module, "init_qdrant_client", record("init_qdrant"))
         monkeypatch.setattr(main_module, "init_s3_client", record("init_s3"))
         monkeypatch.setattr(main_module, "init_redis_client", record("init_redis"))
         monkeypatch.setattr(main_module, "init_duckdb_client", record("init_duckdb"))
         monkeypatch.setattr(main_module, "init_model_clients", record("init_models"))
         monkeypatch.setattr(main_module, "init_embedder_client", record("init_embedder"))
+        monkeypatch.setattr(
+            main_module.agent_run_manager, "shutdown", record("shutdown_agent_runs")
+        )
         monkeypatch.setattr(main_module, "close_s3_connection", record("close_s3"))
         monkeypatch.setattr(main_module, "close_qdrant_connection", record("close_qdrant"))
+        monkeypatch.setattr(
+            main_module,
+            "close_langgraph_checkpointer",
+            record("close_langgraph_checkpointer"),
+        )
         monkeypatch.setattr(main_module, "close_postgres_connection", record("close_postgres"))
         monkeypatch.setattr(main_module, "close_embedder_connection", record("close_embedder"))
         monkeypatch.setattr(main_module, "close_model_connection", record("close_openai"))
@@ -485,6 +619,7 @@ class TestCapabilityTogglesAndReadiness:
                 "sync_rbac_enums",
                 "init_models",
                 "init_embedder",
+                "seed_internal_rag_mcp",
                 "mcp_enter",
             ]
 
