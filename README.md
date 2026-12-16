@@ -100,6 +100,7 @@ Before invoking vector search or spawning agents, every incoming request passes 
 
 ### Read the Full Documentation
 - **[Query Complexity Router](docs/pipeline/query-router.md)**
+- **[Adaptive MCP Tool Retrieval](docs/pipeline/adaptive-tool-retrieval.md)**
 
 ---
 
@@ -112,9 +113,11 @@ Once a query enters a grounded tier, retrieval operates as a **precision-recall 
 * **Hybrid Recall (Semantic + Lexical):** Queries are encoded concurrently into dense semantic vectors and sparse BM25 keyword vectors, then fused via server-side weighted Reciprocal Rank Fusion (RRF)—capturing both conceptual intent and exact identifiers without maintaining a separate keyword index.
 * **Model-Agnostic Score Calibration:** Different cross-encoder rerankers output incompatible score scales (bounded probabilities, compressed decimals, or unbounded logits). Two-anchor calibration projects any reranker onto a universal `0.0–1.0` scale so relevance cutoffs remain reliable when swapping models.
 * **Dynamic Pruning & Asset Hydration:** Instead of forcing a fixed top-K into prompts, layered cutoffs (minimum score floor, relative drop-off, and token budget) eliminate noise early and fall back safely to RRF on transient reranker failures. Surviving chunks are deterministically hydrated with presigned visual links and structured tabular schemas. Evaluation results show Dynamic pruning successfully decouples context size from a hardcoded top_k, keeping prompts lean while filtering out off-topic noise before generation.
+* **Adaptive MCP Tool Retrieval:** Applies the same hybrid search, Two-Anchor calibration, and Dynamic Top-K Pruning funnel (`max_k = 3`) to the post-RBAC MCP tool catalog—bypassing retrieval at `0 ms` when `<= 3` tools are authorized, pre-filtering Qdrant strictly by authorized `tool_id`s, hydrating full tool schemas for `single_step`, `multi_step`, and `agentic` routes, and binding exact schema-validated tool arguments at execution and HIL preview time.
 
 ### Read the Full Documentation
 - **[Retrieval Pipeline](docs/pipeline/retrieval-pipeline.md)**
+- **[Adaptive MCP Tool Retrieval](docs/pipeline/adaptive-tool-retrieval.md)**
 
 ---
 
