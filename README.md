@@ -126,8 +126,11 @@ Security follows a **defense-in-depth** architecture engineered to keep authenti
 * **Refresh Token Rotation & Reuse Detection:** Every token refresh rotates both access and refresh tokens simultaneously while offloading database synchronization to background tasks. Presenting a previously rotated token triggers automatic reuse detection and immediately revokes the session across both cache and database.
 * **Brute-Force & Session Containment:** Failed logins are throttled per `(IP, username)` pair so credential-stuffing lockouts cannot be weaponized into cross-IP denial of service against legitimate users. Passwords use Argon2id, tokens are stored solely as SHA-256 hashes, and exclusive active-session locking prevents concurrent hijacking.
 * **Hybrid RBAC + ABAC & Physical Tenant Isolation:** Static role-permission policies combine with dynamic account/profile state checks, audit trails, and physically isolated per-user vector collections—ensuring one tenant's knowledge base can never leak into another's retrieval scope.
+* **2-Tier MCP Governance & Zero-Trust Model Scoping:** Admins register and risk-tier MCP servers behind SSRF guards and RBAC permission gates while users plug in Fernet-encrypted credentials. On every turn, live 4-gate tool resolution (`resolve_user_tools`) strips unauthorized or revoked tools before the LLM sees them, and server-side `ContextVar` scopes (`ToolRequestScope`) plus per-tool guardrails (SQLGlot AST, S3 active-chunk allowlists, thread locks) prevent prompt injection from crossing tenant boundaries.
 
 ### Read the Full Documentation
+- **[Resource Gatekeeping: Hybrid RBAC/ABAC & Model Isolation](docs/pipeline/resource-access-and-abac.md)**
+- **[MCP Tool Permission Registry & Runtime Scoping](docs/pipeline/mcp-tool-permission-registry.md)**
 - **[Authentication & Authorization Blueprint](docs/system/authentication/AUTHENTICATION_README.md)**
 - **[JWT Edge Validation Middleware](docs/system/JWTVALIDATOR_README.md)**
 - **[System API Endpoints](docs/system/API_ENDPOINTS.md)**
