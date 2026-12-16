@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 from modules.mcp_server.model import MCPApprovalMode, MCPToolRisk, MCPTransport
-from modules.mcp_server.resources.registry.schema import ResolvedToolEntry
+from modules.mcp_server.registry.schema import ResolvedToolEntry
 from modules.mcp_server.tool_retrieval.retriever import (
     AdaptiveToolRetriever,
     build_authorized_catalog,

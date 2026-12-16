@@ -25,15 +25,15 @@ from modules.mcp_server.model import (
     MCPToolRisk,
     MCPTransport,
 )
-from modules.mcp_server.resources.registry.router import router as mcp_registry_router
-from modules.mcp_server.resources.registry.schema import (
+from modules.mcp_server.registry.router import router as mcp_registry_router
+from modules.mcp_server.registry.schema import (
     CreateMCPConnectionRequest,
     CreateMCPServerRequest,
     UpdateMCPToolRequest,
     UpsertUserToolPolicyRequest,
     UserMCPConnectionResponse,
 )
-from modules.mcp_server.resources.registry.service import (
+from modules.mcp_server.registry.service import (
     BUILTIN_MCP_SLUG,
     MCPRegistryService,
 )
@@ -825,7 +825,7 @@ async def test_sync_server_tools_uses_concrete_external_transport_and_indexes() 
         tool_indexer=indexer,
     )
 
-    with patch("modules.mcp_server.resources.registry.service.Client", _FakeRemoteClient):
+    with patch("modules.mcp_server.registry.service.Client", _FakeRemoteClient):
         resp = await service.sync_server_tools(server_id=ext_srv.id)
 
     assert resp.synced_count == 1

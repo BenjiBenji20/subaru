@@ -9,7 +9,7 @@ from loguru import logger
 
 from core.settings import settings
 from modules.mcp_server.model import MCPApprovalMode, MCPToolRisk, MCPTransport
-from modules.mcp_server.resources.registry.schema import ResolvedToolEntry
+from modules.mcp_server.registry.schema import ResolvedToolEntry
 from modules.mcp_server.tool_retrieval.indexer import build_tool_retrieval_card
 from modules.mcp_server.tool_retrieval.schema import (
     ToolCatalogItem,

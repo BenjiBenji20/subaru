@@ -6,7 +6,7 @@ from loguru import logger
 from dependencies.current_user import require_user_profile_and_get_id
 from dependencies.rate_limit import rate_limit_by_user
 from dependencies.rbac_guard import require_permission
-from modules.mcp_server.resources.registry.schema import (
+from modules.mcp_server.registry.schema import (
     CreateMCPConnectionRequest,
     CreateMCPServerRequest,
     DeleteMCPResourceResponse,
@@ -23,7 +23,7 @@ from modules.mcp_server.resources.registry.schema import (
     UserMCPConnectionListResponse,
     UserToolPolicyDetailResponse,
 )
-from modules.mcp_server.resources.registry.service import MCPRegistryService
+from modules.mcp_server.registry.service import MCPRegistryService
 from shares.rbac_enums import SystemPermission
 
 router = APIRouter(tags=["MCP Registry, Governance & User Connections"])

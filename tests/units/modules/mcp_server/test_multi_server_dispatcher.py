@@ -16,7 +16,7 @@ from modules.mcp_server.dispatcher import (
     redact_secret_values,
 )
 from modules.mcp_server.model import MCPApprovalMode, MCPAuthType, MCPToolRisk, MCPTransport
-from modules.mcp_server.resources.registry.schema import ResolvedToolEntry
+from modules.mcp_server.registry.schema import ResolvedToolEntry
 from modules.mcp_server.tool_retrieval.retriever import build_authorized_catalog
 from modules.router.personal_chat.schema import AgenticRequest, MultiStepRequest
 

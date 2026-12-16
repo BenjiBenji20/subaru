@@ -1,6 +1,6 @@
-from modules.mcp_server.resources.registry.repository import MCPRegistryRepository
-from modules.mcp_server.resources.registry.router import router as mcp_registry_router
-from modules.mcp_server.resources.registry.schema import (
+from modules.mcp_server.registry.repository import MCPRegistryRepository
+from modules.mcp_server.registry.router import router as mcp_registry_router
+from modules.mcp_server.registry.schema import (
     CreateMCPConnectionRequest,
     CreateMCPServerRequest,
     ResolvedToolEntry,
@@ -10,7 +10,7 @@ from modules.mcp_server.resources.registry.schema import (
     UpdateMCPToolRequest,
     UpsertUserToolPolicyRequest,
 )
-from modules.mcp_server.resources.registry.service import (
+from modules.mcp_server.registry.service import (
     BUILTIN_MCP_SLUG,
     MCPRegistryService,
 )

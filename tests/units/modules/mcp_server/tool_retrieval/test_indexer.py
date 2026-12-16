@@ -16,8 +16,8 @@ from modules.mcp_server.model import (
     MCPToolRisk,
     MCPTransport,
 )
-from modules.mcp_server.resources.registry.schema import UpdateMCPToolRequest
-from modules.mcp_server.resources.registry.service import (
+from modules.mcp_server.registry.schema import UpdateMCPToolRequest
+from modules.mcp_server.registry.service import (
     BUILTIN_MCP_SLUG,
     MCPRegistryService,
 )

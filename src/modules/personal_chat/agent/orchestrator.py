@@ -13,8 +13,8 @@ from clients.langgraph_checkpointer import get_langgraph_checkpointer
 from clients.postgres_client import postgres_session
 from core.settings import settings
 from exceptions.app_exception import ConflictException, NotFoundException
-from modules.mcp_server.resources.registry.repository import MCPRegistryRepository
-from modules.mcp_server.resources.registry.service import MCPRegistryService
+from modules.mcp_server.registry.repository import MCPRegistryRepository
+from modules.mcp_server.registry.service import MCPRegistryService
 from modules.model_memory.personal_chat.schema import MemoryWriteRequest
 from modules.model_memory.personal_chat.service import PersonalMemoryService
 from modules.personal_chat.agent.model import (

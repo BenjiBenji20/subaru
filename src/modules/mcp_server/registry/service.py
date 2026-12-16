@@ -28,8 +28,8 @@ from modules.mcp_server.model import (
     UserMCPConnection,
     UserToolPolicy,
 )
-from modules.mcp_server.resources.registry.repository import MCPRegistryRepository
-from modules.mcp_server.resources.registry.schema import (
+from modules.mcp_server.registry.repository import MCPRegistryRepository
+from modules.mcp_server.registry.schema import (
     CreateMCPConnectionRequest,
     CreateMCPServerRequest,
     DeleteMCPResourceResponse,

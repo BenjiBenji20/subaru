@@ -12,7 +12,7 @@ from loguru import logger
 
 from modules.mcp_server.crypto import validate_mcp_endpoint_url
 from modules.mcp_server.model import MCPAuthType, MCPTransport
-from modules.mcp_server.resources.registry.schema import ResolvedToolEntry
+from modules.mcp_server.registry.schema import ResolvedToolEntry
 
 _RETRYABLE_HTTP_STATUS_CODES: frozenset[int] = frozenset({502, 503, 504})
 

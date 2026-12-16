@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 from core.settings import settings
-from modules.mcp_server.resources.registry.schema import ResolvedToolEntry
+from modules.mcp_server.registry.schema import ResolvedToolEntry
 from modules.mcp_server.tool_retrieval.schema import ToolCatalogItem
 from modules.model_memory.personal_chat.schema import (
     MemoryReadContext,
