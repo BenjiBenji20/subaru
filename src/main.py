@@ -58,6 +58,9 @@ from modules.system.rbac import rbac_model  # noqa: F401
 from modules.system.session import session_model  # noqa: F401
 
 # import routers & MCP server
+from modules.mcp_server.registry.repository import MCPRegistryRepository
+from modules.mcp_server.registry.router import router as mcp_registry_router
+from modules.mcp_server.registry.service import MCPRegistryService
 from modules.mcp_server.server import mcp_http_app
 from modules.personal_chat.chat.router import router as personal_chat_router
 from modules.personal_chat.folders.router import router as personal_chat_folders_router
@@ -121,6 +124,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 rbac_repo = RBACRepository(db=session)
                 sync_result = await rbac_repo.sync_enums_to_db()
                 logger.info(f"RBAC enum sync on startup completed: {sync_result}")
+
+            async with session_factory() as session:
+                mcp_registry_service = MCPRegistryService(
+                    repo=MCPRegistryRepository(db=session),
+                    rbac_service=None,  # type: ignore[arg-type]
+                )
+                seeded_mcp = await mcp_registry_service.seed_internal_rag_mcp()
+                logger.info(
+                    f"Built-in MCP server seed on startup completed: slug={seeded_mcp.slug}"
+                )
 
             if settings.ENABLE_QDRANT:
                 await init_qdrant_client()
@@ -222,6 +235,7 @@ app.include_router(audit_trail_router)
 app.include_router(ingestion_router)
 app.include_router(personal_chat_folders_router)
 app.include_router(personal_chat_router)
+app.include_router(mcp_registry_router)
 app.mount("/mcp", mcp_http_app)
 
 

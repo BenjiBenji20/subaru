@@ -56,6 +56,7 @@ class ModuleName(str, Enum):
     RBAC = "RBAC"
     SYSTEM = "SYSTEM"
     AUDIT_TRAIL = "AUDIT_TRAIL"
+    MCP = "MCP"
 
 
 MODULE_DESCRIPTIONS: dict[ModuleName, str] = {
@@ -65,6 +66,7 @@ MODULE_DESCRIPTIONS: dict[ModuleName, str] = {
     ModuleName.RBAC: "Role-Based Access Control hierarchy, permission catalog, and security assignments.",
     ModuleName.SYSTEM: "Core system health, operational parameters, and configuration services.",
     ModuleName.AUDIT_TRAIL: "System activity logging, event tracking, and operational audit inspection.",
+    ModuleName.MCP: "MCP server catalog, tool risk governance, and user-scoped tool connections.",
 }
 
 
@@ -85,6 +87,9 @@ class ResourceName(str, Enum):
     AUDIT_LOG = "AUDIT_LOG"
     EXPORT_JOB = "EXPORT_JOB"
     INTEGRITY_CHECK = "INTEGRITY_CHECK"
+    MCP_SERVER = "MCP_SERVER"
+    MCP_TOOL = "MCP_TOOL"
+    MCP_CONNECTION = "MCP_CONNECTION"
 
 
 # Detailed descriptions for client UI and administrative metadata
@@ -101,6 +106,9 @@ RESOURCE_DESCRIPTIONS: dict[ResourceName, str] = {
     ResourceName.AUDIT_LOG: "Enterprise transaction and operational activity log stream.",
     ResourceName.EXPORT_JOB: "Asynchronous and on-demand audit log export tasks.",
     ResourceName.INTEGRITY_CHECK: "Log integrity verification and tamper detection checkpoints.",
+    ResourceName.MCP_SERVER: "Admin-registered internal, self-hosted, and provider MCP servers.",
+    ResourceName.MCP_TOOL: "Synced MCP tools, risk classifications, HIL defaults, and execution gates.",
+    ResourceName.MCP_CONNECTION: "Per-user MCP server credential bindings and tool availability policies.",
 }
 
 
@@ -121,6 +129,7 @@ class ActionName(str, Enum):
     REVOKE = "REVOKE"          # Revoke assigned privileges or invalidate sessions
     GRANT = "GRANT"            # Grant specific privileges
     EXPORT = "EXPORT"          # Export records or report data
+    EXECUTE = "EXECUTE"        # Invoke or execute a registered tool or automated action
 
     # Authentication & Security Lifecycle
     LOGIN = "LOGIN"                    # Successful user authentication
@@ -145,6 +154,7 @@ ACTION_DESCRIPTIONS: dict[ActionName, str] = {
     ActionName.REVOKE: "Revoke assigned privileges or invalidate sessions",
     ActionName.GRANT: "Grant specific privilege to a role or user",
     ActionName.EXPORT: "Generate and download exported file or data report",
+    ActionName.EXECUTE: "Invoke or execute a registered tool or automated action",
     ActionName.LOGIN: "Successful user sign-on and session issuance",
     ActionName.FAILED_LOGIN: "Failed sign-on attempt with invalid credentials",
     ActionName.LOGOUT: "Explicit user sign-out and session invalidation",
@@ -194,6 +204,19 @@ class SystemPermission(str, Enum):
     AUDIT_TRAIL_AUDIT_LOG_EXPORT = f"{ModuleName.AUDIT_TRAIL.value}:{ResourceName.AUDIT_LOG.value}:{ActionName.EXPORT.value}"
     AUDIT_TRAIL_INTEGRITY_READ = f"{ModuleName.AUDIT_TRAIL.value}:{ResourceName.INTEGRITY_CHECK.value}:{ActionName.READ.value}"
 
+    # MCP Server Registry, Tool Governance & User Connections
+    MCP_SERVER_CREATE = f"{ModuleName.MCP.value}:{ResourceName.MCP_SERVER.value}:{ActionName.CREATE.value}"
+    MCP_SERVER_READ = f"{ModuleName.MCP.value}:{ResourceName.MCP_SERVER.value}:{ActionName.READ.value}"
+    MCP_SERVER_UPDATE = f"{ModuleName.MCP.value}:{ResourceName.MCP_SERVER.value}:{ActionName.UPDATE.value}"
+    MCP_SERVER_DELETE = f"{ModuleName.MCP.value}:{ResourceName.MCP_SERVER.value}:{ActionName.DELETE.value}"
+    MCP_TOOL_READ = f"{ModuleName.MCP.value}:{ResourceName.MCP_TOOL.value}:{ActionName.READ.value}"
+    MCP_TOOL_UPDATE = f"{ModuleName.MCP.value}:{ResourceName.MCP_TOOL.value}:{ActionName.UPDATE.value}"
+    MCP_TOOL_EXECUTE = f"{ModuleName.MCP.value}:{ResourceName.MCP_TOOL.value}:{ActionName.EXECUTE.value}"
+    MCP_CONNECTION_CREATE = f"{ModuleName.MCP.value}:{ResourceName.MCP_CONNECTION.value}:{ActionName.CREATE.value}"
+    MCP_CONNECTION_READ = f"{ModuleName.MCP.value}:{ResourceName.MCP_CONNECTION.value}:{ActionName.READ.value}"
+    MCP_CONNECTION_UPDATE = f"{ModuleName.MCP.value}:{ResourceName.MCP_CONNECTION.value}:{ActionName.UPDATE.value}"
+    MCP_CONNECTION_DELETE = f"{ModuleName.MCP.value}:{ResourceName.MCP_CONNECTION.value}:{ActionName.DELETE.value}"
+
 
 class AuditSeverity(str, Enum):
     """Statutory and operational log severity levels."""
@@ -209,6 +232,13 @@ ROLE_DEFAULT_PERMISSIONS: dict[RoleName, set[SystemPermission]] = {
     RoleName.STAFF_USER: {
         SystemPermission.PROFILE_USER_READ,
         SystemPermission.PROFILE_USER_UPDATE,
+        SystemPermission.MCP_SERVER_READ,
+        SystemPermission.MCP_TOOL_READ,
+        SystemPermission.MCP_TOOL_EXECUTE,
+        SystemPermission.MCP_CONNECTION_CREATE,
+        SystemPermission.MCP_CONNECTION_READ,
+        SystemPermission.MCP_CONNECTION_UPDATE,
+        SystemPermission.MCP_CONNECTION_DELETE,
     },
     RoleName.ADMIN: {
         SystemPermission.AUTHENTICATION_USER_READ,
@@ -228,6 +258,17 @@ ROLE_DEFAULT_PERMISSIONS: dict[RoleName, set[SystemPermission]] = {
         SystemPermission.AUDIT_TRAIL_AUDIT_LOG_READ,
         SystemPermission.AUDIT_TRAIL_AUDIT_LOG_EXPORT,
         SystemPermission.AUDIT_TRAIL_INTEGRITY_READ,
+        SystemPermission.MCP_SERVER_CREATE,
+        SystemPermission.MCP_SERVER_READ,
+        SystemPermission.MCP_SERVER_UPDATE,
+        SystemPermission.MCP_SERVER_DELETE,
+        SystemPermission.MCP_TOOL_READ,
+        SystemPermission.MCP_TOOL_UPDATE,
+        SystemPermission.MCP_TOOL_EXECUTE,
+        SystemPermission.MCP_CONNECTION_CREATE,
+        SystemPermission.MCP_CONNECTION_READ,
+        SystemPermission.MCP_CONNECTION_UPDATE,
+        SystemPermission.MCP_CONNECTION_DELETE,
     },
     RoleName.SUPER_ADMIN: set(SystemPermission),
     RoleName.PUBLIC_USER: set(),

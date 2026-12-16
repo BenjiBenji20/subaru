@@ -185,6 +185,11 @@ class Settings(BaseSettings):
     SEED_SUPERADMIN_USERNAME: str = "superadmin1"
     SEED_SUPERADMIN_EMAIL: str = "admin@system.local"
     SEED_SUPERADMIN_PASSWORD: str = "Admin@123456"
+
+    # MCP Governance Security (Credential Encryption & SSRF Allowlist)
+    MCP_CREDENTIAL_ENCRYPTION_KEY: OptionalSecretStr = None
+    MCP_CREDENTIAL_KEY_VERSION: str = "v1"
+    MCP_SSRF_ALLOWED_HOSTS: str = ""
     
     # MODELS - LLM & VLM (VLM overrides fall back to LLM settings when sharing a provider)
     LLM_PROVIDER_URL: str = "https://api.openai.com/v1"
