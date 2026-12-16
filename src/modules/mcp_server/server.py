@@ -5,6 +5,9 @@ from modules.mcp_server.resources.document_retrieval.tool import document_retrie
 from modules.mcp_server.resources.duckdb_sql.tool import duckdb_sql_mcp
 from modules.mcp_server.resources.image_vision.tool import image_vision_mcp
 from modules.mcp_server.resources.turn_memory.tool import turn_memory_mcp
+from modules.mcp_server.resources.workspace_documents.tool import (
+    workspace_documents_mcp,
+)
 
 
 def create_mcp_server(name: str | None = None) -> FastMCP:
@@ -17,5 +20,6 @@ rag_mcp.mount(duckdb_sql_mcp)
 rag_mcp.mount(document_retrieval_mcp)
 rag_mcp.mount(turn_memory_mcp)
 rag_mcp.mount(image_vision_mcp)
+rag_mcp.mount(workspace_documents_mcp)
 
 mcp_http_app = rag_mcp.http_app(path="/")
