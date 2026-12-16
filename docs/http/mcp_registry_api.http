@@ -30,8 +30,8 @@ X-Header: {{secret_header_value}}
 # 1. Admin: Register External MCP Server (Private - MCP_SERVER_CREATE)
 # Validates endpoint URL against SSRF guard (blocks private IPs, localhost, metadata IPs).
 # `serverType`: internal | self_hosted | provider
-# `transport`:  in_process | http_sse | streamable_http
-# `authType`:   none | api_key | bearer | oauth2
+# `transport`:  in_process | sse | streamable_http
+# `authType`:   none | api_key | bearer_token | oauth2
 # Expected: HTTP 201 Created.
 # @name registerServer
 POST {{host}}/api/private/admin/mcp/servers
@@ -46,7 +46,7 @@ Authorization: Bearer {{accessToken}}
   "serverType": "provider",
   "transport": "streamable_http",
   "endpointUrl": "https://mcp.jira.example.com/mcp",
-  "authType": "bearer",
+  "authType": "bearer_token",
   "isActive": true
 }
 

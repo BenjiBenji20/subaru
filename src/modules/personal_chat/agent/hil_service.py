@@ -378,7 +378,7 @@ class HILApprovalService:
             )
 
             # Re-verify LIVE RBAC permissions & mcp_servers.is_active BEFORE executing!
-            resolved_tools, allowed_tool_names, hil_tools = (
+            resolved_tools, allowed_tool_names, hil_tools, server_creds = (
                 await self.orchestrator._resolve_user_mcp_tools(
                     db=db,
                     owner_user_id=owner_user_id,
@@ -494,6 +494,7 @@ class HILApprovalService:
             document_ids=effective_ctx.pinned_document_ids or None,
             allowed_tool_names=allowed_tool_names,
             resolved_tools=resolved_tools,
+            server_credentials=server_creds,
             approval_required_tools=hil_tools,
             checkpoint_state=cp,
         )

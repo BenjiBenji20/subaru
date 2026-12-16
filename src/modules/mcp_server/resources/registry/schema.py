@@ -283,6 +283,7 @@ class ResolvedToolEntry(BaseModel):
     server_name: str = ""
     transport: MCPTransport
     endpoint_url: str | None = None
+    auth_type: MCPAuthType = MCPAuthType.NONE
     tool_name: str
     display_name: str | None = None
     description: str = ""

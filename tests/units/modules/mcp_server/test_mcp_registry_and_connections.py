@@ -771,3 +771,64 @@ async def test_resolve_user_tools_isolates_corrupted_server_credentials() -> Non
     resolved = await service.resolve_user_tools(user_id=user_id)
     assert resolved.allowed_tool_names == {"retrieve_document_chunks"}
     assert broken_srv.id not in resolved.server_credentials
+    assert resolved.tools[0].auth_type == MCPAuthType.NONE
+
+
+@pytest.mark.asyncio
+async def test_sync_server_tools_uses_concrete_external_transport_and_indexes() -> None:
+    from unittest.mock import patch
+    from fastmcp.client.transports import StreamableHttpTransport
+
+    ext_srv = _make_server(
+        slug="jira-sync-test",
+        name="Jira Sync Test",
+        transport=MCPTransport.STREAMABLE_HTTP,
+        endpoint_url="https://mcp.jira.example.com/mcp",
+        auth_type=MCPAuthType.BEARER_TOKEN,
+    )
+    synced_tool = _make_tool(
+        server_id=ext_srv.id,
+        tool_name="jira_create_issue",
+    )
+    repo = _make_mock_repo()
+    repo.get_server_by_id.return_value = ext_srv
+    repo.upsert_synced_tools.return_value = [synced_tool]
+
+    captured_targets: list[object] = []
+
+    class _FakeRemoteClient:
+        def __init__(self, target):
+            captured_targets.append(target)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def list_tools(self):
+            return [
+                SimpleNamespace(
+                    name="jira_create_issue",
+                    title="Create Jira Issue",
+                    description="Create a Jira issue.",
+                    inputSchema={"type": "object", "properties": {"summary": {"type": "string"}}},
+                )
+            ]
+
+    indexer = MagicMock()
+    indexer.upsert_tools = AsyncMock()
+    service = MCPRegistryService(
+        repo=repo,
+        rbac_service=_make_rbac_service(),
+        cipher=MCPCredentialCipher(encryption_key=Fernet.generate_key().decode("utf-8")),
+        tool_indexer=indexer,
+    )
+
+    with patch("modules.mcp_server.resources.registry.service.Client", _FakeRemoteClient):
+        resp = await service.sync_server_tools(server_id=ext_srv.id)
+
+    assert resp.synced_count == 1
+    assert len(captured_targets) == 1
+    assert isinstance(captured_targets[0], StreamableHttpTransport)
+    indexer.upsert_tools.assert_awaited_once()

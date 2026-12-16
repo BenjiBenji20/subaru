@@ -238,16 +238,17 @@ class ChatOrchestratorService:
         *,
         db: Any,
         owner_user_id: UUID,
-    ) -> tuple[list[Any] | None, set[str] | None, set[str]]:
-        """Resolve live post-RBAC MCP tools for `owner_user_id` inside the pre-run short DB tx."""
+    ) -> tuple[list[Any] | None, set[str] | None, set[str], dict[UUID, dict[str, Any]]]:
+        """Resolve live post-RBAC MCP tools & in-memory decrypted credentials inside a short DB tx."""
         if self._mcp_tools_resolver is not None:
             resolved = await self._mcp_tools_resolver(owner_user_id, db)
             if resolved is None:
-                return None, None, set()
+                return None, None, set(), {}
             return (
                 list(resolved.tools) if resolved.tools else None,
                 set(resolved.allowed_tool_names) if resolved.tools else None,
                 set(resolved.approval_required_tools),
+                dict(getattr(resolved, "server_credentials", None) or {}),
             )
 
         try:
@@ -264,11 +265,12 @@ class ChatOrchestratorService:
             )
             resolved = await mcp_svc.resolve_user_tools(user_id=owner_user_id)
             if not resolved.tools:
-                return None, None, set()
+                return None, None, set(), {}
             return (
                 list(resolved.tools),
                 set(resolved.allowed_tool_names),
                 set(resolved.approval_required_tools),
+                dict(resolved.server_credentials or {}),
             )
         except Exception as exc:
             logger.warning(
@@ -277,7 +279,7 @@ class ChatOrchestratorService:
                 type(exc).__name__,
                 exc,
             )
-            return None, None, set()
+            return None, None, set(), {}
 
     # ------------------------------------------------------------------
     # Pre-Run Setup (Short-Lived DB Transaction) + Spawn Detached Worker
@@ -392,7 +394,7 @@ class ChatOrchestratorService:
                 owner_user_id=owner_user_id,
                 conversation_id=conversation_id,
             )
-            resolved_tools, allowed_tool_names, hil_tools = (
+            resolved_tools, allowed_tool_names, hil_tools, server_creds = (
                 await self._resolve_user_mcp_tools(
                     db=db,
                     owner_user_id=owner_user_id,
@@ -455,6 +457,7 @@ class ChatOrchestratorService:
             document_ids=effective_ctx.pinned_document_ids or None,
             allowed_tool_names=allowed_tool_names,
             resolved_tools=resolved_tools,
+            server_credentials=server_creds,
             approval_required_tools=hil_tools,
             max_tool_calls=payload.max_tool_calls,
             max_steps=payload.max_steps,
@@ -543,7 +546,7 @@ class ChatOrchestratorService:
                 owner_user_id=owner_user_id,
                 conversation_id=conversation_id,
             )
-            resolved_tools, allowed_tool_names, hil_tools = (
+            resolved_tools, allowed_tool_names, hil_tools, server_creds = (
                 await self._resolve_user_mcp_tools(
                     db=db,
                     owner_user_id=owner_user_id,
@@ -593,6 +596,7 @@ class ChatOrchestratorService:
             document_ids=effective_ctx.pinned_document_ids or None,
             allowed_tool_names=allowed_tool_names,
             resolved_tools=resolved_tools,
+            server_credentials=server_creds,
             approval_required_tools=hil_tools,
             max_tool_calls=payload.max_tool_calls,
             max_steps=payload.max_steps,
@@ -713,7 +717,7 @@ class ChatOrchestratorService:
                 owner_user_id=owner_user_id,
                 conversation_id=conversation_id,
             )
-            resolved_tools, allowed_tool_names, hil_tools = (
+            resolved_tools, allowed_tool_names, hil_tools, server_creds = (
                 await self._resolve_user_mcp_tools(
                     db=db,
                     owner_user_id=owner_user_id,
@@ -755,6 +759,7 @@ class ChatOrchestratorService:
             document_ids=effective_ctx.pinned_document_ids or None,
             allowed_tool_names=allowed_tool_names,
             resolved_tools=resolved_tools,
+            server_credentials=server_creds,
             approval_required_tools=hil_tools,
             checkpoint_state=cp,
         )

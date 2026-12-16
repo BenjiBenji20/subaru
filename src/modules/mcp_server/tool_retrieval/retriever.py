@@ -8,7 +8,7 @@ from uuid import NAMESPACE_OID, UUID, uuid5
 from loguru import logger
 
 from core.settings import settings
-from modules.mcp_server.model import MCPApprovalMode, MCPToolRisk
+from modules.mcp_server.model import MCPApprovalMode, MCPToolRisk, MCPTransport
 from modules.mcp_server.resources.registry.schema import ResolvedToolEntry
 from modules.mcp_server.tool_retrieval.indexer import build_tool_retrieval_card
 from modules.mcp_server.tool_retrieval.schema import (
@@ -101,18 +101,32 @@ def build_authorized_catalog(
     seen_ids: set[str] = set()
 
     if resolved_tools is not None:
+        bare_counts: dict[str, int] = {}
+        for entry in resolved_tools:
+            tname = getattr(entry, "tool_name", "")
+            if tname:
+                bare_counts[tname] = bare_counts.get(tname, 0) + 1
+
         for entry in resolved_tools:
             if isinstance(entry, ToolCatalogItem):
                 item = entry
+                bare_name = entry.tool_name
             else:
+                bare_name = entry.tool_name
+                is_external = entry.transport != MCPTransport.IN_PROCESS
+                dispatch_name = (
+                    f"{entry.server_slug}__{bare_name}"
+                    if (is_external and bare_counts.get(bare_name, 0) > 1)
+                    else bare_name
+                )
                 item = ToolCatalogItem(
                     tool_id=str(entry.tool_id),
                     server_id=str(entry.server_id),
                     server_slug=entry.server_slug,
                     server_name=entry.server_name,
-                    tool_name=entry.tool_name,
+                    tool_name=dispatch_name,
                     display_name=entry.display_name,
-                    description=(entry.description or "").strip() or entry.tool_name,
+                    description=(entry.description or "").strip() or bare_name,
                     input_schema=dict(
                         entry.input_schema or {"type": "object", "properties": {}}
                     ),
@@ -124,9 +138,13 @@ def build_authorized_catalog(
             if (
                 allowed_tool_names is not None
                 and item.tool_name not in allowed_tool_names
+                and bare_name not in allowed_tool_names
             ):
                 continue
-            if item.tool_name in hil_set and not item.requires_approval:
+            if (
+                (item.tool_name in hil_set or bare_name in hil_set)
+                and not item.requires_approval
+            ):
                 item = item.model_copy(
                     update={"effective_approval_mode": MCPApprovalMode.REQUIRE_HIL}
                 )

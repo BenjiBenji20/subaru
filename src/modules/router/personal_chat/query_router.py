@@ -462,6 +462,7 @@ class QueryRouter:
                 document_ids=req.document_ids,
                 allowed_tool_names=req.allowed_tool_names,
                 resolved_tools=req.resolved_tools,
+                server_credentials=req.server_credentials,
                 max_tool_calls=req.max_tool_calls,
             )
 
@@ -488,6 +489,7 @@ class QueryRouter:
                 document_ids=req.document_ids,
                 allowed_tool_names=req.allowed_tool_names,
                 resolved_tools=req.resolved_tools,
+                server_credentials=req.server_credentials,
                 max_steps=req.max_steps,
                 per_step_timeout_sec=req.per_step_timeout_sec,
             )
@@ -515,6 +517,7 @@ class QueryRouter:
                 document_ids=req.document_ids,
                 allowed_tool_names=req.allowed_tool_names,
                 resolved_tools=req.resolved_tools,
+                server_credentials=req.server_credentials,
                 approval_required_tools=req.approval_required_tools,
                 checkpoint_state=req.checkpoint_state,
                 hil_decision=req.hil_decision,
@@ -617,6 +620,7 @@ class QueryRouter:
                 document_ids=request.document_ids,
                 allowed_tool_names=request.allowed_tool_names,
                 resolved_tools=request.resolved_tools,
+                server_credentials=request.server_credentials,
                 max_steps=request.max_steps,
                 per_step_timeout_sec=request.per_step_timeout_sec,
             )
@@ -638,6 +642,7 @@ class QueryRouter:
                 document_ids=request.document_ids,
                 allowed_tool_names=request.allowed_tool_names,
                 resolved_tools=request.resolved_tools,
+                server_credentials=request.server_credentials,
                 approval_required_tools=request.approval_required_tools,
                 checkpoint_state=request.checkpoint_state,
                 hil_decision=request.hil_decision,

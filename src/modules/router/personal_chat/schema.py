@@ -252,6 +252,12 @@ class SingleStepRequest(BaseModel):
         default=None,
         description="Optional post-RBAC tool catalog resolved via MCPRegistryService.resolve_user_tools().",
     )
+    server_credentials: dict[UUID, dict[str, Any]] = Field(
+        default_factory=dict,
+        repr=False,
+        exclude=True,
+        description="In-memory decrypted per-server MCP credentials (never serialized or checkpointed).",
+    )
     max_tool_calls: int = Field(
         default=3,
         ge=0,
@@ -369,6 +375,12 @@ class MultiStepRequest(BaseModel):
     resolved_tools: list[ToolCatalogItem | ResolvedToolEntry] | None = Field(
         default=None,
         description="Optional post-RBAC tool catalog resolved via MCPRegistryService.resolve_user_tools().",
+    )
+    server_credentials: dict[UUID, dict[str, Any]] = Field(
+        default_factory=dict,
+        repr=False,
+        exclude=True,
+        description="In-memory decrypted per-server MCP credentials (never serialized or checkpointed).",
     )
     max_steps: int | None = Field(
         default=None,
@@ -510,6 +522,12 @@ class RouterDispatchRequest(BaseModel):
     resolved_tools: list[ToolCatalogItem | ResolvedToolEntry] | None = Field(
         default=None,
         description="Optional post-RBAC tool catalog resolved via MCPRegistryService.resolve_user_tools().",
+    )
+    server_credentials: dict[UUID, dict[str, Any]] = Field(
+        default_factory=dict,
+        repr=False,
+        exclude=True,
+        description="In-memory decrypted per-server MCP credentials (never serialized or checkpointed).",
     )
     max_tool_calls: int = Field(
         default=3,
@@ -673,6 +691,12 @@ class AgenticRequest(BaseModel):
     resolved_tools: list[ToolCatalogItem | ResolvedToolEntry] | None = Field(
         default=None,
         description="Optional post-RBAC tool catalog resolved via MCPRegistryService.resolve_user_tools().",
+    )
+    server_credentials: dict[UUID, dict[str, Any]] = Field(
+        default_factory=dict,
+        repr=False,
+        exclude=True,
+        description="In-memory decrypted per-server MCP credentials (never serialized or checkpointed).",
     )
     approval_required_tools: set[str] = Field(
         default_factory=set,

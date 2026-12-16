@@ -15,6 +15,7 @@ from exceptions.app_exception import (
     NotFoundException,
 )
 from modules.mcp_server.crypto import MCPCredentialCipher, validate_mcp_endpoint_url
+from modules.mcp_server.dispatcher import build_external_transport
 from modules.mcp_server.model import (
     MCPApprovalMode,
     MCPAuthType,
@@ -430,7 +431,10 @@ class MCPRegistryService:
 
             target: Any = rag_mcp
         else:
-            target = validate_mcp_endpoint_url(server.endpoint_url or "")
+            target = build_external_transport(
+                transport=server.transport,
+                endpoint_url=server.endpoint_url or "",
+            )
 
         async with Client(target) as mcp_client:
             raw_tools = await mcp_client.list_tools()
@@ -1041,6 +1045,7 @@ class MCPRegistryService:
                         server_name=str(getattr(srv, "name", "") or ""),
                         transport=srv.transport,
                         endpoint_url=srv.endpoint_url,
+                        auth_type=getattr(srv, "auth_type", MCPAuthType.NONE),
                         tool_name=tool.tool_name,
                         display_name=getattr(tool, "display_name", None),
                         description=str(getattr(tool, "description", "") or tool.tool_name),

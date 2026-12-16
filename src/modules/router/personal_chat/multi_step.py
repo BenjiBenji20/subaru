@@ -27,6 +27,7 @@ from clients.langgraph_checkpointer import get_langgraph_checkpointer
 from clients.openai_client import get_llm_client
 from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
+from modules.mcp_server.dispatcher import MultiServerMCPClient
 from modules.mcp_server.schema import ToolRequestScope
 from modules.mcp_server.tool_retrieval.retriever import (
     AdaptiveToolRetriever,
@@ -728,7 +729,12 @@ class MultiStepRouter:
         graph_thread_id = request.graph_thread_id or f"ms-{uuid4()}"
 
         async with tool_request_scope(scope):
-            async with Client(self._get_mcp_server()) as mcp_client:
+            async with MultiServerMCPClient(
+                internal_server=self._get_mcp_server(),
+                resolved_tools=request.resolved_tools,
+                server_credentials=request.server_credentials,
+                client_factory=Client,
+            ) as mcp_client:
                 raw_tools = (
                     []
                     if request.resolved_tools is not None
@@ -752,6 +758,12 @@ class MultiStepRouter:
                     },
                 }
 
+                # Never persist decrypted server_credentials inside LangGraph checkpoints
+                clean_request = (
+                    request.model_copy(update={"server_credentials": {}})
+                    if request.server_credentials
+                    else request
+                )
                 graph_input: Any
                 if request.resume_command is not None:
                     graph_input = Command(resume=request.resume_command)
@@ -759,7 +771,7 @@ class MultiStepRouter:
                     graph_input = None
                 else:
                     graph_input = {
-                        "request": request,
+                        "request": clean_request,
                         "route_start": route_start,
                     }
 

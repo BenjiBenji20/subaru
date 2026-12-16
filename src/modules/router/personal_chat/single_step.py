@@ -26,6 +26,7 @@ from tenacity import (
 from clients.openai_client import get_llm_client
 from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
+from modules.mcp_server.dispatcher import MultiServerMCPClient
 from modules.mcp_server.schema import ToolRequestScope
 from modules.mcp_server.tool_retrieval.retriever import (
     AdaptiveToolRetriever,
@@ -761,14 +762,24 @@ class SingleStepRouter:
             thread_id=request.thread_id,
             document_ids=request.document_ids,
         )
+        clean_request = (
+            request.model_copy(update={"server_credentials": {}})
+            if request.server_credentials
+            else request
+        )
         initial_state: SingleStepState = {
-            "request": request,
+            "request": clean_request,
             "route_start": route_start,
         }
 
         async with tool_request_scope(scope):
             if request.max_tool_calls > 0:
-                async with Client(self._get_mcp_server()) as mcp_client:
+                async with MultiServerMCPClient(
+                    internal_server=self._get_mcp_server(),
+                    resolved_tools=request.resolved_tools,
+                    server_credentials=request.server_credentials,
+                    client_factory=Client,
+                ) as mcp_client:
                     raw_tools = (
                         []
                         if request.resolved_tools is not None
