@@ -280,9 +280,12 @@ class ResolvedToolEntry(BaseModel):
     tool_id: UUID
     server_id: UUID
     server_slug: str
+    server_name: str = ""
     transport: MCPTransport
     endpoint_url: str | None = None
     tool_name: str
+    display_name: str | None = None
+    description: str = ""
     risk_level: MCPToolRisk
     effective_approval_mode: MCPApprovalMode
     input_schema: dict[str, Any] = Field(default_factory=dict)

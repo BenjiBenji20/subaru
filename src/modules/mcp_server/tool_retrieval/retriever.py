@@ -1,0 +1,514 @@
+import asyncio
+from collections.abc import Sequence
+import math
+import re
+from typing import Any
+from uuid import NAMESPACE_OID, UUID, uuid5
+
+from loguru import logger
+
+from core.settings import settings
+from modules.mcp_server.model import MCPApprovalMode, MCPToolRisk
+from modules.mcp_server.resources.registry.schema import ResolvedToolEntry
+from modules.mcp_server.tool_retrieval.indexer import build_tool_retrieval_card
+from modules.mcp_server.tool_retrieval.schema import (
+    ToolCatalogItem,
+    ToolRetrievalHit,
+    ToolSelectionResult,
+)
+from modules.mcp_server.tool_retrieval.vector_store import ToolCatalogVectorStore
+from modules.rag.retriever.document_reranker import DocumentReranker
+from modules.rag.retriever.schema import RetrievedChunk
+
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "has",
+        "have",
+        "i",
+        "in",
+        "is",
+        "it",
+        "need",
+        "of",
+        "on",
+        "or",
+        "should",
+        "that",
+        "the",
+        "this",
+        "to",
+        "use",
+        "user",
+        "with",
+    }
+)
+
+
+def _extract_mcp_tags(tool: Any) -> set[str]:
+    meta = getattr(tool, "meta", None) or {}
+    fastmcp_meta = meta.get("fastmcp") if isinstance(meta, dict) else {}
+    tags = fastmcp_meta.get("tags", []) if isinstance(fastmcp_meta, dict) else []
+    if not tags:
+        raw_tags = getattr(tool, "tags", None)
+        if raw_tags:
+            tags = list(raw_tags)
+    return set(tags)
+
+
+def _to_chunk_uuid(raw_id: str | UUID, index: int) -> UUID:
+    if isinstance(raw_id, UUID):
+        return raw_id
+    try:
+        return UUID(str(raw_id))
+    except (ValueError, TypeError):
+        return uuid5(NAMESPACE_OID, f"mcp-tool:{index}:{raw_id}")
+
+
+def _tokenize(text: str) -> list[str]:
+    return [
+        tok
+        for tok in _TOKEN_RE.findall((text or "").lower().replace("_", " "))
+        if len(tok) > 1 and tok not in _STOPWORDS
+    ]
+
+
+def build_authorized_catalog(
+    *,
+    resolved_tools: Sequence[ToolCatalogItem | ResolvedToolEntry] | None = None,
+    raw_mcp_tools: Sequence[Any] = (),
+    route_tag: str | None = None,
+    allowed_tool_names: set[str] | None = None,
+    approval_required_tools: set[str] | None = None,
+) -> list[ToolCatalogItem]:
+    """Normalize either pre-resolved RBAC tool entries or raw FastMCP tools into `ToolCatalogItem`s.
+
+    Shared by `SingleStepRouter`, `MultiStepRouter`, and `AgenticRouter` so route tag
+    filtering, schema extraction, and HIL approval flags stay consistent across all tiers.
+    """
+    hil_set = approval_required_tools or set()
+    items: list[ToolCatalogItem] = []
+    seen_ids: set[str] = set()
+
+    if resolved_tools is not None:
+        for entry in resolved_tools:
+            if isinstance(entry, ToolCatalogItem):
+                item = entry
+            else:
+                item = ToolCatalogItem(
+                    tool_id=str(entry.tool_id),
+                    server_id=str(entry.server_id),
+                    server_slug=entry.server_slug,
+                    server_name=entry.server_name,
+                    tool_name=entry.tool_name,
+                    display_name=entry.display_name,
+                    description=(entry.description or "").strip() or entry.tool_name,
+                    input_schema=dict(
+                        entry.input_schema or {"type": "object", "properties": {}}
+                    ),
+                    risk_level=entry.risk_level,
+                    effective_approval_mode=entry.effective_approval_mode,
+                    is_enabled_globally=True,
+                )
+
+            if (
+                allowed_tool_names is not None
+                and item.tool_name not in allowed_tool_names
+            ):
+                continue
+            if item.tool_name in hil_set and not item.requires_approval:
+                item = item.model_copy(
+                    update={"effective_approval_mode": MCPApprovalMode.REQUIRE_HIL}
+                )
+            if item.tool_id in seen_ids:
+                continue
+            seen_ids.add(item.tool_id)
+            items.append(item)
+        return items
+
+    for raw in raw_mcp_tools:
+        if route_tag and route_tag not in _extract_mcp_tags(raw):
+            continue
+        tname = str(getattr(raw, "name", "") or "").strip()
+        if not tname:
+            continue
+        if allowed_tool_names is not None and tname not in allowed_tool_names:
+            continue
+
+        tid = str(uuid5(NAMESPACE_OID, f"mcp-tool:{tname}"))
+        if tid in seen_ids:
+            continue
+        seen_ids.add(tid)
+
+        input_schema = (
+            getattr(raw, "input_schema", None)
+            or getattr(raw, "inputSchema", None)
+            or {"type": "object", "properties": {}}
+        )
+        eff_mode = (
+            MCPApprovalMode.REQUIRE_HIL
+            if tname in hil_set
+            else MCPApprovalMode.AUTO_APPROVE
+        )
+        items.append(
+            ToolCatalogItem(
+                tool_id=tid,
+                server_id=None,
+                server_slug="builtin-rag-mcp",
+                server_name="Built-in RAG & Memory Tools",
+                tool_name=tname,
+                display_name=getattr(raw, "title", None),
+                description=(getattr(raw, "description", None) or "").strip() or tname,
+                input_schema=dict(input_schema),
+                risk_level=MCPToolRisk.READ_ONLY,
+                effective_approval_mode=eff_mode,
+                is_enabled_globally=True,
+            )
+        )
+
+    return items
+
+
+def _lexical_fallback_select(
+    query: str,
+    authorized_tools: list[ToolCatalogItem],
+    *,
+    max_k: int,
+) -> list[ToolCatalogItem]:
+    """Offline BM25-lite lexical scorer over Option-2 retrieval cards capped at `max_k`."""
+    if not authorized_tools or max_k <= 0:
+        return []
+
+    query_tokens = _tokenize(query)
+    if not query_tokens:
+        return authorized_tools[:max_k]
+
+    doc_tokens_list: list[list[str]] = [
+        _tokenize(build_tool_retrieval_card(item)) for item in authorized_tools
+    ]
+    n_docs = len(authorized_tools)
+    df: dict[str, int] = {}
+    for tokens in doc_tokens_list:
+        for unique_tok in set(tokens):
+            df[unique_tok] = df.get(unique_tok, 0) + 1
+
+    scored: list[tuple[float, int, ToolCatalogItem]] = []
+    q_set = set(query_tokens)
+    for idx, (item, doc_tokens) in enumerate(zip(authorized_tools, doc_tokens_list)):
+        if not doc_tokens:
+            scored.append((0.0, idx, item))
+            continue
+
+        tf: dict[str, int] = {}
+        for tok in doc_tokens:
+            tf[tok] = tf.get(tok, 0) + 1
+
+        score = 0.0
+        name_tokens = set(_tokenize(item.tool_name))
+        for q_tok in q_set:
+            freq = tf.get(q_tok, 0)
+            if freq > 0:
+                idf = math.log((n_docs + 1.0) / (df.get(q_tok, 0) + 0.5)) + 1.0
+                score += idf * (1.0 + math.log(freq))
+                if q_tok in name_tokens:
+                    score += 1.5
+        scored.append((score, idx, item))
+
+    scored.sort(key=lambda entry: (-entry[0], entry[1]))
+    positive = [item for score, _idx, item in scored if score > 0.0]
+    if positive:
+        return positive[:max_k]
+    return [item for _score, _idx, item in scored[:max_k]]
+
+
+class AdaptiveToolRetriever:
+    """Post-RBAC adaptive MCP tool retriever with `<= 3` bypass & Dynamic Top-K Pruning (`max_k = 3`).
+
+    Invariants:
+    - Never retrieves tools outside the caller's post-ABAC/RBAC `authorized_tools` list.
+    - When `len(authorized_tools) <= bypass_threshold` (default `3`), returns all authorized
+      tools immediately at `0 ms` with zero Qdrant, embedding, or reranker calls.
+    - When `len(authorized_tools) > bypass_threshold`, queries Qdrant with a strict
+      `tool_id IN authorized_tool_ids` pre-filter, reranks via `DocumentReranker`
+      (Two-Anchor calibration + Dynamic Top-K Pruning capped at `max_k = 3`), and hydrates
+      full `ToolCatalogItem` specs strictly from the in-memory authorized map.
+    - Degrades seamlessly to in-memory lexical fallback when Qdrant is disabled, empty,
+      or transiently unreachable.
+    """
+
+    def __init__(
+        self,
+        *,
+        vector_store: ToolCatalogVectorStore | None = None,
+        reranker: DocumentReranker | None = None,
+        bypass_threshold: int | None = None,
+        max_k: int | None = None,
+        min_score: float | None = None,
+        relative_ratio: float | None = None,
+        recall_top_k: int = 12,
+        token_budget: int = 4000,
+    ) -> None:
+        self.vector_store = vector_store or ToolCatalogVectorStore()
+        self.bypass_threshold = (
+            bypass_threshold
+            if bypass_threshold is not None
+            else settings.MCP_TOOL_BYPASS_THRESHOLD
+        )
+        self.max_k = max_k if max_k is not None else settings.MCP_TOOL_RETRIEVAL_MAX_K
+        self.min_score = (
+            min_score
+            if min_score is not None
+            else settings.MCP_TOOL_RETRIEVAL_MIN_SCORE
+        )
+        self.relative_ratio = (
+            relative_ratio
+            if relative_ratio is not None
+            else settings.RERANKER_RELATIVE_RATIO
+        )
+        self.recall_top_k = max(1, recall_top_k)
+        self.token_budget = max(256, token_budget)
+        self.reranker = reranker or DocumentReranker(
+            min_score=self.min_score,
+            relative_ratio=self.relative_ratio,
+        )
+
+    @staticmethod
+    def _deduplicate_authorized(
+        authorized_tools: Sequence[ToolCatalogItem],
+    ) -> tuple[list[ToolCatalogItem], dict[str, ToolCatalogItem]]:
+        ordered: list[ToolCatalogItem] = []
+        by_id: dict[str, ToolCatalogItem] = {}
+        for item in authorized_tools:
+            tid = str(item.tool_id)
+            if tid in by_id:
+                continue
+            by_id[tid] = item
+            ordered.append(item)
+        return ordered, by_id
+
+    async def _rerank_and_hydrate(
+        self,
+        *,
+        query: str,
+        hits: list[ToolRetrievalHit],
+        authorized_map: dict[str, ToolCatalogItem],
+        max_k: int,
+    ) -> list[ToolCatalogItem]:
+        chunks: list[RetrievedChunk] = []
+        chunk_to_tool_id: dict[UUID, str] = {}
+
+        for idx, hit in enumerate(hits):
+            tid = str(hit.tool_id)
+            tool_item = authorized_map.get(tid)
+            if tool_item is None:
+                # Defense-in-depth: drop any tool_id not present in caller's authorized set
+                continue
+            chunk_uuid = _to_chunk_uuid(tid, idx)
+            if chunk_uuid in chunk_to_tool_id:
+                continue
+            chunk_to_tool_id[chunk_uuid] = tid
+            body = (hit.retrieval_text or "").strip() or build_tool_retrieval_card(
+                tool_item
+            )
+            chunks.append(
+                RetrievedChunk(
+                    chunk_id=chunk_uuid,
+                    score=float(hit.rrf_score or 0.0),
+                    chunk_type="mcp_tool",
+                    content=body,
+                    path="",
+                )
+            )
+
+        if not chunks:
+            return []
+
+        kept_chunks = await self.reranker.rerank(
+            query=query,
+            documents=chunks,
+            max_k=max_k,
+            token_budget=self.token_budget,
+        )
+        hydrated: list[ToolCatalogItem] = []
+        for chunk in kept_chunks:
+            tid = chunk_to_tool_id.get(chunk.chunk_id)
+            if tid and tid in authorized_map:
+                hydrated.append(authorized_map[tid])
+        return hydrated[:max_k]
+
+    async def select_tools(
+        self,
+        *,
+        thought_query: str,
+        authorized_tools: Sequence[ToolCatalogItem],
+        max_k: int | None = None,
+    ) -> ToolSelectionResult:
+        """Select up to `max_k` (default 3) authorized tools matching the model's `thought_query`."""
+        ordered, authorized_map = self._deduplicate_authorized(authorized_tools)
+        if not ordered:
+            return ToolSelectionResult()
+
+        # Rule: if <= bypass_threshold (3) tools exist after ABAC/RBAC, return all at 0 ms
+        if len(ordered) <= self.bypass_threshold:
+            return ToolSelectionResult(
+                tools=ordered,
+                bypassed_retrieval=True,
+                used_fallback=False,
+                queries_run=[],
+            )
+
+        eff_max_k = max(1, min(max_k if max_k is not None else self.max_k, self.max_k))
+        cleaned_query = (thought_query or "").strip()
+        if not cleaned_query:
+            return ToolSelectionResult(
+                tools=ordered[:eff_max_k],
+                bypassed_retrieval=False,
+                used_fallback=True,
+                queries_run=[],
+            )
+
+        hits: list[ToolRetrievalHit] = []
+        qdrant_attempted = False
+        if self.vector_store.is_available():
+            qdrant_attempted = True
+            try:
+                raw_hits = await self.vector_store.hybrid_search_authorized(
+                    query=cleaned_query,
+                    authorized_tool_ids=list(authorized_map.keys()),
+                    top_k=min(len(ordered), self.recall_top_k),
+                )
+                # Strict post-RBAC hydration guard
+                hits = [h for h in raw_hits if str(h.tool_id) in authorized_map]
+            except Exception as exc:
+                logger.warning(
+                    "Adaptive tool Qdrant retrieval failed ({}: {}); using lexical fallback.",
+                    type(exc).__name__,
+                    exc,
+                )
+                hits = []
+
+        if not hits:
+            if qdrant_attempted:
+                logger.debug(
+                    "No Qdrant tool hits matched authorized catalog; using lexical fallback."
+                )
+            fallback_tools = _lexical_fallback_select(
+                cleaned_query,
+                ordered,
+                max_k=eff_max_k,
+            )
+            return ToolSelectionResult(
+                tools=fallback_tools,
+                bypassed_retrieval=False,
+                used_fallback=True,
+                queries_run=[cleaned_query],
+            )
+
+        hydrated = await self._rerank_and_hydrate(
+            query=cleaned_query,
+            hits=hits,
+            authorized_map=authorized_map,
+            max_k=eff_max_k,
+        )
+        return ToolSelectionResult(
+            tools=hydrated,
+            bypassed_retrieval=False,
+            used_fallback=False,
+            queries_run=[cleaned_query],
+        )
+
+    async def select_tools_for_thoughts(
+        self,
+        *,
+        thoughts: Sequence[str],
+        authorized_tools: Sequence[ToolCatalogItem],
+        max_per_thought: int | None = None,
+        max_total: int | None = None,
+    ) -> ToolSelectionResult:
+        """Run bounded concurrent tool lookups for multiple model thoughts and deduplicate by `tool_id`."""
+        ordered, _ = self._deduplicate_authorized(authorized_tools)
+        if not ordered:
+            return ToolSelectionResult()
+
+        if len(ordered) <= self.bypass_threshold:
+            return ToolSelectionResult(
+                tools=ordered,
+                bypassed_retrieval=True,
+                used_fallback=False,
+                queries_run=[],
+            )
+
+        cleaned_thoughts: list[str] = []
+        seen_q: set[str] = set()
+        for raw in thoughts:
+            q = (raw or "").strip()
+            if not q:
+                continue
+            key = q.lower()
+            if key in seen_q:
+                continue
+            seen_q.add(key)
+            cleaned_thoughts.append(q)
+            if len(cleaned_thoughts) >= 5:
+                break
+
+        if not cleaned_thoughts:
+            cap = max_total if max_total is not None else self.max_k
+            return ToolSelectionResult(
+                tools=ordered[: max(1, cap)],
+                bypassed_retrieval=False,
+                used_fallback=True,
+                queries_run=[],
+            )
+
+        sem = asyncio.Semaphore(3)
+
+        async def _run_one(q: str) -> ToolSelectionResult:
+            async with sem:
+                return await self.select_tools(
+                    thought_query=q,
+                    authorized_tools=ordered,
+                    max_k=max_per_thought,
+                )
+
+        per_thought_results = await asyncio.gather(
+            *(_run_one(q) for q in cleaned_thoughts)
+        )
+
+        merged: list[ToolCatalogItem] = []
+        seen_ids: set[str] = set()
+        used_fallback = False
+        for res in per_thought_results:
+            used_fallback = used_fallback or res.used_fallback
+            for tool in res.tools:
+                if tool.tool_id in seen_ids:
+                    continue
+                seen_ids.add(tool.tool_id)
+                merged.append(tool)
+                if max_total is not None and len(merged) >= max_total:
+                    break
+            if max_total is not None and len(merged) >= max_total:
+                break
+
+        return ToolSelectionResult(
+            tools=merged,
+            bypassed_retrieval=False,
+            used_fallback=used_fallback,
+            queries_run=cleaned_thoughts,
+        )
+
+
+__all__ = [
+    "AdaptiveToolRetriever",
+    "build_authorized_catalog",
+]
