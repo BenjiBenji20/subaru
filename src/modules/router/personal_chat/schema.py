@@ -721,4 +721,163 @@ class AgenticResponse(BaseModel):
     latency_ms: float = Field(description="Total route execution time in milliseconds.")
 
 
+# ===========================================================================================
+# UNIVERSAL CHILD LABOURER (DYNAMIC REACT WORKER) DTOs
+# ===========================================================================================
+
+
+class ChildLabourerObservation(BaseModel):
+    """Single observed outcome from an action or tool execution inside ChildLabourer."""
+
+    cycle: int = Field(ge=1, description="1-based ReAct cycle number.")
+    action_type: Literal["tool_call", "reasoning", "hil_rejected"] = Field(
+        default="tool_call",
+        description="Category of observed action.",
+    )
+    tool_name: str | None = Field(
+        default=None,
+        description="MCP tool name executed (None for pure reasoning steps).",
+    )
+    arguments: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Arguments passed to the tool.",
+    )
+    success: bool = Field(default=True, description="Whether the action succeeded.")
+    output: str = Field(default="", description="Compact serialized tool output or reasoning.")
+    error: str | None = Field(default=None, description="Error or rejection reason if failed.")
+
+
+class ChildLabourerInput(BaseModel):
+    """Tool-agnostic task contract passed into the universal `ChildLabourer` subgraph."""
+
+    task_id: str = Field(
+        default="task_1",
+        min_length=1,
+        max_length=64,
+        description="Unique actor/task identifier used for tracing and StagnationTracker isolation.",
+    )
+    title: str = Field(
+        default="Execute task",
+        min_length=1,
+        max_length=200,
+        description="Short human-readable task title.",
+    )
+    goal: str = Field(
+        min_length=1,
+        description="Primary objective the ChildLabourer must accomplish and verify.",
+    )
+    instruction: str = Field(
+        min_length=1,
+        description="Detailed execution directive or user prompt for this task.",
+    )
+    acceptance_criteria: list[str] = Field(
+        default_factory=list,
+        description="Concrete criteria checked during the Verify phase before completion.",
+    )
+    tool_hints: list[str] = Field(
+        default_factory=list,
+        description="Optional initial capability hints (e.g. from Supervisor) to seed discovery.",
+    )
+    prior_context: str | None = Field(
+        default=None,
+        description="Optional upstream findings from earlier waves or prior turns.",
+    )
+    route: PipelineRoute = Field(
+        default=PipelineRoute.AGENTIC,
+        description="Owning route label used on emitted RouterStreamEvent envelopes.",
+    )
+    user_id: UUID | None = Field(
+        default=None,
+        description="Owning user UUID for RAG/MCP tenant scoping.",
+    )
+    thread_id: str | None = Field(
+        default=None,
+        description="Conversation thread ID for turn memory scoping.",
+    )
+    document_ids: list[UUID] | None = Field(
+        default=None,
+        description="Optional pinned RAG document IDs in scope.",
+    )
+    memory_context: MemoryReadContext | None = Field(
+        default=None,
+        description="Optional Topic Bucket conversation memory context.",
+    )
+    custom_instructions: str | None = Field(
+        default=None,
+        description="Optional Folder + Conversation custom instructions.",
+    )
+    initial_chunks: list[RetrievedChunk] = Field(
+        default_factory=list,
+        description="Optional pre-hydrated document chunks seeding this worker.",
+    )
+    enable_hil: bool = Field(
+        default=True,
+        description="When True, HIL-flagged tools trigger native LangGraph interrupt().",
+    )
+    approval_required_tools: set[str] = Field(
+        default_factory=set,
+        description="Tool names requiring human approval before execution.",
+    )
+    per_step_timeout_sec: float = Field(
+        default=25.0,
+        ge=1.0,
+        le=120.0,
+        description="Timeout in seconds for a single MCP tool invocation.",
+    )
+    soft_cycle_checkpoint: int = Field(
+        default_factory=lambda: settings.AGENT_SOFT_CYCLE_CHECKPOINT,
+        ge=1,
+        description="Resumable soft cycle checkpoint threshold (replaces hard tool caps).",
+    )
+    raise_on_connection_error: bool = Field(
+        default=True,
+        description=(
+            "When True, MCP transport/connection errors propagate so LangGraph checkpoints "
+            "preserve state for exact-node resume once the outage resolves."
+        ),
+    )
+
+
+class ChildLabourerOutput(BaseModel):
+    """Structured verified outcome returned by a `ChildLabourer` execution."""
+
+    task_id: str = Field(description="Completed task ID.")
+    title: str = Field(description="Completed task title.")
+    status: Literal["succeeded", "blocked", "failed"] = Field(
+        default="succeeded",
+        description="Terminal outcome of this ChildLabourer run.",
+    )
+    output: str = Field(default="", description="Verified answer or work deliverable.")
+    blocker_reason: str | None = Field(
+        default=None,
+        description="Structured explanation when status is 'blocked' or 'failed'.",
+    )
+    verification_passed: bool = Field(
+        default=True,
+        description="True when the Verify node confirmed acceptance criteria were met.",
+    )
+    verification_feedback: str | None = Field(
+        default=None,
+        description="Concise summary from the final Verify check.",
+    )
+    cycles_used: int = Field(default=0, ge=0, description="Number of ReAct cycles executed.")
+    tool_calls: list[ToolCallTrace] = Field(
+        default_factory=list,
+        description="All MCP tool calls executed by this ChildLabourer.",
+    )
+    observations: list[ChildLabourerObservation] = Field(
+        default_factory=list,
+        description="Chronological observed action outcomes.",
+    )
+    citations: list[Citation] = Field(
+        default_factory=list,
+        description="Deduplicated document citations gathered during execution.",
+    )
+    chunks: list[RetrievedChunk] = Field(
+        default_factory=list,
+        description="Hydrated chunks collected during execution.",
+    )
+    latency_ms: float = Field(default=0.0, ge=0.0, description="Total worker execution time in ms.")
+
+
 RouterDispatchRequest.model_rebuild()
