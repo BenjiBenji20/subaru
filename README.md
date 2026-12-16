@@ -101,6 +101,7 @@ Before invoking vector search or spawning agents, every incoming request passes 
 ### Read the Full Documentation
 - **[Query Complexity Router](docs/pipeline/query-router.md)**
 - **[Adaptive MCP Tool Retrieval](docs/pipeline/adaptive-tool-retrieval.md)**
+- **[Turn Tracker & Stagnation Detection](docs/pipeline/turn-tracker-and-stagnation.md)**
 
 ---
 
