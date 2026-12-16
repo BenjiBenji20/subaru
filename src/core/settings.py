@@ -141,6 +141,35 @@ def parse_sync_database_url(raw_url: str) -> str:
     )
 
 
+def parse_psycopg_dsn(raw_url: str) -> str:
+    """Normalize a PostgreSQL URL to a libpq/``psycopg`` DSN (``postgresql://...``)."""
+    url = raw_url.strip()
+    if not url:
+        return ""
+    if url.startswith("postgresql+asyncpg://"):
+        url = url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    elif url.startswith("postgresql+psycopg://"):
+        url = url.replace("postgresql+psycopg://", "postgresql://", 1)
+    elif url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql://", 1)
+
+    parsed = urlsplit(url)
+    remaining_params = [
+        (key, val)
+        for key, val in parse_qsl(parsed.query, keep_blank_values=True)
+        if key.lower() not in {"schema", "pgbouncer"}
+    ]
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(remaining_params),
+            parsed.fragment,
+        )
+    )
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -162,6 +191,7 @@ class Settings(BaseSettings):
     ENABLE_S3: bool = True
     ENABLE_DUCKDB: bool = True
     ENABLE_REDIS: bool = True
+    ENABLE_LANGGRAPH_CHECKPOINTER: bool = True
     ENABLE_AUTH_MIDDLEWARE: bool = True
     GREETINGS_FILE_PATH: OptionalStr = None
     
@@ -196,6 +226,14 @@ class Settings(BaseSettings):
     MCP_TOOL_BYPASS_THRESHOLD: int = 3
     MCP_TOOL_RETRIEVAL_MAX_K: int = 3
     MCP_TOOL_RETRIEVAL_MIN_SCORE: float = 0.25
+
+    # Durable LangGraph Checkpointer & ReAct Stagnation Guardrails
+    LANGGRAPH_CHECKPOINTER_MIN_POOL_SIZE: int = 1
+    LANGGRAPH_CHECKPOINTER_MAX_POOL_SIZE: int = 5
+    AGENT_STAGNATION_WARN_THRESHOLD: int = 2
+    AGENT_STAGNATION_BLOCK_THRESHOLD: int = 3
+    AGENT_SOFT_CYCLE_CHECKPOINT: int = 40
+    AGENT_GRAPH_RECURSION_LIMIT: int = 120
     
     # MODELS - LLM & VLM (VLM overrides fall back to LLM settings when sharing a provider)
     LLM_PROVIDER_URL: str = "https://api.openai.com/v1"
@@ -406,6 +444,11 @@ class Settings(BaseSettings):
             disable_prepared_statements=self.DB_DISABLE_PREPARED_STATEMENTS,
         )
         return connect_args
+
+    @property
+    def langgraph_checkpointer_dsn(self) -> str:
+        """Normalized libpq DSN (``postgresql://...``) for LangGraph Postgres checkpointer."""
+        return parse_psycopg_dsn(self._raw_database_url())
 
 
 settings = Settings()

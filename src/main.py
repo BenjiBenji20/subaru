@@ -17,6 +17,10 @@ from clients.duckdb_client import (
     init_duckdb_client,
 )
 from clients.embedder_client import close_embedder_connection, init_embedder_client
+from clients.langgraph_checkpointer import (
+    close_langgraph_checkpointer,
+    init_langgraph_checkpointer,
+)
 from clients.openai_client import close_model_connection, init_model_clients
 from clients.postgres_client import (
     close_postgres_connection,
@@ -118,6 +122,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await init_postgres_client()
             logger.info(" Startup -> Postgres initialized successfully.")
 
+            if settings.ENABLE_LANGGRAPH_CHECKPOINTER:
+                await init_langgraph_checkpointer()
+                logger.info(" Startup -> LangGraph Postgres checkpointer initialized successfully.")
+            else:
+                logger.info(
+                    " Startup -> LangGraph Postgres checkpointer disabled by configuration "
+                    "(ENABLE_LANGGRAPH_CHECKPOINTER=False); using InMemorySaver fallback."
+                )
+
             # Idempotently sync RBAC roles and permissions from code enums
             logger.info("Synchronizing RBAC enums and default presets to database...")
             session_factory = postgres_session()
@@ -203,6 +216,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         for name, closer in (
             ("S3", close_s3_connection),
             ("Qdrant", close_qdrant_connection),
+            ("LangGraphCheckpointer", close_langgraph_checkpointer),
             ("Postgres", close_postgres_connection),
             ("Embedder", close_embedder_connection),
             ("OpenAI", close_model_connection),
