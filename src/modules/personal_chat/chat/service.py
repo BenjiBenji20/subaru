@@ -1,23 +1,80 @@
+import asyncio
 from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import Depends
+from loguru import logger
 from sqlalchemy.exc import IntegrityError
 
 from core.settings import settings
+from database.s3_service import S3StorageService
 from exceptions.app_exception import ConflictException, NotFoundException
-from modules.personal_chat.chat.model import ConversationDocument
+from modules.model_memory.personal_chat.service import PersonalMemoryService
+from modules.personal_chat.chat.model import (
+    CitationType,
+    Conversation,
+    ConversationDocument,
+    ConversationStatus,
+    Message,
+    MessageCitation,
+    MessageRole,
+)
 from modules.personal_chat.chat.repository import ChatRepository
 from modules.personal_chat.chat.schema import (
+    BranchMessageItem,
+    ConversationDetailResponse,
+    ConversationListResponse,
+    ConversationMessagesResponse,
+    ConversationResponse,
+    CreateConversationRequest,
     DeleteResourceResponse,
     EffectiveChatContext,
+    ForkConversationRequest,
+    ForkConversationResponse,
+    MessageCitationItem,
     PinDocumentRequest,
     PinnedDocumentItem,
     PinnedDocumentListResponse,
     PinnedDocumentResponse,
+    SwitchBranchRequest,
+    SwitchBranchResponse,
+    UpdateConversationRequest,
 )
 from modules.rag.ingestion_pipeline.model import Document
+from utils.maintain_cache_key import MaintainCacheKeyUtils
 from utils.schema_response import SchemaResponseDetails
+
+
+def get_personal_memory_service() -> PersonalMemoryService:
+    """FastAPI DI provider for PersonalMemoryService lifecycle hooks."""
+    return PersonalMemoryService()
+
+
+def get_optional_s3_service() -> S3StorageService | None:
+    """FastAPI DI provider returning S3StorageService when S3 is enabled."""
+    if not settings.ENABLE_S3:
+        return None
+    return S3StorageService()
+
+
+def _conversation_to_response(conv: Conversation) -> ConversationResponse:
+    return ConversationResponse(
+        id=conv.id,
+        owner_user_id=conv.owner_user_id,
+        folder_id=conv.folder_id,
+        title=conv.title,
+        custom_instructions=conv.custom_instructions,
+        model_override=conv.model_override,
+        visibility=conv.visibility,
+        status=conv.status,
+        active_leaf_message_id=conv.active_leaf_message_id,
+        forked_from_conversation_id=conv.forked_from_conversation_id,
+        forked_from_message_id=conv.forked_from_message_id,
+        turn_count=conv.turn_count,
+        last_message_at=conv.last_message_at,
+        created_at=conv.created_at,
+        updated_at=conv.updated_at,
+    )
 
 
 def _conv_pin_to_item(
@@ -35,11 +92,600 @@ def _conv_pin_to_item(
     )
 
 
-class ChatService:
-    """Business logic for conversation pinned RAG documents and effective context resolution."""
+def _resolve_active_path(
+    all_messages: list[Message],
+    active_leaf_id: UUID | None,
+) -> list[Message]:
+    """Walk parent pointers from `active_leaf_id` to root (chronological root -> leaf)."""
+    if not all_messages:
+        return []
+    by_id = {m.id: m for m in all_messages}
+    start_msg = by_id.get(active_leaf_id) if active_leaf_id else all_messages[-1]
+    if start_msg is None:
+        start_msg = all_messages[-1]
 
-    def __init__(self, repo: ChatRepository = Depends()) -> None:
+    path: list[Message] = []
+    visited: set[UUID] = set()
+    curr: Message | None = start_msg
+    while curr is not None and curr.id not in visited:
+        visited.add(curr.id)
+        path.append(curr)
+        curr = by_id.get(curr.parent_message_id) if curr.parent_message_id else None
+    path.reverse()
+    return path
+
+
+def _resolve_downward_leaf(
+    all_messages: list[Message],
+    target_message_id: UUID,
+) -> UUID:
+    """Walk downward along latest children from `target_message_id` to resolve the branch leaf."""
+    children_by_parent: dict[UUID | None, list[Message]] = {}
+    for msg in all_messages:
+        children_by_parent.setdefault(msg.parent_message_id, []).append(msg)
+
+    curr = target_message_id
+    visited: set[UUID] = {curr}
+    while True:
+        children = children_by_parent.get(curr) or []
+        if not children:
+            return curr
+        next_child = children[-1].id
+        if next_child in visited:
+            return curr
+        visited.add(next_child)
+        curr = next_child
+
+
+def _build_sibling_map(all_messages: list[Message]) -> dict[UUID | None, list[UUID]]:
+    siblings: dict[UUID | None, list[UUID]] = {}
+    for msg in all_messages:
+        siblings.setdefault(msg.parent_message_id, []).append(msg.id)
+    return siblings
+
+
+class ChatService:
+    """Business logic for personal conversations, message/thread branching, pins & context."""
+
+    def __init__(
+        self,
+        repo: ChatRepository = Depends(),
+        memory_service: PersonalMemoryService = Depends(get_personal_memory_service),
+        s3_service: S3StorageService | None = Depends(get_optional_s3_service),
+    ) -> None:
         self.repo = repo
+        self.memory_service = memory_service
+        self.s3_service = s3_service
+
+    # ------------------------------------------------------------------
+    # Conversation CRUD
+    # ------------------------------------------------------------------
+
+    async def create_conversation(
+        self,
+        *,
+        owner_user_id: UUID,
+        payload: CreateConversationRequest,
+    ) -> ConversationDetailResponse:
+        if payload.folder_id is not None:
+            folder = await self.repo.get_owned_folder(
+                owner_user_id=owner_user_id,
+                folder_id=payload.folder_id,
+            )
+            if folder is None:
+                raise NotFoundException(
+                    message="Folder not found.",
+                    error_code="FOLDER_NOT_FOUND",
+                )
+
+        try:
+            conv = await self.repo.create_conversation(
+                owner_user_id=owner_user_id,
+                title=payload.title,
+                folder_id=payload.folder_id,
+                custom_instructions=payload.custom_instructions,
+                model_override=payload.model_override,
+            )
+            await self.repo.db.commit()
+            await self.repo.db.refresh(conv)
+        except Exception:
+            await self.repo.db.rollback()
+            raise
+
+        return ConversationDetailResponse(
+            conversation=_conversation_to_response(conv),
+            response_details=SchemaResponseDetails(
+                status=True,
+                description="Conversation created successfully.",
+                count=1,
+            ),
+        )
+
+    async def list_conversations(
+        self,
+        *,
+        owner_user_id: UUID,
+        folder_id: UUID | None = None,
+        status: ConversationStatus | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ConversationListResponse:
+        rows = await self.repo.list_conversations(
+            owner_user_id=owner_user_id,
+            folder_id=folder_id,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+        items = [_conversation_to_response(row) for row in rows]
+        return ConversationListResponse(
+            conversations=items,
+            response_details=SchemaResponseDetails(
+                status=True,
+                description="Conversations retrieved successfully.",
+                count=len(items),
+            ),
+        )
+
+    async def get_conversation(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+    ) -> ConversationDetailResponse:
+        conv = await self.repo.get_conversation_by_id(
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+        )
+        if conv is None:
+            raise NotFoundException(
+                message="Conversation not found.",
+                error_code="CONVERSATION_NOT_FOUND",
+            )
+        return ConversationDetailResponse(
+            conversation=_conversation_to_response(conv),
+            response_details=SchemaResponseDetails(
+                status=True,
+                description="Conversation retrieved successfully.",
+                count=1,
+            ),
+        )
+
+    async def update_conversation(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+        payload: UpdateConversationRequest,
+    ) -> ConversationDetailResponse:
+        conv = await self.repo.get_conversation_by_id(
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+        )
+        if conv is None:
+            raise NotFoundException(
+                message="Conversation not found.",
+                error_code="CONVERSATION_NOT_FOUND",
+            )
+
+        updates = payload.model_dump(exclude_unset=True)
+        if "title" in updates and updates["title"] is None:
+            updates.pop("title")
+        if "status" in updates and updates["status"] is None:
+            updates.pop("status")
+
+        if "folder_id" in updates and updates["folder_id"] is not None:
+            folder = await self.repo.get_owned_folder(
+                owner_user_id=owner_user_id,
+                folder_id=updates["folder_id"],
+            )
+            if folder is None:
+                raise NotFoundException(
+                    message="Folder not found.",
+                    error_code="FOLDER_NOT_FOUND",
+                )
+
+        if updates:
+            try:
+                conv = await self.repo.update_conversation(conv, updates)
+                await self.repo.db.commit()
+                await self.repo.db.refresh(conv)
+            except Exception:
+                await self.repo.db.rollback()
+                raise
+
+        return ConversationDetailResponse(
+            conversation=_conversation_to_response(conv),
+            response_details=SchemaResponseDetails(
+                status=True,
+                description="Conversation updated successfully.",
+                count=1,
+            ),
+        )
+
+    async def delete_conversation(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+    ) -> DeleteResourceResponse:
+        conv = await self.repo.get_conversation_by_id(
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+        )
+        if conv is None:
+            raise NotFoundException(
+                message="Conversation not found.",
+                error_code="CONVERSATION_NOT_FOUND",
+            )
+
+        try:
+            await self.repo.delete_conversation(conv)
+            await self.repo.db.commit()
+        except Exception:
+            await self.repo.db.rollback()
+            raise
+
+        # Best-effort Redis cache cleanup for deleted conversation
+        try:
+            if settings.ENABLE_REDIS:
+                await MaintainCacheKeyUtils().invalidate_conversation_memory_cache(
+                    conversation_id=conversation_id,
+                    include_turns=True,
+                )
+        except Exception as exc:
+            logger.warning(
+                "Post-delete memory cache cleanup skipped for conversation={} ({}: {}).",
+                conversation_id,
+                type(exc).__name__,
+                exc,
+            )
+
+        return DeleteResourceResponse(
+            deleted=True,
+            resource_id=conversation_id,
+            response_details=SchemaResponseDetails(
+                status=True,
+                description="Conversation deleted successfully.",
+                count=1,
+            ),
+        )
+
+    # ------------------------------------------------------------------
+    # Active Branch Transcript, Message Branching & Copy-on-Fork
+    # ------------------------------------------------------------------
+
+    async def _hydrate_citations(
+        self,
+        citations: list[MessageCitation],
+        *,
+        hydrate_images: bool = True,
+    ) -> list[MessageCitationItem]:
+        if not citations:
+            return []
+
+        ordered = sorted(citations, key=lambda c: c.citation_index)
+        signed_urls: dict[UUID, str] = {}
+
+        if hydrate_images and self.s3_service is not None:
+            image_targets = [
+                (cit.id, cit.chunk_asset.storage_key)
+                for cit in ordered
+                if cit.citation_type == CitationType.IMAGE_ASSET
+                and cit.chunk_asset is not None
+                and cit.chunk_asset.storage_key
+            ]
+            if image_targets:
+                async def _sign_one(cit_id: UUID, key: str) -> tuple[UUID, str | None]:
+                    try:
+                        url = await self.s3_service.generate_download_url(
+                            object_key=key,
+                            expires_in=settings.EXPIRES_IN,
+                        )
+                        return cit_id, url
+                    except Exception as exc:
+                        logger.warning(
+                            "Citation image signing failed for key='{}' ({}: {}).",
+                            key,
+                            type(exc).__name__,
+                            exc,
+                        )
+                        return cit_id, None
+
+                results = await asyncio.gather(
+                    *(_sign_one(cid, key) for cid, key in image_targets)
+                )
+                signed_urls = {cid: url for cid, url in results if url is not None}
+
+        items: list[MessageCitationItem] = []
+        for cit in ordered:
+            items.append(
+                MessageCitationItem(
+                    id=cit.id,
+                    citation_index=cit.citation_index,
+                    citation_type=cit.citation_type,
+                    document_id=cit.document_id,
+                    document_filename=(
+                        cit.document.filename if cit.document is not None else None
+                    ),
+                    chunk_asset_id=cit.chunk_asset_id,
+                    tabular_table_id=cit.tabular_table_id,
+                    duckdb_table_name=(
+                        cit.tabular_table.duckdb_table_name
+                        if cit.tabular_table is not None
+                        else None
+                    ),
+                    qdrant_chunk_id=cit.qdrant_chunk_id,
+                    page_number=cit.page_number,
+                    relevance_score=cit.relevance_score,
+                    excerpt=cit.excerpt,
+                    image_url=signed_urls.get(cit.id),
+                )
+            )
+        return items
+
+    async def _build_branch_message_items(
+        self,
+        all_messages: list[Message],
+        active_leaf_id: UUID | None,
+        *,
+        hydrate_images: bool = True,
+    ) -> list[BranchMessageItem]:
+        active_path = _resolve_active_path(all_messages, active_leaf_id)
+        sibling_map = _build_sibling_map(all_messages)
+
+        hydrated_citations_per_msg = await asyncio.gather(
+            *(
+                self._hydrate_citations(
+                    list(msg.citations or []),
+                    hydrate_images=hydrate_images,
+                )
+                for msg in active_path
+            )
+        )
+
+        items: list[BranchMessageItem] = []
+        for msg, cits in zip(active_path, hydrated_citations_per_msg):
+            siblings = sibling_map.get(msg.parent_message_id, [msg.id])
+            try:
+                branch_index = siblings.index(msg.id) + 1
+            except ValueError:
+                branch_index = 1
+            items.append(
+                BranchMessageItem(
+                    id=msg.id,
+                    conversation_id=msg.conversation_id,
+                    parent_message_id=msg.parent_message_id,
+                    turn_index=msg.turn_index,
+                    role=msg.role,
+                    content=msg.content,
+                    status=msg.status,
+                    model_name=msg.model_name,
+                    token_count=msg.token_count,
+                    metadata_json=dict(msg.metadata_json or {}),
+                    citations=cits,
+                    branch_index=branch_index,
+                    branch_count=max(1, len(siblings)),
+                    sibling_ids=siblings,
+                    created_at=msg.created_at,
+                )
+            )
+        return items
+
+    async def list_messages(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+        hydrate_images: bool = True,
+    ) -> ConversationMessagesResponse:
+        conv = await self.repo.get_conversation_by_id(
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+        )
+        if conv is None:
+            raise NotFoundException(
+                message="Conversation not found.",
+                error_code="CONVERSATION_NOT_FOUND",
+            )
+
+        all_messages = await self.repo.list_conversation_messages_with_citations(
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+        )
+        branch_items = await self._build_branch_message_items(
+            all_messages,
+            conv.active_leaf_message_id,
+            hydrate_images=hydrate_images,
+        )
+        resolved_leaf = (
+            branch_items[-1].id if branch_items else conv.active_leaf_message_id
+        )
+        return ConversationMessagesResponse(
+            conversation_id=conv.id,
+            active_leaf_message_id=resolved_leaf,
+            messages=branch_items,
+            response_details=SchemaResponseDetails(
+                status=True,
+                description="Active branch messages retrieved successfully.",
+                count=len(branch_items),
+            ),
+        )
+
+    async def switch_branch(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+        payload: SwitchBranchRequest,
+    ) -> SwitchBranchResponse:
+        conv = await self.repo.get_conversation_by_id(
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+        )
+        if conv is None:
+            raise NotFoundException(
+                message="Conversation not found.",
+                error_code="CONVERSATION_NOT_FOUND",
+            )
+
+        all_messages = await self.repo.list_conversation_messages_with_citations(
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+        )
+        msg_ids = {m.id for m in all_messages}
+        if payload.target_message_id not in msg_ids:
+            raise NotFoundException(
+                message="Target message not found in this conversation.",
+                error_code="MESSAGE_NOT_FOUND",
+            )
+
+        previous_leaf = conv.active_leaf_message_id
+        resolved_leaf = _resolve_downward_leaf(all_messages, payload.target_message_id)
+        active_path = _resolve_active_path(all_messages, resolved_leaf)
+        active_asst_ids = [
+            m.id for m in active_path if m.role == MessageRole.ASSISTANT
+        ]
+
+        try:
+            await self.repo.update_conversation(
+                conv,
+                {
+                    "active_leaf_message_id": resolved_leaf,
+                    "turn_count": len(active_asst_ids),
+                },
+            )
+            await self.repo.db.commit()
+        except Exception:
+            await self.repo.db.rollback()
+            raise
+
+        # Sync Personal Memory active-branch flags across Postgres, Qdrant, and Redis
+        if self.memory_service is not None:
+            try:
+                await self.memory_service.on_branch_switch(
+                    user_id=owner_user_id,
+                    conversation_id=conversation_id,
+                    active_assistant_message_ids=active_asst_ids,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Memory branch switch sync failed for conversation={} ({}: {}).",
+                    conversation_id,
+                    type(exc).__name__,
+                    exc,
+                )
+
+        branch_items = await self._build_branch_message_items(
+            all_messages,
+            resolved_leaf,
+            hydrate_images=True,
+        )
+        return SwitchBranchResponse(
+            conversation_id=conv.id,
+            previous_leaf_message_id=previous_leaf,
+            active_leaf_message_id=resolved_leaf,
+            messages=branch_items,
+            response_details=SchemaResponseDetails(
+                status=True,
+                description="Conversation branch switched successfully.",
+                count=len(branch_items),
+            ),
+        )
+
+    async def fork_conversation(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+        payload: ForkConversationRequest,
+    ) -> ForkConversationResponse:
+        source_conv = await self.repo.get_conversation_by_id(
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+        )
+        if source_conv is None:
+            raise NotFoundException(
+                message="Conversation not found.",
+                error_code="CONVERSATION_NOT_FOUND",
+            )
+
+        dest_folder_id = (
+            payload.folder_id
+            if payload.folder_id is not None
+            else source_conv.folder_id
+        )
+        if payload.folder_id is not None:
+            folder = await self.repo.get_owned_folder(
+                owner_user_id=owner_user_id,
+                folder_id=payload.folder_id,
+            )
+            if folder is None:
+                raise NotFoundException(
+                    message="Destination folder not found.",
+                    error_code="FOLDER_NOT_FOUND",
+                )
+
+        all_messages = await self.repo.list_conversation_messages_with_citations(
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+        )
+        if payload.source_message_id not in {m.id for m in all_messages}:
+            raise NotFoundException(
+                message="Source message not found in this conversation.",
+                error_code="MESSAGE_NOT_FOUND",
+            )
+
+        linear_path = _resolve_active_path(all_messages, payload.source_message_id)
+        fork_title = payload.title or f"Fork of {source_conv.title}"
+
+        try:
+            forked_conv, copied_msg_id_map = await self.repo.copy_on_fork(
+                owner_user_id=owner_user_id,
+                source_conversation=source_conv,
+                source_message_id=payload.source_message_id,
+                linear_messages=linear_path,
+                title=fork_title,
+                folder_id=dest_folder_id,
+                copy_pinned_documents=payload.copy_pinned_documents,
+            )
+            await self.repo.db.commit()
+            await self.repo.db.refresh(forked_conv)
+        except Exception:
+            await self.repo.db.rollback()
+            raise
+
+        # Sync Personal Memory Copy-on-Fork into target conversation (PG + Qdrant + Redis)
+        if self.memory_service is not None and copied_msg_id_map:
+            try:
+                await self.memory_service.on_conversation_fork(
+                    user_id=owner_user_id,
+                    source_conversation_id=source_conv.id,
+                    target_conversation_id=forked_conv.id,
+                    copied_message_id_map=copied_msg_id_map,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Memory fork sync failed for source={} target={} ({}: {}).",
+                    source_conv.id,
+                    forked_conv.id,
+                    type(exc).__name__,
+                    exc,
+                )
+
+        return ForkConversationResponse(
+            conversation=_conversation_to_response(forked_conv),
+            copied_message_count=len(copied_msg_id_map),
+            response_details=SchemaResponseDetails(
+                status=True,
+                description="Conversation forked successfully.",
+                count=len(copied_msg_id_map),
+            ),
+        )
+
+    # ------------------------------------------------------------------
+    # Conversation Pinned RAG Documents & Effective Context Resolver
+    # ------------------------------------------------------------------
 
     async def pin_document(
         self,
@@ -58,7 +704,6 @@ class ChatService:
                 error_code="CONVERSATION_NOT_FOUND",
             )
 
-        # Cross-tenant pinning guard: strictly verify document ownership in ingestion.documents
         doc = await self.repo.get_owned_document(
             owner_user_id=owner_user_id,
             document_id=payload.document_id,
@@ -200,7 +845,6 @@ class ChatService:
 
         folder = conversation.folder
 
-        # 1. Merge custom instructions (Folder baseline -> Conversation override/addendum)
         instruction_parts: list[str] = []
         if folder is not None and (folder.custom_instructions or "").strip():
             instruction_parts.append(folder.custom_instructions.strip())
@@ -208,14 +852,12 @@ class ChatService:
             instruction_parts.append(conversation.custom_instructions.strip())
         merged_instructions = "\n\n".join(instruction_parts) if instruction_parts else None
 
-        # 2. Resolve model precedence: conversation.model_override -> folder.default_model -> MAIN_LLM_MODEL_NAME
         conv_model = (conversation.model_override or "").strip() or None
         folder_model = (
             (folder.default_model or "").strip() or None if folder is not None else None
         )
         effective_model = conv_model or folder_model or settings.MAIN_LLM_MODEL_NAME
 
-        # 3. Merge distinct pinned document UUIDs (None when zero pins -> search all user docs)
         ordered_doc_ids: list[UUID] = []
         seen_ids: set[UUID] = set()
         if folder is not None:

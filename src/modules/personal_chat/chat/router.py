@@ -1,21 +1,210 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
+from loguru import logger
 
 from dependencies.current_user import require_user_profile_and_get_id
 from dependencies.rate_limit import rate_limit_by_user
+from modules.personal_chat.chat.model import ConversationStatus
 from modules.personal_chat.chat.schema import (
+    ConversationDetailResponse,
+    ConversationListResponse,
+    ConversationMessagesResponse,
+    CreateConversationRequest,
     DeleteResourceResponse,
+    ForkConversationRequest,
+    ForkConversationResponse,
     PinDocumentRequest,
     PinnedDocumentListResponse,
     PinnedDocumentResponse,
+    SwitchBranchRequest,
+    SwitchBranchResponse,
+    UpdateConversationRequest,
 )
 from modules.personal_chat.chat.service import ChatService
 
 router = APIRouter(
     prefix="/api/private/chat/conversations",
-    tags=["Personal Chat: Conversations & Pinned Documents"],
+    tags=["Personal Chat: Conversations, Branching & Pinned Documents"],
 )
+
+
+# =====================================================================
+# Conversation CRUD
+# =====================================================================
+
+
+@router.post(
+    "",
+    summary="Create a new personal chat conversation",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ConversationDetailResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=30, window_sec=60))],
+)
+async def create_conversation(
+    payload: CreateConversationRequest,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    service: ChatService = Depends(),
+) -> ConversationDetailResponse:
+    logger.info("User {} creating personal chat conversation.", user_id)
+    return await service.create_conversation(owner_user_id=user_id, payload=payload)
+
+
+@router.get(
+    "",
+    summary="List personal chat conversations ordered by recent activity",
+    status_code=status.HTTP_200_OK,
+    response_model=ConversationListResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=60, window_sec=60))],
+)
+async def list_conversations(
+    folder_id: UUID | None = Query(default=None),
+    conv_status: ConversationStatus | None = Query(default=None, alias="status"),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    service: ChatService = Depends(),
+) -> ConversationListResponse:
+    return await service.list_conversations(
+        owner_user_id=user_id,
+        folder_id=folder_id,
+        status=conv_status,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/{conversation_id}",
+    summary="Get a personal chat conversation by ID",
+    status_code=status.HTTP_200_OK,
+    response_model=ConversationDetailResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=60, window_sec=60))],
+)
+async def get_conversation(
+    conversation_id: UUID,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    service: ChatService = Depends(),
+) -> ConversationDetailResponse:
+    return await service.get_conversation(
+        owner_user_id=user_id,
+        conversation_id=conversation_id,
+    )
+
+
+@router.patch(
+    "/{conversation_id}",
+    summary="Update conversation metadata, folder, instructions, or status",
+    status_code=status.HTTP_200_OK,
+    response_model=ConversationDetailResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=30, window_sec=60))],
+)
+async def update_conversation(
+    conversation_id: UUID,
+    payload: UpdateConversationRequest,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    service: ChatService = Depends(),
+) -> ConversationDetailResponse:
+    return await service.update_conversation(
+        owner_user_id=user_id,
+        conversation_id=conversation_id,
+        payload=payload,
+    )
+
+
+@router.delete(
+    "/{conversation_id}",
+    summary="Delete a personal chat conversation",
+    status_code=status.HTTP_200_OK,
+    response_model=DeleteResourceResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=30, window_sec=60))],
+)
+async def delete_conversation(
+    conversation_id: UUID,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    service: ChatService = Depends(),
+) -> DeleteResourceResponse:
+    logger.info("User {} deleting conversation {}.", user_id, conversation_id)
+    return await service.delete_conversation(
+        owner_user_id=user_id,
+        conversation_id=conversation_id,
+    )
+
+
+# =====================================================================
+# Active Branch Transcript, Branch Switching & Copy-on-Fork
+# =====================================================================
+
+
+@router.get(
+    "/{conversation_id}/messages",
+    summary="Get active-branch messages with sibling branch info and hydrated citations",
+    status_code=status.HTTP_200_OK,
+    response_model=ConversationMessagesResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=60, window_sec=60))],
+)
+async def list_conversation_messages(
+    conversation_id: UUID,
+    hydrate_images: bool = Query(default=True),
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    service: ChatService = Depends(),
+) -> ConversationMessagesResponse:
+    return await service.list_messages(
+        owner_user_id=user_id,
+        conversation_id=conversation_id,
+        hydrate_images=hydrate_images,
+    )
+
+
+@router.post(
+    "/{conversation_id}/branches/switch",
+    summary="Switch the active message branch to a selected sibling/target message",
+    status_code=status.HTTP_200_OK,
+    response_model=SwitchBranchResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=30, window_sec=60))],
+)
+async def switch_conversation_branch(
+    conversation_id: UUID,
+    payload: SwitchBranchRequest,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    service: ChatService = Depends(),
+) -> SwitchBranchResponse:
+    return await service.switch_branch(
+        owner_user_id=user_id,
+        conversation_id=conversation_id,
+        payload=payload,
+    )
+
+
+@router.post(
+    "/{conversation_id}/fork",
+    summary="Copy-on-Fork a conversation up to a source message into a new independent chat",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ForkConversationResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=20, window_sec=60))],
+)
+async def fork_conversation(
+    conversation_id: UUID,
+    payload: ForkConversationRequest,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    service: ChatService = Depends(),
+) -> ForkConversationResponse:
+    logger.info(
+        "User {} forking conversation {} at message {}.",
+        user_id,
+        conversation_id,
+        payload.source_message_id,
+    )
+    return await service.fork_conversation(
+        owner_user_id=user_id,
+        conversation_id=conversation_id,
+        payload=payload,
+    )
+
+
+# =====================================================================
+# Conversation Pinned RAG Documents
+# =====================================================================
 
 
 @router.post(
