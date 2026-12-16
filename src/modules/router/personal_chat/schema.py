@@ -4,6 +4,8 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 from core.settings import settings
+from modules.mcp_server.resources.registry.schema import ResolvedToolEntry
+from modules.mcp_server.tool_retrieval.schema import ToolCatalogItem
 from modules.model_memory.personal_chat.schema import (
     MemoryReadContext,
     MemoryTurnSummary,
@@ -246,6 +248,10 @@ class SingleStepRequest(BaseModel):
         default=None,
         description="Optional user policy allowlist intersecting single_step MCP tools.",
     )
+    resolved_tools: list[ToolCatalogItem | ResolvedToolEntry] | None = Field(
+        default=None,
+        description="Optional post-RBAC tool catalog resolved via MCPRegistryService.resolve_user_tools().",
+    )
     max_tool_calls: int = Field(
         default=3,
         ge=0,
@@ -342,6 +348,10 @@ class MultiStepRequest(BaseModel):
     allowed_tool_names: set[str] | None = Field(
         default=None,
         description="Optional user policy allowlist intersecting multi_step MCP tools.",
+    )
+    resolved_tools: list[ToolCatalogItem | ResolvedToolEntry] | None = Field(
+        default=None,
+        description="Optional post-RBAC tool catalog resolved via MCPRegistryService.resolve_user_tools().",
     )
     max_steps: int = Field(
         default=6,
@@ -449,6 +459,10 @@ class RouterDispatchRequest(BaseModel):
     allowed_tool_names: set[str] | None = Field(
         default=None,
         description="Optional user MCP tool policy allowlist.",
+    )
+    resolved_tools: list[ToolCatalogItem | ResolvedToolEntry] | None = Field(
+        default=None,
+        description="Optional post-RBAC tool catalog resolved via MCPRegistryService.resolve_user_tools().",
     )
     max_tool_calls: int = Field(
         default=3,
@@ -620,6 +634,10 @@ class AgenticRequest(BaseModel):
     allowed_tool_names: set[str] | None = Field(
         default=None,
         description="Optional user MCP tool policy allowlist.",
+    )
+    resolved_tools: list[ToolCatalogItem | ResolvedToolEntry] | None = Field(
+        default=None,
+        description="Optional post-RBAC tool catalog resolved via MCPRegistryService.resolve_user_tools().",
     )
     approval_required_tools: set[str] = Field(
         default_factory=set,

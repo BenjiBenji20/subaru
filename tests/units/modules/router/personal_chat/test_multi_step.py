@@ -293,3 +293,64 @@ async def test_multi_step_recovers_cleanly_from_tool_failure(
     assert len(res.tool_calls) == 1
     assert res.tool_calls[0].success is False
     assert res.tool_calls[0].error is not None
+
+
+@pytest.mark.anyio
+async def test_multi_step_applies_adaptive_tool_retrieval_with_subqueries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+    from modules.mcp_server.tool_retrieval.retriever import AdaptiveToolRetriever
+    from modules.mcp_server.tool_retrieval.vector_store import ToolCatalogVectorStore
+
+    disabled_store = MagicMock(spec=ToolCatalogVectorStore)
+    disabled_store.is_available.return_value = False
+    tool_retriever = AdaptiveToolRetriever(
+        vector_store=disabled_store,
+        bypass_threshold=3,
+        max_k=3,
+    )
+
+    openai_client = _make_openai_mock(monkeypatch)
+    openai_client.chat.completions.parse.return_value = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    parsed=_SubQueryPlanWire(
+                        sub_queries=[
+                            "Inspect architecture diagram image in S3",
+                            "Run SQL sum aggregation on Excel revenue spreadsheet",
+                        ]
+                    ),
+                    content=None,
+                )
+            )
+        ]
+    )
+    openai_client.chat.completions.create.return_value = _make_text_stream(
+        "Synthesized visual and SQL analysis."
+    )
+
+    router = MultiStepRouter(
+        client=openai_client,
+        retriever=SimpleNamespace(retrieve=AsyncMock(return_value=[])),
+        reranker=SimpleNamespace(rerank=AsyncMock(return_value=[])),
+        hydrator=SimpleNamespace(hydrate=AsyncMock(return_value=[])),
+        mcp_server=rag_mcp,
+        tool_retriever=tool_retriever,
+    )
+    res = await router.run(
+        MultiStepRequest(
+            query="Compare the architecture diagram with Q4 Excel revenue totals",
+            user_id=uuid4(),
+            max_steps=2,
+        )
+    )
+
+    assert "Synthesized visual and SQL analysis" in res.model_answer
+    sent_tools = openai_client.chat.completions.create.await_args.kwargs["tools"]
+    # 5 tools in rag_mcp (> 3) pruned via sub_queries to <= 3 matching inspect_image + run_duckdb_sql
+    assert 1 <= len(sent_tools) <= 3
+    sent_names = {t["function"]["name"] for t in sent_tools}
+    assert "inspect_image" in sent_names
+    assert "run_duckdb_sql" in sent_names

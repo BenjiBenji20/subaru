@@ -315,3 +315,58 @@ async def test_single_step_executes_real_fastmcp_tool_and_enforces_max_tool_call
     ]
     assert len(tool_messages) == 1
     assert "Redis lock TTL is 90 seconds." in tool_messages[0]["content"]
+
+
+@pytest.mark.anyio
+async def test_single_step_applies_adaptive_tool_retrieval_when_more_than_three_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+    from modules.mcp_server.tool_retrieval.retriever import AdaptiveToolRetriever
+    from modules.mcp_server.tool_retrieval.vector_store import ToolCatalogVectorStore
+    from modules.rag.chunkings.schema import AssetMetadata
+
+    disabled_store = MagicMock(spec=ToolCatalogVectorStore)
+    disabled_store.is_available.return_value = False
+    tool_retriever = AdaptiveToolRetriever(
+        vector_store=disabled_store,
+        bypass_threshold=3,
+        max_k=3,
+    )
+
+    openai_client = _make_openai_mock(monkeypatch)
+    openai_client.chat.completions.create.return_value = _make_text_stream(
+        "The diagram shows 3 microservices."
+    )
+
+    router = SingleStepRouter(
+        client=openai_client,
+        mcp_server=rag_mcp,
+        tool_retriever=tool_retriever,
+    )
+    res = await router.run(
+        SingleStepRequest(
+            query="What does the architecture diagram image show?",
+            user_id=uuid4(),
+            chunks=[
+                RetrievedChunk(
+                    chunk_id=uuid4(),
+                    score=0.92,
+                    chunk_type="image",
+                    content="Architecture diagram figure",
+                    asset_metadata=AssetMetadata(
+                        asset_id=str(uuid4()),
+                        asset_key="s3://bucket/diagram.png",
+                    ),
+                )
+            ],
+            max_tool_calls=2,
+        )
+    )
+
+    assert "3 microservices" in res.model_answer
+    sent_tools = openai_client.chat.completions.create.await_args.kwargs["tools"]
+    # rag_mcp has 5 tools (> 3), so adaptive retriever pruned tools to <= 3 including inspect_image
+    assert 1 <= len(sent_tools) <= 3
+    sent_names = [t["function"]["name"] for t in sent_tools]
+    assert "inspect_image" in sent_names

@@ -31,6 +31,12 @@ from clients.openai_client import get_llm_client
 from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
 from modules.mcp_server.schema import ToolRequestScope
+from modules.mcp_server.tool_retrieval.retriever import (
+    AdaptiveToolRetriever,
+    build_authorized_catalog,
+    select_route_tools,
+)
+from modules.mcp_server.tool_retrieval.schema import ToolCatalogItem
 from modules.rag.retriever.asset_hydrator import AssetHydrator
 from modules.rag.retriever.document_reranker import DocumentReranker
 from modules.rag.retriever.document_retriever import DocumentRetriever
@@ -48,8 +54,6 @@ from modules.router.personal_chat.single_step import (
     _NO_EVIDENCE_FALLBACK_ANSWER,
     _ZERO_CHUNK_HONESTY_ADDENDUM,
     _chunks_to_citations,
-    _extract_mcp_tags,
-    _mcp_tool_to_openai_schema,
     _serialize_tool_result,
 )
 from shares.route_enums import PipelineRoute
@@ -96,6 +100,7 @@ class MultiStepState(TypedDict, total=False):
     route_start: float
     sub_queries: list[str]
     chunks: list[RetrievedChunk]
+    selected_openai_tools: list[dict[str, Any]]
     messages: list[dict[str, Any]]
     pending_tool_calls: list[dict[str, Any]]
     steps_used: int
@@ -122,6 +127,7 @@ class MultiStepRouter:
         reranker: DocumentReranker | None = None,
         hydrator: AssetHydrator | None = None,
         mcp_server: Any | None = None,
+        tool_retriever: AdaptiveToolRetriever | None = None,
         model_name: str | None = None,
         temperature: float = 0.2,
         max_tokens: int = 1800,
@@ -136,6 +142,7 @@ class MultiStepRouter:
         self._reranker = reranker
         self._hydrator = hydrator
         self._mcp_server = mcp_server
+        self._tool_retriever = tool_retriever
         self.model_name = (
             model_name if model_name is not None else settings.MAIN_LLM_MODEL_NAME
         )
@@ -169,6 +176,11 @@ class MultiStepRouter:
 
             self._mcp_server = rag_mcp
         return self._mcp_server
+
+    def _get_tool_retriever(self) -> AdaptiveToolRetriever:
+        if self._tool_retriever is None:
+            self._tool_retriever = AdaptiveToolRetriever()
+        return self._tool_retriever
 
     @retry(
         retry=retry_if_exception_type(
@@ -525,6 +537,23 @@ class MultiStepRouter:
             if scope is not None:
                 scope.register_chunks(chunks)
 
+            authorized_tools: list[ToolCatalogItem] = (
+                configurable.get("authorized_tools") or []
+            )
+            selected_openai_tools: list[dict[str, Any]] = []
+            if authorized_tools:
+                tool_sel = await select_route_tools(
+                    retriever=router._get_tool_retriever(),
+                    authorized_tools=authorized_tools,
+                    thoughts=sub_queries or [req.query],
+                    chunks=chunks,
+                    memory_context=req.memory_context,
+                    max_total=settings.MCP_TOOL_RETRIEVAL_MAX_K,
+                )
+                selected_openai_tools = [
+                    t.to_openai_tool_schema() for t in tool_sel.tools
+                ]
+
             system_prompt = router._build_system_prompt(req, chunks, sub_queries)
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": system_prompt},
@@ -532,6 +561,7 @@ class MultiStepRouter:
             ]
             return {
                 "chunks": chunks,
+                "selected_openai_tools": selected_openai_tools,
                 "messages": messages,
                 "pending_tool_calls": [],
                 "steps_used": 0,
@@ -548,7 +578,11 @@ class MultiStepRouter:
             req = state["request"]
             configurable = (config or {}).get("configurable") or {}
             mcp_client = configurable.get("mcp_client")
-            openai_tools: list[dict[str, Any]] = configurable.get("openai_tools") or []
+            openai_tools: list[dict[str, Any]] = (
+                state.get("selected_openai_tools")
+                if state.get("selected_openai_tools") is not None
+                else (configurable.get("openai_tools") or [])
+            )
 
             messages = list(state.get("messages") or [])
             answer_parts = list(state.get("answer_parts") or [])
@@ -894,17 +928,17 @@ class MultiStepRouter:
 
         async with tool_request_scope(scope):
             async with Client(self._get_mcp_server()) as mcp_client:
-                openai_tools: list[dict[str, Any]] = []
-                raw_tools = await mcp_client.list_tools()
-                for tool in raw_tools:
-                    if _MULTI_STEP_TAG not in _extract_mcp_tags(tool):
-                        continue
-                    if (
-                        request.allowed_tool_names is not None
-                        and tool.name not in request.allowed_tool_names
-                    ):
-                        continue
-                    openai_tools.append(_mcp_tool_to_openai_schema(tool))
+                raw_tools = (
+                    []
+                    if request.resolved_tools is not None
+                    else await mcp_client.list_tools()
+                )
+                authorized_tools = build_authorized_catalog(
+                    resolved_tools=request.resolved_tools,
+                    raw_mcp_tools=raw_tools,
+                    route_tag=_MULTI_STEP_TAG,
+                    allowed_tool_names=request.allowed_tool_names,
+                )
 
                 async for event in self.graph.astream(
                     initial_state,
@@ -912,7 +946,7 @@ class MultiStepRouter:
                         "configurable": {
                             "scope": scope,
                             "mcp_client": mcp_client,
-                            "openai_tools": openai_tools,
+                            "authorized_tools": authorized_tools,
                         }
                     },
                     stream_mode="custom",

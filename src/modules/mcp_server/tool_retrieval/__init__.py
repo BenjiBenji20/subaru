@@ -8,6 +8,8 @@ from modules.mcp_server.tool_retrieval.indexer import (
 from modules.mcp_server.tool_retrieval.retriever import (
     AdaptiveToolRetriever,
     build_authorized_catalog,
+    build_context_tool_cues,
+    select_route_tools,
 )
 from modules.mcp_server.tool_retrieval.schema import (
     ToolCatalogItem,
@@ -31,9 +33,11 @@ __all__ = [
     "ToolRetrievalHit",
     "ToolSelectionResult",
     "build_authorized_catalog",
+    "build_context_tool_cues",
     "build_tool_retrieval_card",
     "compute_retrieval_hash",
     "extract_input_param_names",
     "get_mcp_tool_retrieval_service",
     "orm_tool_to_catalog_item",
+    "select_route_tools",
 ]

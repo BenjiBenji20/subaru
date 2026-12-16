@@ -7,11 +7,14 @@ import pytest
 from tenacity import wait_none
 
 from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.tool_retrieval.retriever import AdaptiveToolRetriever
+from modules.mcp_server.tool_retrieval.vector_store import ToolCatalogVectorStore
 from modules.rag.retriever.schema import RetrievedChunk
 from modules.router.personal_chat.agentic import (
     AgenticRouter,
     _AgenticPlanWire,
     _SubTaskWire,
+    _ToolThoughtsWire,
     _ValidationWire,
 )
 from modules.router.personal_chat.schema import (
@@ -170,7 +173,11 @@ async def test_agentic_parallel_wave_document_edit_and_validation_retry(
         feedback="All criteria satisfied.",
         corrective_instruction=None,
     )
+    thoughts_wire = _ToolThoughtsWire(
+        thoughts=["Search uploaded travel policy documents"]
+    )
     client.chat.completions.parse.side_effect = [
+        SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=thoughts_wire, content=None))]),
         SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=plan_wire, content=None))]),
         SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=val_fail, content=None))]),
         SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=val_pass, content=None))]),
@@ -327,3 +334,158 @@ async def test_agentic_hil_pause_then_resume_approve_and_reject(
     assert res_rejected.tool_calls == []
     assert res_rejected.task_results[0].status == "rejected"
     assert "Do not run" in (res_rejected.task_results[0].error or "")
+
+
+@pytest.mark.anyio
+async def test_agentic_planner_receives_full_tool_specs_and_sanitizes_hallucinations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _make_openai_mock(monkeypatch)
+    # Planner hallucinates an unauthorized tool name; sanitizer must downgrade it to research
+    plan_wire = _AgenticPlanWire(
+        goal="Inspect chart and summarize",
+        needs_clarification=False,
+        clarification_question=None,
+        subtasks=[
+            _SubTaskWire(
+                task_id="t1",
+                title="Try unknown tool",
+                instruction="Summarize chart findings",
+                task_type="tool_action",
+                depends_on=[],
+                tool_name="nonexistent_evil_tool",
+                tool_arguments_json="{}",
+                requires_approval=False,
+            )
+        ],
+        validation_criteria=[],
+    )
+    client.chat.completions.parse.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(parsed=plan_wire, content=None))]
+    )
+    client.chat.completions.create.side_effect = [
+        _make_worker_completion("Downgraded research output."),
+        _make_text_stream("Final grounded summary."),
+    ]
+
+    # Only 2 allowed tools -> <= 3 bypass (no _derive_tool_thoughts LLM call!)
+    router = AgenticRouter(client=client, mcp_server=rag_mcp)
+    res = await router.run(
+        AgenticRequest(
+            query="Inspect the chart",
+            allowed_tool_names={"inspect_image", "run_duckdb_sql"},
+        )
+    )
+
+    # Exactly 1 parse call (planner only, because <= 3 tools bypassed thought extraction)
+    assert client.chat.completions.parse.await_count == 1
+    planner_user_msg = json.loads(
+        client.chat.completions.parse.await_args.kwargs["messages"][1]["content"]
+    )
+    specs = {t["tool_name"]: t for t in planner_user_msg["available_tools"]}
+    assert set(specs.keys()) == {"inspect_image", "run_duckdb_sql"}
+    assert "vision" in specs["inspect_image"]["description"].lower()
+    assert "asset_key" in specs["inspect_image"]["input_schema"]["properties"]
+    assert "sql" in specs["run_duckdb_sql"]["input_schema"]["properties"]
+
+    # Hallucinated tool was safely downgraded to research (never invoked via MCP)
+    assert res.plan is not None
+    assert res.plan.subtasks[0].task_type == "research"
+    assert res.plan.subtasks[0].tool_name is None
+    assert res.tool_calls == []
+
+
+@pytest.mark.anyio
+async def test_agentic_binds_dependent_tool_arguments_before_hil_pause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id = uuid4()
+    thread_id = str(uuid4())
+    discovered_turn_id = str(uuid4())
+
+    client = _make_openai_mock(monkeypatch)
+    # Planner leaves tool_arguments_json='{}' on t2 because turn_id comes from t1!
+    plan_wire = _AgenticPlanWire(
+        goal="Find turn ID then inspect it with approval",
+        needs_clarification=False,
+        clarification_question=None,
+        subtasks=[
+            _SubTaskWire(
+                task_id="t1",
+                title="Locate relevant turn",
+                instruction="Identify which turn UUID discussed the budget",
+                task_type="research",
+                depends_on=[],
+                tool_name=None,
+                tool_arguments_json="{}",
+                requires_approval=False,
+            ),
+            _SubTaskWire(
+                task_id="t2",
+                title="Inspect budget turn",
+                instruction="Inspect the turn discovered in t1",
+                task_type="tool_action",
+                depends_on=["t1"],
+                tool_name="inspect_prev_turns",
+                tool_arguments_json="{}",
+                requires_approval=True,
+            ),
+        ],
+        validation_criteria=[],
+    )
+    client.chat.completions.parse.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(parsed=plan_wire, content=None))]
+    )
+
+    bound_tool_call_resp = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    content=None,
+                    tool_calls=[
+                        SimpleNamespace(
+                            function=SimpleNamespace(
+                                name="inspect_prev_turns",
+                                arguments=json.dumps({"turn_ids": [discovered_turn_id]}),
+                            )
+                        )
+                    ],
+                )
+            )
+        ]
+    )
+    client.chat.completions.create.side_effect = [
+        _make_worker_completion(f"The budget was discussed in turn {discovered_turn_id}."),
+        bound_tool_call_resp,
+    ]
+
+    router = AgenticRouter(client=client, mcp_server=rag_mcp)
+    res = await router.run(
+        AgenticRequest(
+            query="Find the budget turn and inspect it",
+            user_id=user_id,
+            thread_id=thread_id,
+            chunks=[
+                RetrievedChunk(
+                    chunk_id=uuid4(),
+                    score=0.9,
+                    chunk_type="text",
+                    content="Budget context.",
+                )
+            ],
+            allowed_tool_names={"inspect_prev_turns"},
+            approval_required_tools={"inspect_prev_turns"},
+        )
+    )
+
+    assert res.status == "waiting_hil"
+    assert res.pending_hil is not None
+    assert res.pending_hil.tool_name == "inspect_prev_turns"
+    # Arguments were bound from t1's output BEFORE emitting HIL approval checkpoint!
+    assert res.pending_hil.proposed_payload == {"turn_ids": [discovered_turn_id]}
+
+    # Verify binder call received ONLY that single tool's full schema
+    binder_kwargs = client.chat.completions.create.call_args_list[1].kwargs
+    assert len(binder_kwargs["tools"]) == 1
+    assert binder_kwargs["tools"][0]["function"]["name"] == "inspect_prev_turns"
+    assert "turn_ids" in binder_kwargs["tools"][0]["function"]["parameters"]["properties"]

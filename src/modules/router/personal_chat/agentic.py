@@ -31,6 +31,12 @@ from clients.openai_client import get_llm_client
 from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
 from modules.mcp_server.schema import ToolRequestScope
+from modules.mcp_server.tool_retrieval.retriever import (
+    AdaptiveToolRetriever,
+    build_authorized_catalog,
+    select_route_tools,
+)
+from modules.mcp_server.tool_retrieval.schema import ToolCatalogItem
 from modules.rag.retriever.asset_hydrator import AssetHydrator
 from modules.rag.retriever.document_reranker import DocumentReranker
 from modules.rag.retriever.document_retriever import DocumentRetriever
@@ -49,7 +55,6 @@ from modules.router.personal_chat.schema import (
 from modules.router.personal_chat.single_step import (
     SingleStepRouter,
     _chunks_to_citations,
-    _extract_mcp_tags,
     _serialize_tool_result,
 )
 from shares.route_enums import PipelineRoute
@@ -71,9 +76,20 @@ _PLANNER_SYSTEM_PROMPT = (
     "- Assign each subtask a unique short task_id (t1, t2, ...), task_type "
     "('research', 'tool_action', or 'document_edit'), and depends_on list so independent "
     "subtasks can run in parallel.\n"
-    "- Flag requires_approval=true on any side-effecting external action (sending emails, "
-    "writing external systems, deleting data).\n"
+    "- For 'tool_action' subtasks, choose tool_name STRICTLY from available_tools using each "
+    "tool's description and input_schema. Populate tool_arguments_json when all required "
+    "parameters are already known, or pass '{}' when arguments depend on upstream depends_on "
+    "subtask outputs (arguments will be bound before execution).\n"
+    "- Flag requires_approval=true on any side-effecting external action or tool marked "
+    "requires_approval=true.\n"
     "- Include 1-3 short validation_criteria to check before final delivery."
+)
+
+_THOUGHTS_SYSTEM_PROMPT = (
+    "Identify 1 to 3 concise capability needs describing what tools or actions are needed "
+    "to accomplish the user's goal (e.g., 'inspect the architecture diagram image in S3', "
+    "'run SQL aggregation on Excel sales table', 'send email notification'). "
+    "Return ONLY short action-oriented thoughts."
 )
 
 _VALIDATOR_SYSTEM_PROMPT = (
@@ -89,6 +105,16 @@ _SYNTHESIS_SYSTEM_PROMPT = (
     "- If any action was rejected by the user or failed, acknowledge it transparently without fabricating completion.\n"
     "- Honor any Custom Instructions and Conversation Memory constraints."
 )
+
+
+class _ToolThoughtsWire(BaseModel):
+    """Strict OpenAI json_schema wire model for thought-driven tool discovery."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    thoughts: list[str] = Field(
+        description="1 to 3 concise capability/tool need statements."
+    )
 
 
 class _SubTaskWire(BaseModel):
@@ -135,6 +161,7 @@ class AgenticState(TypedDict, total=False):
 
     request: AgenticRequest
     route_start: float
+    selected_tools: list[ToolCatalogItem]
     plan: AgenticPlan
     current_wave: list[SubTask]
     pending_hil_task: SubTask | None
@@ -160,8 +187,9 @@ def _parse_json_dict(raw: str | None) -> dict[str, Any]:
 def _sanitize_plan(
     raw_plan: AgenticPlan,
     approval_required_tools: set[str],
+    valid_tool_names: set[str] | None = None,
 ) -> AgenticPlan:
-    """Enforce unique task IDs, valid acyclic depends_on refs, and server HIL tool policies."""
+    """Enforce unique task IDs, valid acyclic depends_on refs, valid tools, and HIL policies."""
     seen_ids: set[str] = set()
     cleaned_tasks: list[SubTask] = []
 
@@ -170,14 +198,37 @@ def _sanitize_plan(
         if tid in seen_ids:
             tid = f"{tid}_{idx}"
         seen_ids.add(tid)
+
+        task_type = task.task_type
+        tool_name = task.tool_name.strip() if isinstance(task.tool_name, str) and task.tool_name.strip() else None
+        tool_args = dict(task.tool_arguments)
+
+        if (
+            task_type == "tool_action"
+            and valid_tool_names is not None
+            and (not tool_name or tool_name not in valid_tool_names)
+        ):
+            logger.warning(
+                "Agentic planner selected unknown/unauthorized tool '{}' on task '{}'; "
+                "downgrading to research subtask.",
+                tool_name,
+                tid,
+            )
+            task_type = "research"
+            tool_name = None
+            tool_args = {}
+
         requires_hil = bool(
             task.requires_approval
-            or (task.tool_name and task.tool_name in approval_required_tools)
+            or (tool_name and tool_name in approval_required_tools)
         )
         cleaned_tasks.append(
             task.model_copy(
                 update={
                     "task_id": tid,
+                    "task_type": task_type,
+                    "tool_name": tool_name,
+                    "tool_arguments": tool_args,
                     "requires_approval": requires_hil,
                 }
             )
@@ -190,6 +241,35 @@ def _sanitize_plan(
         final_tasks.append(task.model_copy(update={"depends_on": deps}))
 
     return raw_plan.model_copy(update={"subtasks": final_tasks})
+
+
+def _needs_argument_binding(
+    task: SubTask,
+    tool_item: ToolCatalogItem | None,
+    completed_results: dict[str, SubTaskResult],
+) -> bool:
+    """Return True when a tool_action needs execution-time schema-bound argument generation."""
+    if tool_item is None:
+        return False
+    schema = tool_item.input_schema or {}
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict) or not props:
+        return False
+
+    has_upstream = any(
+        dep in completed_results and bool(completed_results[dep].output)
+        for dep in task.depends_on
+    )
+    if has_upstream:
+        return True
+
+    required_keys = schema.get("required") if isinstance(schema, dict) else None
+    if isinstance(required_keys, list):
+        for key in required_keys:
+            val = task.tool_arguments.get(key)
+            if val is None or (isinstance(val, str) and not val.strip()):
+                return True
+    return not bool(task.tool_arguments)
 
 
 class AgenticRouter:
@@ -219,6 +299,7 @@ class AgenticRouter:
         reranker: DocumentReranker | None = None,
         hydrator: AssetHydrator | None = None,
         mcp_server: Any | None = None,
+        tool_retriever: AdaptiveToolRetriever | None = None,
         document_updater: DocumentUpdaterFn | None = None,
         model_name: str | None = None,
         worker_model_name: str | None = None,
@@ -235,6 +316,7 @@ class AgenticRouter:
         self._reranker = reranker
         self._hydrator = hydrator
         self._mcp_server = mcp_server
+        self._tool_retriever = tool_retriever
         self._document_updater = document_updater
         self.model_name = (
             model_name if model_name is not None else settings.MAIN_LLM_MODEL_NAME
@@ -270,6 +352,131 @@ class AgenticRouter:
             self._mcp_server = rag_mcp
         return self._mcp_server
 
+    def _get_tool_retriever(self) -> AdaptiveToolRetriever:
+        if self._tool_retriever is None:
+            self._tool_retriever = AdaptiveToolRetriever()
+        return self._tool_retriever
+
+    @retry(
+        retry=retry_if_exception_type(
+            (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
+        ),
+        wait=wait_random_exponential(min=0.5, max=4),
+        stop=stop_after_attempt(2),
+        reraise=True,
+    )
+    async def _derive_tool_thoughts(self, request: AgenticRequest) -> list[str]:
+        """Generate 1-3 concise capability thoughts for semantic tool retrieval when > 3 tools exist."""
+        payload: dict[str, Any] = {"query": request.query}
+        if request.custom_instructions:
+            payload["custom_instructions"] = request.custom_instructions
+        if request.memory_context and request.memory_context.topic_briefs:
+            payload["topic_briefs"] = [
+                f"{b.title}: {b.summary_brief[:240]}"
+                for b in request.memory_context.topic_briefs[:2]
+            ]
+        messages = [
+            {"role": "system", "content": _THOUGHTS_SYSTEM_PROMPT},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+        ]
+        try:
+            parsed_comp = await self.client.chat.completions.parse(
+                model=self.model_name,
+                temperature=0.0,
+                max_tokens=200,
+                timeout=12.0,
+                messages=messages,
+                response_format=_ToolThoughtsWire,
+            )
+            wire = parsed_comp.choices[0].message.parsed
+            if wire is None:
+                wire = self._parse_wire_json(
+                    parsed_comp.choices[0].message.content or "",
+                    _ToolThoughtsWire,
+                )
+        except BadRequestError:
+            comp = await self.client.chat.completions.create(
+                model=self.model_name,
+                temperature=0.0,
+                max_tokens=200,
+                timeout=12.0,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": f'{_THOUGHTS_SYSTEM_PROMPT} Return ONLY JSON: {{"thoughts": [str]}}.',
+                    },
+                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+                ],
+                response_format={"type": "json_object"},
+            )
+            wire = self._parse_wire_json(
+                comp.choices[0].message.content or "",
+                _ToolThoughtsWire,
+            )
+
+        cleaned = [t.strip() for t in wire.thoughts if t and t.strip()][:3]
+        return cleaned or ([request.query] if request.query.strip() else [])
+
+    @retry(
+        retry=retry_if_exception_type(
+            (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
+        ),
+        wait=wait_random_exponential(min=0.5, max=6),
+        stop=stop_after_attempt(3),
+        reraise=True,
+    )
+    async def _bind_tool_arguments(
+        self,
+        *,
+        task: SubTask,
+        tool_item: ToolCatalogItem,
+        completed_results: dict[str, SubTaskResult],
+    ) -> dict[str, Any]:
+        """Bind exact schema-valid arguments for one selected tool using native function calling."""
+        upstream_blocks = [
+            f"### {completed_results[dep].title} ({dep})\n{completed_results[dep].output[:2000]}"
+            for dep in task.depends_on
+            if dep in completed_results and completed_results[dep].output
+        ]
+        prompt = (
+            f"Task: {task.title}\nInstruction: {task.instruction}\n"
+            f"Initial arguments (may be incomplete): {json.dumps(task.tool_arguments, ensure_ascii=False)}\n\n"
+            f"Upstream Completed Outputs:\n"
+            f"{chr(10).join(upstream_blocks) if upstream_blocks else '(none)'}"
+        )
+        comp = await self.worker_client.chat.completions.create(
+            model=self.worker_model_name,
+            temperature=0.0,
+            max_tokens=500,
+            timeout=20.0,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Populate exact, schema-valid arguments for the specified tool call "
+                        "based on the task instruction and upstream subtask outputs."
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
+            tools=[tool_item.to_openai_tool_schema()],
+            tool_choice={"type": "function", "function": {"name": tool_item.tool_name}},
+        )
+        choices = getattr(comp, "choices", None) or []
+        if not choices:
+            return dict(task.tool_arguments)
+        msg = getattr(choices[0], "message", None)
+        tcalls = getattr(msg, "tool_calls", None) or []
+        if tcalls:
+            fn = getattr(tcalls[0], "function", None)
+            raw_args = getattr(fn, "arguments", None) if fn is not None else None
+            bound = _parse_json_dict(raw_args)
+            if bound:
+                merged = dict(task.tool_arguments)
+                merged.update(bound)
+                return merged
+        return dict(task.tool_arguments)
+
     @retry(
         retry=retry_if_exception_type(
             (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
@@ -281,11 +488,17 @@ class AgenticRouter:
     async def _plan_llm(
         self,
         request: AgenticRequest,
-        available_tool_names: list[str],
+        available_tools: list[ToolCatalogItem],
     ) -> AgenticPlan:
+        tool_specs = [
+            t.to_planner_spec()
+            if isinstance(t, ToolCatalogItem)
+            else {"tool_name": str(t), "description": str(t), "input_schema": {}}
+            for t in available_tools
+        ]
         payload: dict[str, Any] = {
             "query": request.query,
-            "available_tools": available_tool_names,
+            "available_tools": tool_specs,
             "approval_required_tools": sorted(request.approval_required_tools),
         }
         if request.custom_instructions:
@@ -548,6 +761,9 @@ class AgenticRouter:
         task: SubTask,
         request: AgenticRequest,
         mcp_client: Any | None,
+        *,
+        tool_catalog: dict[str, ToolCatalogItem] | None = None,
+        completed_results: dict[str, SubTaskResult] | None = None,
     ) -> tuple[SubTaskResult, list[ToolCallTrace]]:
         if not task.tool_name or mcp_client is None:
             return (
@@ -560,17 +776,37 @@ class AgenticRouter:
                 [],
             )
 
+        effective_args = dict(task.tool_arguments)
+        tool_item = (tool_catalog or {}).get(task.tool_name)
+        prior_results = completed_results or {}
+        if _needs_argument_binding(task, tool_item, prior_results) and tool_item is not None:
+            try:
+                effective_args = await self._bind_tool_arguments(
+                    task=task,
+                    tool_item=tool_item,
+                    completed_results=prior_results,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Agentic tool argument binding failed for task='{}' tool='{}' ({}: {}); "
+                    "falling back to planned arguments.",
+                    task.task_id,
+                    task.tool_name,
+                    type(exc).__name__,
+                    exc,
+                )
+
         tc_start = time.perf_counter()
         try:
             call_res = await asyncio.wait_for(
-                mcp_client.call_tool(task.tool_name, task.tool_arguments),
+                mcp_client.call_tool(task.tool_name, effective_args),
                 timeout=request.per_step_timeout_sec,
             )
             serialized = _serialize_tool_result(call_res)
             latency = (time.perf_counter() - tc_start) * 1000
             trace = ToolCallTrace(
                 tool_name=task.tool_name,
-                arguments=task.tool_arguments,
+                arguments=effective_args,
                 success=True,
                 latency_ms=latency,
             )
@@ -593,7 +829,7 @@ class AgenticRouter:
             )
             trace = ToolCallTrace(
                 tool_name=task.tool_name,
-                arguments=task.tool_arguments,
+                arguments=effective_args,
                 success=False,
                 latency_ms=latency,
                 error=err_msg,
@@ -665,10 +901,70 @@ class AgenticRouter:
 
         def entry_router(
             state: AgenticState,
-        ) -> Literal["handle_hil_resume", "plan_tasks"]:
+        ) -> Literal["handle_hil_resume", "discover_tools"]:
             if state["request"].checkpoint_state:
                 return "handle_hil_resume"
-            return "plan_tasks"
+            return "discover_tools"
+
+        async def discover_tools(
+            state: AgenticState,
+            config: RunnableConfig | None = None,
+        ) -> dict[str, Any]:
+            writer = get_stream_writer()
+            req = state["request"]
+            configurable = (config or {}).get("configurable") or {}
+            authorized_tools: list[ToolCatalogItem] = (
+                configurable.get("authorized_tools") or []
+            )
+            if not authorized_tools:
+                return {"selected_tools": []}
+
+            tool_retriever = router._get_tool_retriever()
+            if len(authorized_tools) <= tool_retriever.bypass_threshold:
+                return {"selected_tools": list(authorized_tools)}
+
+            disc_start = time.perf_counter()
+            writer(
+                RouterStreamEvent(
+                    event="step_started",
+                    route=PipelineRoute.AGENTIC,
+                    data={"step": "discover_tools"},
+                )
+            )
+            try:
+                thoughts = await router._derive_tool_thoughts(req)
+            except Exception as exc:
+                logger.warning(
+                    "Agentic tool thought derivation failed (%s: %s); falling back to raw query.",
+                    type(exc).__name__,
+                    exc,
+                )
+                thoughts = [req.query] if req.query.strip() else []
+
+            selection = await select_route_tools(
+                retriever=tool_retriever,
+                authorized_tools=authorized_tools,
+                thoughts=thoughts,
+                chunks=req.chunks,
+                memory_context=req.memory_context,
+                max_per_thought=settings.MCP_TOOL_RETRIEVAL_MAX_K,
+                max_total=6,
+            )
+            writer(
+                RouterStreamEvent(
+                    event="step_completed",
+                    route=PipelineRoute.AGENTIC,
+                    data={
+                        "step": "discover_tools",
+                        "thoughts": selection.queries_run,
+                        "selected_tools": [t.tool_name for t in selection.tools],
+                        "bypassed": selection.bypassed_retrieval,
+                        "used_fallback": selection.used_fallback,
+                        "latency_ms": (time.perf_counter() - disc_start) * 1000,
+                    },
+                )
+            )
+            return {"selected_tools": selection.tools}
 
         async def plan_tasks(
             state: AgenticState,
@@ -677,7 +973,19 @@ class AgenticRouter:
             writer = get_stream_writer()
             req = state["request"]
             configurable = (config or {}).get("configurable") or {}
-            available_tools: list[str] = configurable.get("available_tool_names") or []
+            authorized_tools: list[ToolCatalogItem] = (
+                configurable.get("authorized_tools") or []
+            )
+            selected_tools: list[ToolCatalogItem] = (
+                state.get("selected_tools")
+                if state.get("selected_tools") is not None
+                else authorized_tools
+            )
+            valid_tool_names: set[str] | None = (
+                {t.tool_name for t in authorized_tools}
+                if authorized_tools
+                else None
+            )
 
             plan_start = time.perf_counter()
             writer(
@@ -688,8 +996,12 @@ class AgenticRouter:
                 )
             )
             try:
-                raw_plan = await router._plan_llm(req, available_tools)
-                plan = _sanitize_plan(raw_plan, req.approval_required_tools)
+                raw_plan = await router._plan_llm(req, selected_tools)
+                plan = _sanitize_plan(
+                    raw_plan,
+                    req.approval_required_tools,
+                    valid_tool_names=valid_tool_names,
+                )
             except Exception as exc:
                 logger.warning(
                     "Agentic planner failed (%s: %s); falling back to single research task.",
@@ -911,7 +1223,10 @@ class AgenticRouter:
                 return "execute_wave"
             return "validate_outputs"
 
-        def pause_for_hil(state: AgenticState) -> dict[str, Any]:
+        async def pause_for_hil(
+            state: AgenticState,
+            config: RunnableConfig | None = None,
+        ) -> dict[str, Any]:
             writer = get_stream_writer()
             plan = state["plan"]
             task = state["pending_hil_task"]
@@ -920,13 +1235,40 @@ class AgenticRouter:
             tool_traces = list(state.get("tool_traces") or [])
             chunks = list(state.get("chunks") or [])
             route_start = float(state.get("route_start") or time.perf_counter())
+            configurable = (config or {}).get("configurable") or {}
+            tool_catalog: dict[str, ToolCatalogItem] = {
+                t.tool_name: t for t in (configurable.get("authorized_tools") or [])
+            }
+
+            proposed_payload = dict(task.tool_arguments)
+            tool_item = tool_catalog.get(task.tool_name or "")
+            if (
+                task.tool_name
+                and tool_item is not None
+                and _needs_argument_binding(task, tool_item, completed)
+            ):
+                try:
+                    proposed_payload = await router._bind_tool_arguments(
+                        task=task,
+                        tool_item=tool_item,
+                        completed_results=completed,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Agentic HIL argument binding failed for task='{}' tool='{}' ({}: {}); "
+                        "keeping planned payload.",
+                        task.task_id,
+                        task.tool_name,
+                        type(exc).__name__,
+                        exc,
+                    )
 
             checkpoint = HILCheckpoint(
                 action_type="mcp_tool_call" if task.tool_name else task.task_type,
                 action_summary=f"{task.title}: {task.instruction}"[:500],
                 task_id=task.task_id,
                 tool_name=task.tool_name or task.task_type,
-                proposed_payload=dict(task.tool_arguments),
+                proposed_payload=proposed_payload,
                 plan=plan,
                 completed_results=completed,
                 validation_retries=int(state.get("validation_retries") or 0),
@@ -985,6 +1327,9 @@ class AgenticRouter:
             configurable = (config or {}).get("configurable") or {}
             scope: ToolRequestScope | None = configurable.get("scope")
             mcp_client = configurable.get("mcp_client")
+            tool_catalog: dict[str, ToolCatalogItem] = {
+                t.tool_name: t for t in (configurable.get("authorized_tools") or [])
+            }
 
             sem = asyncio.Semaphore(req.max_parallel_workers)
 
@@ -1008,7 +1353,11 @@ class AgenticRouter:
                     try:
                         if task.task_type == "tool_action":
                             res, traces = await router._run_tool_worker(
-                                task, req, mcp_client
+                                task,
+                                req,
+                                mcp_client,
+                                tool_catalog=tool_catalog,
+                                completed_results=completed,
                             )
                             new_chunks: list[RetrievedChunk] = []
                         elif task.task_type == "document_edit":
@@ -1269,6 +1618,7 @@ class AgenticRouter:
             return {"response": response}
 
         graph = StateGraph(AgenticState)
+        graph.add_node("discover_tools", discover_tools)
         graph.add_node("plan_tasks", plan_tasks)
         graph.add_node("finalize_clarification", finalize_clarification)
         graph.add_node("handle_hil_resume", handle_hil_resume)
@@ -1283,9 +1633,10 @@ class AgenticRouter:
             entry_router,
             {
                 "handle_hil_resume": "handle_hil_resume",
-                "plan_tasks": "plan_tasks",
+                "discover_tools": "discover_tools",
             },
         )
+        graph.add_edge("discover_tools", "plan_tasks")
         graph.add_conditional_edges(
             "plan_tasks",
             route_after_plan,
@@ -1345,17 +1696,18 @@ class AgenticRouter:
 
         async with tool_request_scope(scope):
             async with Client(self._get_mcp_server()) as mcp_client:
-                raw_tools = await mcp_client.list_tools()
-                available_tool_names: list[str] = []
-                for tool in raw_tools:
-                    if _AGENTIC_TAG not in _extract_mcp_tags(tool):
-                        continue
-                    if (
-                        request.allowed_tool_names is not None
-                        and tool.name not in request.allowed_tool_names
-                    ):
-                        continue
-                    available_tool_names.append(tool.name)
+                raw_tools = (
+                    []
+                    if request.resolved_tools is not None
+                    else await mcp_client.list_tools()
+                )
+                authorized_tools = build_authorized_catalog(
+                    resolved_tools=request.resolved_tools,
+                    raw_mcp_tools=raw_tools,
+                    route_tag=_AGENTIC_TAG,
+                    allowed_tool_names=request.allowed_tool_names,
+                    approval_required_tools=request.approval_required_tools,
+                )
 
                 async for event in self.graph.astream(
                     initial_state,
@@ -1363,7 +1715,7 @@ class AgenticRouter:
                         "configurable": {
                             "scope": scope,
                             "mcp_client": mcp_client,
-                            "available_tool_names": available_tool_names,
+                            "authorized_tools": authorized_tools,
                         }
                     },
                     stream_mode="custom",

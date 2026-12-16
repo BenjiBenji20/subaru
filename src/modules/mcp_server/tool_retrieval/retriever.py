@@ -485,12 +485,16 @@ class AdaptiveToolRetriever:
             *(_run_one(q) for q in cleaned_thoughts)
         )
 
+        # Round-robin (rank-by-rank) merge so every thought's top match gets priority
         merged: list[ToolCatalogItem] = []
         seen_ids: set[str] = set()
-        used_fallback = False
-        for res in per_thought_results:
-            used_fallback = used_fallback or res.used_fallback
-            for tool in res.tools:
+        used_fallback = any(res.used_fallback for res in per_thought_results)
+        max_rank = max((len(res.tools) for res in per_thought_results), default=0)
+        for rank in range(max_rank):
+            for res in per_thought_results:
+                if rank >= len(res.tools):
+                    continue
+                tool = res.tools[rank]
                 if tool.tool_id in seen_ids:
                     continue
                 seen_ids.add(tool.tool_id)
@@ -508,7 +512,83 @@ class AdaptiveToolRetriever:
         )
 
 
+def build_context_tool_cues(
+    chunks: Sequence[Any] = (),
+    memory_context: Any | None = None,
+) -> list[str]:
+    """Derive deterministic tool-capability cues from hydrated chunks and conversation memory."""
+    cues: list[str] = []
+    has_tabular = any(
+        getattr(c, "tabular_schema", None) is not None
+        or getattr(c, "chunk_type", None) == "table"
+        for c in chunks
+    )
+    has_image = any(
+        getattr(c, "asset_metadata", None) is not None
+        and str(getattr(c.asset_metadata, "asset_key", "") or "").startswith("s3://")
+        for c in chunks
+    )
+    if has_tabular:
+        cues.append("tabular spreadsheet Excel CSV DuckDB SQL aggregation available")
+    if has_image:
+        cues.append("S3 image chart architecture diagram visual inspection available")
+    if memory_context is not None and getattr(memory_context, "topic_briefs", None):
+        cues.append("conversation memory inspect previous turns available")
+    return cues
+
+
+async def select_route_tools(
+    *,
+    retriever: AdaptiveToolRetriever,
+    authorized_tools: Sequence[ToolCatalogItem],
+    thoughts: Sequence[str],
+    chunks: Sequence[Any] = (),
+    memory_context: Any | None = None,
+    max_per_thought: int | None = None,
+    max_total: int | None = None,
+) -> ToolSelectionResult:
+    """Single reusable route-level tool selector shared by single_step, multi_step, and agentic.
+
+    - Enforces `<= bypass_threshold` (3) zero-cost bypass automatically.
+    - Augments model thoughts/queries with deterministic hydrated chunk/memory cues.
+    - Delegates to `AdaptiveToolRetriever` (`max_k = 3` pruning + offline lexical fallback).
+    """
+    ordered = list(authorized_tools)
+    if not ordered:
+        return ToolSelectionResult()
+
+    if len(ordered) <= retriever.bypass_threshold:
+        return await retriever.select_tools(
+            thought_query="",
+            authorized_tools=ordered,
+            max_k=max_total,
+        )
+
+    cleaned = [q.strip() for q in thoughts if (q or "").strip()]
+    cues = build_context_tool_cues(chunks=chunks, memory_context=memory_context)
+    cue_suffix = f" ({'; '.join(cues)})" if cues else ""
+
+    if len(cleaned) <= 1:
+        base_query = cleaned[0] if cleaned else ""
+        enriched_query = f"{base_query}{cue_suffix}".strip()
+        return await retriever.select_tools(
+            thought_query=enriched_query,
+            authorized_tools=ordered,
+            max_k=max_total,
+        )
+
+    enriched_thoughts = [f"{cleaned[0]}{cue_suffix}", *cleaned[1:]]
+    return await retriever.select_tools_for_thoughts(
+        thoughts=enriched_thoughts,
+        authorized_tools=ordered,
+        max_per_thought=max_per_thought,
+        max_total=max_total,
+    )
+
+
 __all__ = [
     "AdaptiveToolRetriever",
     "build_authorized_catalog",
+    "build_context_tool_cues",
+    "select_route_tools",
 ]
