@@ -7,6 +7,10 @@ from loguru import logger
 from dependencies.current_user import require_user_profile_and_get_id
 from dependencies.rate_limit import rate_limit_by_user
 from exceptions.app_exception import InternalServerException
+from modules.personal_chat.agent.hil_service import (
+    HILApprovalService,
+    get_hil_approval_service,
+)
 from modules.personal_chat.agent.orchestrator import (
     ChatOrchestratorService,
     get_chat_orchestrator_service,
@@ -16,6 +20,9 @@ from modules.personal_chat.agent.schema import (
     AgentStepListResponse,
     CancelRunResponse,
     ChatTurnResponse,
+    DecideHILRequest,
+    HILApprovalDetailResponse,
+    HILApprovalListResponse,
     RegenerateMessageRequest,
     ResumeRunRequest,
     SendChatMessageRequest,
@@ -256,3 +263,90 @@ async def list_agent_run_steps(
         owner_user_id=user_id,
         run_id=run_id,
     )
+
+
+# =====================================================================
+# Human-in-the-Loop (HIL) Approvals & Deterministic Resume Endpoints
+# =====================================================================
+
+
+@router.get(
+    "/hil/pending",
+    summary="List active non-expired pending HIL approvals across conversations",
+    status_code=status.HTTP_200_OK,
+    response_model=HILApprovalListResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=60, window_sec=60))],
+)
+async def list_pending_hil_approvals(
+    conversation_id: UUID | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=100),
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    hil_service: HILApprovalService = Depends(get_hil_approval_service),
+) -> HILApprovalListResponse:
+    return await hil_service.list_pending(
+        owner_user_id=user_id,
+        conversation_id=conversation_id,
+        limit=limit,
+    )
+
+
+@router.get(
+    "/hil/{approval_id}",
+    summary="Inspect a single HIL approval record (action summary, proposed payload & expiry)",
+    status_code=status.HTTP_200_OK,
+    response_model=HILApprovalDetailResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=60, window_sec=60))],
+)
+async def get_hil_approval_detail(
+    approval_id: UUID,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    hil_service: HILApprovalService = Depends(get_hil_approval_service),
+) -> HILApprovalDetailResponse:
+    return await hil_service.get_detail(
+        owner_user_id=user_id,
+        approval_id=approval_id,
+    )
+
+
+@router.post(
+    "/hil/{approval_id}/decide",
+    summary="Approve or reject a pending HIL checkpoint and deterministically resume the LangGraph run",
+    status_code=status.HTTP_200_OK,
+    response_model=ChatTurnResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=30, window_sec=60))],
+)
+async def decide_hil_approval(
+    approval_id: UUID,
+    payload: DecideHILRequest,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    hil_service: HILApprovalService = Depends(get_hil_approval_service),
+):
+    handle, run_id, _user_msg_id, _assistant_msg_id = (
+        await hil_service.decide_and_resume(
+            owner_user_id=user_id,
+            approval_id=approval_id,
+            payload=payload,
+        )
+    )
+
+    if payload.stream:
+        async def _event_gen():
+            async for buffered in handle.subscribe(after_seq=0):
+                yield buffered.to_sse()
+
+        return StreamingResponse(
+            _event_gen(),
+            media_type="text/event-stream",
+            headers={**_SSE_HEADERS, "X-Agent-Run-Id": str(run_id)},
+        )
+
+    result = await hil_service.orchestrator.run_manager.await_completion(
+        run_id=run_id,
+        owner_user_id=user_id,
+    )
+    if result is None:
+        raise InternalServerException(
+            message="HIL resumed execution failed before completing.",
+            error_code="CHAT_TURN_FAILED",
+        )
+    return result

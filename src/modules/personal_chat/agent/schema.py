@@ -1,12 +1,17 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import Field, field_validator
 
 from base.schema import BaseSchema
-from modules.personal_chat.agent.model import RunStatus, StepStatus, StepType
+from modules.personal_chat.agent.model import (
+    HILStatus,
+    RunStatus,
+    StepStatus,
+    StepType,
+)
 from modules.personal_chat.chat.schema import MessageCitationItem
 from shares.route_enums import PipelineRoute
 from utils.schema_response import SchemaResponseDetails
@@ -154,6 +159,67 @@ class CancelRunResponse(BaseSchema):
     response_details: SchemaResponseDetails
 
 
+# =====================================================================
+# Human-in-the-Loop (HIL) Approval DTOs (BaseSchema -> camelCase JSON)
+# =====================================================================
+
+
+class HILApprovalResponse(BaseSchema):
+    """Durable Human-in-the-Loop approval checkpoint waiting for user decision."""
+
+    id: UUID
+    run_id: UUID
+    step_id: UUID | None = None
+    conversation_id: UUID
+    owner_user_id: UUID
+    action_type: str
+    action_summary: str
+    tool_name: str | None = None
+    proposed_payload: dict[str, Any] = Field(default_factory=dict)
+    status: HILStatus
+    user_feedback: str | None = None
+    decided_at: datetime | None = None
+    expires_at: datetime
+    created_at: datetime
+
+
+class HILApprovalListResponse(BaseSchema):
+    """Inbox view of active non-expired pending HIL approvals."""
+
+    approvals: list[HILApprovalResponse] = Field(default_factory=list)
+    response_details: SchemaResponseDetails
+
+
+class HILApprovalDetailResponse(BaseSchema):
+    """Detailed view of a single HIL approval record."""
+
+    approval: HILApprovalResponse
+    response_details: SchemaResponseDetails
+
+
+class DecideHILRequest(BaseSchema):
+    """User decision payload to approve or reject a pending HIL checkpoint."""
+
+    decision: Literal["approved", "rejected"]
+    user_feedback: str | None = Field(
+        default=None,
+        max_length=4000,
+        description="Optional approval guidance or rejection rationale.",
+    )
+    stream: bool = Field(
+        default=True,
+        description="True for live SSE `text/event-stream`; False to await resumed completion and return JSON.",
+    )
+
+    @field_validator("user_feedback")
+    @classmethod
+    def clean_feedback(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
 __all__ = [
     "SendChatMessageRequest",
     "RegenerateMessageRequest",
@@ -164,4 +230,8 @@ __all__ = [
     "AgentStepListResponse",
     "ChatTurnResponse",
     "CancelRunResponse",
+    "HILApprovalResponse",
+    "HILApprovalListResponse",
+    "HILApprovalDetailResponse",
+    "DecideHILRequest",
 ]

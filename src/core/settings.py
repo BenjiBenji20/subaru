@@ -234,6 +234,7 @@ class Settings(BaseSettings):
     AGENT_STAGNATION_BLOCK_THRESHOLD: int = 3
     AGENT_SOFT_CYCLE_CHECKPOINT: int = 40
     AGENT_GRAPH_RECURSION_LIMIT: int = 120
+    HIL_APPROVAL_TTL_SEC: int = 3600
     
     # MODELS - LLM & VLM (VLM overrides fall back to LLM settings when sharing a provider)
     LLM_PROVIDER_URL: str = "https://api.openai.com/v1"

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 from uuid import UUID
@@ -295,6 +295,160 @@ class AgentRunRepository:
             .limit(1)
         )
         return (await self.db.execute(stmt)).scalar_one_or_none() is not None
+
+    async def create_hil_approval(
+        self,
+        *,
+        run_id: UUID,
+        step_id: UUID | None,
+        conversation_id: UUID,
+        owner_user_id: UUID,
+        action_type: str,
+        action_summary: str,
+        proposed_payload: dict[str, Any],
+        ttl_sec: int = 3600,
+    ) -> HILApproval:
+        """Persist a durable PENDING HIL approval checkpoint (flush-only)."""
+        now = datetime.now(timezone.utc)
+        row = HILApproval(
+            run_id=run_id,
+            step_id=step_id,
+            conversation_id=conversation_id,
+            owner_user_id=owner_user_id,
+            action_type=action_type[:100],
+            action_summary=action_summary[:500],
+            proposed_payload=proposed_payload,
+            status=HILStatus.PENDING,
+            expires_at=now + timedelta(seconds=max(60, ttl_sec)),
+        )
+        self.db.add(row)
+        await self.db.flush()
+        return row
+
+    async def expire_stale_hil_approvals(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID | None = None,
+    ) -> list[HILApproval]:
+        """Sweep expired PENDING HIL rows to EXPIRED and return the expired records."""
+        now = datetime.now(timezone.utc)
+        stmt = (
+            update(HILApproval)
+            .where(
+                HILApproval.owner_user_id == owner_user_id,
+                HILApproval.status == HILStatus.PENDING,
+                HILApproval.expires_at <= now,
+            )
+            .values(status=HILStatus.EXPIRED, decided_at=now)
+            .returning(HILApproval)
+        )
+        if conversation_id is not None:
+            stmt = stmt.where(HILApproval.conversation_id == conversation_id)
+        expired = list((await self.db.execute(stmt)).scalars().all())
+        if expired:
+            await self.db.flush()
+        return expired
+
+    async def list_pending_hil_approvals(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID | None = None,
+        limit: int = 50,
+    ) -> list[HILApproval]:
+        """List active non-expired pending HIL approvals for the user's inbox."""
+        now = datetime.now(timezone.utc)
+        stmt = select(HILApproval).where(
+            HILApproval.owner_user_id == owner_user_id,
+            HILApproval.status == HILStatus.PENDING,
+            HILApproval.expires_at > now,
+        )
+        if conversation_id is not None:
+            stmt = stmt.where(HILApproval.conversation_id == conversation_id)
+        stmt = stmt.order_by(HILApproval.created_at.desc()).limit(limit)
+        return list((await self.db.execute(stmt)).scalars().all())
+
+    async def get_hil_approval_by_id(
+        self,
+        *,
+        owner_user_id: UUID,
+        approval_id: UUID,
+    ) -> HILApproval | None:
+        stmt = (
+            select(HILApproval)
+            .where(
+                HILApproval.id == approval_id,
+                HILApproval.owner_user_id == owner_user_id,
+            )
+            .limit(1)
+        )
+        return (await self.db.execute(stmt)).scalars().first()
+
+    async def get_active_pending_hil_for_conversation(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+    ) -> HILApproval | None:
+        """Fetch latest active pending HIL for a conversation (uses `ix_agent_hil_conv_pending`)."""
+        now = datetime.now(timezone.utc)
+        stmt = (
+            select(HILApproval)
+            .where(
+                HILApproval.owner_user_id == owner_user_id,
+                HILApproval.conversation_id == conversation_id,
+                HILApproval.status == HILStatus.PENDING,
+                HILApproval.expires_at > now,
+            )
+            .order_by(HILApproval.created_at.desc())
+            .limit(1)
+        )
+        return (await self.db.execute(stmt)).scalars().first()
+
+    async def claim_pending_hil_approval(
+        self,
+        *,
+        owner_user_id: UUID,
+        approval_id: UUID,
+        target_status: HILStatus,
+        user_feedback: str | None = None,
+    ) -> HILApproval | None:
+        """Atomically claim a PENDING non-expired HIL row (prevents double-execution races)."""
+        now = datetime.now(timezone.utc)
+        stmt = (
+            update(HILApproval)
+            .where(
+                HILApproval.id == approval_id,
+                HILApproval.owner_user_id == owner_user_id,
+                HILApproval.status == HILStatus.PENDING,
+                HILApproval.expires_at > now,
+            )
+            .values(
+                status=target_status,
+                user_feedback=user_feedback,
+                decided_at=now,
+            )
+            .returning(HILApproval)
+        )
+        claimed = (await self.db.execute(stmt)).scalars().first()
+        if claimed is not None:
+            await self.db.flush()
+        return claimed
+
+    async def update_conversation_status(
+        self,
+        *,
+        conversation_id: UUID,
+        status: ConversationStatus,
+    ) -> None:
+        stmt = (
+            update(Conversation)
+            .where(Conversation.id == conversation_id)
+            .values(status=status)
+        )
+        await self.db.execute(stmt)
+        await self.db.flush()
 
     async def list_runs_by_conversation(
         self,

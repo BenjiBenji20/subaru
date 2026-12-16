@@ -312,10 +312,60 @@ class ChatOrchestratorService:
                     error_code="CONVERSATION_NOT_FOUND",
                 )
             if conv.status == ConversationStatus.WAITING_HIL:
-                raise ConflictException(
-                    message="Conversation is awaiting Human-in-the-Loop approval before accepting new messages.",
-                    error_code="CONVERSATION_WAITING_HIL",
+                from modules.personal_chat.agent.hil_service import (
+                    HILApprovalService,
+                    parse_natural_language_hil_decision,
                 )
+                from modules.personal_chat.agent.schema import DecideHILRequest
+
+                # Sweep any stale expired approvals first
+                expired = await agent_repo.expire_stale_hil_approvals(
+                    owner_user_id=owner_user_id,
+                    conversation_id=conversation_id,
+                )
+                active_hil = await agent_repo.get_active_pending_hil_for_conversation(
+                    owner_user_id=owner_user_id,
+                    conversation_id=conversation_id,
+                )
+                if active_hil is None:
+                    for exp in expired:
+                        await agent_repo.update_run(
+                            run_id=exp.run_id,
+                            updates={
+                                "status": RunStatus.FAILED,
+                                "error_message": "Human-in-the-Loop approval expired.",
+                                "completed_at": datetime.now(timezone.utc),
+                            },
+                        )
+                        await agent_repo.release_document_locks_for_run(run_id=exp.run_id)
+                    await agent_repo.update_conversation_status(
+                        conversation_id=conversation_id,
+                        status=ConversationStatus.ACTIVE,
+                    )
+                    await db.commit()
+                else:
+                    nl_decision = parse_natural_language_hil_decision(payload.content)
+                    if nl_decision is not None:
+                        pending_id = active_hil.id
+                        await db.commit()
+                        hil_svc = HILApprovalService(orchestrator=self)
+                        return await hil_svc.decide_and_resume(
+                            owner_user_id=owner_user_id,
+                            approval_id=pending_id,
+                            payload=DecideHILRequest(
+                                decision=nl_decision,
+                                user_feedback=payload.content,
+                                stream=payload.stream,
+                            ),
+                        )
+                    raise ConflictException(
+                        message=(
+                            "Conversation is awaiting Human-in-the-Loop approval before "
+                            "accepting new messages. Approve or reject the pending action first."
+                        ),
+                        error_code="CONVERSATION_WAITING_HIL",
+                        details={"approval_id": str(active_hil.id)},
+                    )
 
             parent_id = (
                 payload.parent_message_id
@@ -931,10 +981,12 @@ class ChatOrchestratorService:
             )
 
             persisted_checkpoint: dict[str, Any] | None = None
+            raw_hil_cp: dict[str, Any] = {}
             if is_paused:
                 raw_cp = pending_hil_payload or done_payload.get("pending_hil") or {}
+                raw_hil_cp = raw_cp if isinstance(raw_cp, dict) else {}
                 persisted_checkpoint = {
-                    **(raw_cp if isinstance(raw_cp, dict) else {}),
+                    **raw_hil_cp,
                     "langgraph_thread_id": dispatch_req.graph_thread_id or str(run_id),
                     "route": selected_route.value,
                     "resumable": True,
@@ -945,6 +997,46 @@ class ChatOrchestratorService:
             session_factory = self._require_session_factory()
             async with session_factory() as db:
                 agent_repo = AgentRunRepository(db=db)
+                if is_waiting_hil:
+                    step_counter += 1
+                    hil_tool_name = (
+                        str(raw_hil_cp.get("tool_name") or "").strip() or None
+                    )
+                    hil_args = sanitize_step_payload(
+                        raw_hil_cp.get("proposed_payload")
+                        if isinstance(raw_hil_cp.get("proposed_payload"), dict)
+                        else {}
+                    )
+                    hil_step = await agent_repo.create_step(
+                        run_id=run_id,
+                        step_index=step_counter,
+                        step_type=StepType.TOOL_CALL,
+                        status=StepStatus.WAITING_HIL,
+                        tool_name=hil_tool_name,
+                        input_payload=hil_args if isinstance(hil_args, dict) else {},
+                    )
+                    hil_row = await agent_repo.create_hil_approval(
+                        run_id=run_id,
+                        step_id=hil_step.id,
+                        conversation_id=conversation_id,
+                        owner_user_id=owner_user_id,
+                        action_type=str(raw_hil_cp.get("action_type") or "mcp_tool_call"),
+                        action_summary=str(
+                            raw_hil_cp.get("action_summary")
+                            or f"Approve execution of `{hil_tool_name or 'action'}`"
+                        ),
+                        proposed_payload={
+                            "tool_name": hil_tool_name,
+                            "task_id": raw_hil_cp.get("task_id"),
+                            "arguments": hil_args,
+                        },
+                        ttl_sec=settings.HIL_APPROVAL_TTL_SEC,
+                    )
+                    if persisted_checkpoint is not None:
+                        persisted_checkpoint["hil_approval_id"] = str(hil_row.id)
+                        persisted_checkpoint["hil_expires_at"] = (
+                            hil_row.expires_at.isoformat()
+                        )
                 await agent_repo.update_message(
                     message_id=assistant_message_id,
                     updates={
