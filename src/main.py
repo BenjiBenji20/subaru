@@ -125,16 +125,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 sync_result = await rbac_repo.sync_enums_to_db()
                 logger.info(f"RBAC enum sync on startup completed: {sync_result}")
 
-            async with session_factory() as session:
-                mcp_registry_service = MCPRegistryService(
-                    repo=MCPRegistryRepository(db=session),
-                    rbac_service=None,  # type: ignore[arg-type]
-                )
-                seeded_mcp = await mcp_registry_service.seed_internal_rag_mcp()
-                logger.info(
-                    f"Built-in MCP server seed on startup completed: slug={seeded_mcp.slug}"
-                )
-
             if settings.ENABLE_QDRANT:
                 await init_qdrant_client()
                 logger.info(" Startup -> Qdrant initialized successfully.")
@@ -180,6 +170,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
             await init_embedder_client()
             logger.info(" Startup -> Embedder client initialized successfully.")
+
+            async with session_factory() as session:
+                mcp_registry_service = MCPRegistryService(
+                    repo=MCPRegistryRepository(db=session),
+                    rbac_service=None,  # type: ignore[arg-type]
+                )
+                seeded_mcp = await mcp_registry_service.seed_internal_rag_mcp()
+                logger.info(
+                    f"Built-in MCP server seed on startup completed: slug={seeded_mcp.slug}"
+                )
 
         except Exception:
             logger.exception("Failed during application startup.")

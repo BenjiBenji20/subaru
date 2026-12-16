@@ -169,7 +169,7 @@ def _make_mock_repo() -> MagicMock:
     repo.get_permission_by_id = AsyncMock(return_value=None)
     repo.create_server = AsyncMock()
     repo.list_servers = AsyncMock(return_value=[])
-    repo.upsert_synced_tools = AsyncMock(return_value=(0, 0, 0))
+    repo.upsert_synced_tools = AsyncMock(return_value=[])
     repo.get_tool_by_id = AsyncMock(return_value=None)
     repo.update_tool = AsyncMock()
     repo.list_user_connections = AsyncMock(return_value=[])

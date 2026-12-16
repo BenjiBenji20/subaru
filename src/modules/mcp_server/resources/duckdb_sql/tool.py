@@ -18,8 +18,9 @@ duckdb_sql_mcp = FastMCP("duckdb-sql-tools")
     title="Run Read-Only DuckDB SQL",
     name="run_duckdb_sql",
     description=(
-        "Execute a read-only SELECT or WITH SQL query against ingested Excel/CSV "
-        "DuckDB tables for exact aggregations, filtering, joins, and calculations."
+        "Execute a read-only DuckDB SELECT or WITH SQL query against ingested Excel, CSV, "
+        "and spreadsheet tables for exact numeric aggregations, sums, averages, counts, "
+        "grouping, filtering, joins, and quantitative comparisons."
     ),
     output_schema=DuckDBQueryResponse.model_json_schema(),
     tags={"single_step", "multi_step", "agentic"},

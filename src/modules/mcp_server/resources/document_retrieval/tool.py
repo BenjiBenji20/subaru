@@ -22,8 +22,9 @@ document_retrieval_mcp = FastMCP("document-retrieval-tools")
     title="Expand Chunk Context",
     name="expand_chunk_context",
     description=(
-        "Fetch immediately adjacent (previous/next) or parent document chunks "
-        "around a chunk_id when a passage cuts off mid-section or needs surrounding context."
+        "Fetch immediately adjacent (previous or next) sibling chunks or the parent section "
+        "around a retrieved chunk_id when a passage, table, numbered list, or clause cuts off "
+        "mid-section and needs surrounding document context."
     ),
     output_schema=ExpandContextResponse.model_json_schema(),
     tags={"single_step", "multi_step", "agentic"},
@@ -60,8 +61,9 @@ async def expand_chunk_context_tool(
     title="Search Document Chunks",
     name="search_document_chunks",
     description=(
-        "Run a targeted hybrid search with a sharper or rephrased query to retrieve "
-        "additional relevant document chunks not already in context."
+        "Run a targeted hybrid semantic and keyword search across the user's uploaded documents "
+        "with a sharper or rephrased query to retrieve additional text, table, image, or code "
+        "chunks not already in context when policies, clauses, or specific facts are missing."
     ),
     output_schema=SearchChunksResponse.model_json_schema(),
     tags={"single_step", "multi_step", "agentic"},

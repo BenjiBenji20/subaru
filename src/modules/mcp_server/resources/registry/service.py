@@ -2,9 +2,11 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import Depends
+from fastapi.params import Depends as DependsParam
 from fastmcp import Client
 from loguru import logger
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import IntegrityError, NoInspectionAvailable
 
 from exceptions.app_exception import (
     BadRequestException,
@@ -50,6 +52,10 @@ from modules.mcp_server.resources.registry.schema import (
     UserToolPolicyDetailResponse,
     UserToolPolicyResponse,
 )
+from modules.mcp_server.tool_retrieval.indexer import (
+    ToolCatalogIndexer,
+    orm_tool_to_catalog_item,
+)
 from modules.system.rbac.rbac_service import RBACService
 from shares.rbac_enums import RoleName, SystemPermission
 from utils.schema_response import SchemaResponseDetails
@@ -61,6 +67,22 @@ BUILTIN_RAG_MCP_NAME = "Built-in RAG & Memory Tools"
 def get_mcp_credential_cipher() -> MCPCredentialCipher:
     """FastAPI DI provider for MCPCredentialCipher."""
     return MCPCredentialCipher()
+
+
+def get_tool_catalog_indexer() -> ToolCatalogIndexer:
+    """FastAPI DI provider for ToolCatalogIndexer."""
+    return ToolCatalogIndexer()
+
+
+def _safe_rel(obj: Any, attr: str, default: Any = None) -> Any:
+    """Read an ORM relationship only if already loaded (prevents async MissingGreenlet)."""
+    try:
+        state = sa_inspect(obj)
+        if attr in state.unloaded:
+            return default
+    except NoInspectionAvailable:
+        pass
+    return getattr(obj, attr, default)
 
 
 def _permission_code(perm_obj: Any) -> str | None:
@@ -79,7 +101,7 @@ def _tool_to_response(tool: MCPTool) -> MCPToolResponse:
         default_approval_mode=tool.default_approval_mode,
         required_permission_id=tool.required_permission_id,
         required_permission_code=_permission_code(
-            getattr(tool, "required_permission", None)
+            _safe_rel(tool, "required_permission")
         ),
         is_enabled_globally=tool.is_enabled_globally,
         created_at=tool.created_at,
@@ -95,7 +117,7 @@ def _server_to_response(
     count = (
         tool_count
         if tool_count is not None
-        else len(getattr(server, "tools", None) or [])
+        else len(_safe_rel(server, "tools") or [])
     )
     return MCPServerResponse(
         id=server.id,
@@ -108,7 +130,7 @@ def _server_to_response(
         auth_type=server.auth_type,
         required_permission_id=server.required_permission_id,
         required_permission_code=_permission_code(
-            getattr(server, "required_permission", None)
+            _safe_rel(server, "required_permission")
         ),
         registered_by_user_id=server.registered_by_user_id,
         is_active=server.is_active,
@@ -120,7 +142,7 @@ def _server_to_response(
 
 
 def _policy_to_response(policy: UserToolPolicy) -> UserToolPolicyResponse:
-    tool_obj = getattr(policy, "tool", None)
+    tool_obj = _safe_rel(policy, "tool")
     return UserToolPolicyResponse(
         id=policy.id,
         user_id=policy.user_id,
@@ -135,9 +157,9 @@ def _policy_to_response(policy: UserToolPolicy) -> UserToolPolicyResponse:
 
 
 def _connection_to_response(conn: UserMCPConnection) -> UserMCPConnectionResponse:
-    server_obj = getattr(conn, "server", None)
+    server_obj = _safe_rel(conn, "server")
     policies = [
-        _policy_to_response(p) for p in (getattr(conn, "tool_policies", None) or [])
+        _policy_to_response(p) for p in (_safe_rel(conn, "tool_policies") or [])
     ]
     return UserMCPConnectionResponse(
         id=conn.id,
@@ -224,10 +246,19 @@ class MCPRegistryService:
         repo: MCPRegistryRepository = Depends(),
         rbac_service: RBACService = Depends(),
         cipher: MCPCredentialCipher = Depends(get_mcp_credential_cipher),
+        tool_indexer: ToolCatalogIndexer | None = Depends(get_tool_catalog_indexer),
     ) -> None:
         self.repo = repo
         self.rbac_service = rbac_service
         self.cipher = cipher
+        self.tool_indexer: ToolCatalogIndexer | None = (
+            None if isinstance(tool_indexer, DependsParam) else tool_indexer
+        )
+
+    def _get_tool_indexer(self) -> ToolCatalogIndexer:
+        if self.tool_indexer is None:
+            self.tool_indexer = ToolCatalogIndexer()
+        return self.tool_indexer
 
     # ------------------------------------------------------------------
     # Admin Server & Tool Governance
@@ -378,6 +409,8 @@ class MCPRegistryService:
             await self.repo.db.rollback()
             raise
 
+        await self._get_tool_indexer().delete_server_tools(server_id)
+
         return DeleteMCPResourceResponse(
             deleted=True,
             resource_id=server_id,
@@ -428,6 +461,7 @@ class MCPRegistryService:
                 error_code="MCP_SERVER_NOT_FOUND",
             )
 
+        prev_tool_ids = {t.id for t in (server.tools or [])}
         definitions = await self._fetch_live_tool_definitions(server)
         default_approval = (
             MCPApprovalMode.AUTO_APPROVE
@@ -445,6 +479,13 @@ class MCPRegistryService:
         except Exception:
             await self.repo.db.rollback()
             raise
+
+        synced_ids = {t.id for t in synced}
+        removed_ids = [tid for tid in prev_tool_ids if tid not in synced_ids]
+        await self._get_tool_indexer().upsert_tools(
+            [orm_tool_to_catalog_item(t, server=server) for t in synced],
+            removed_tool_ids=removed_ids,
+        )
 
         tool_items = [_tool_to_response(t) for t in synced]
         return SyncToolsResponse(
@@ -505,6 +546,10 @@ class MCPRegistryService:
                 raise
 
         hydrated = await self.repo.get_tool_by_id(tool.id) or tool
+        if updates:
+            await self._get_tool_indexer().upsert_tools(
+                [orm_tool_to_catalog_item(hydrated)]
+            )
         return MCPToolDetailResponse(
             tool=_tool_to_response(hydrated),
             response_details=SchemaResponseDetails(
@@ -524,6 +569,11 @@ class MCPRegistryService:
             BUILTIN_RAG_MCP_SLUG,
             include_tools=True,
         )
+        prev_tool_ids: set[UUID] = (
+            {t.id for t in (_safe_rel(server, "tools") or [])}
+            if server is not None
+            else set()
+        )
         try:
             if server is None:
                 server = await self.repo.create_server(
@@ -541,17 +591,26 @@ class MCPRegistryService:
                 )
 
             definitions = await self._fetch_live_tool_definitions(server)
-            await self.repo.upsert_synced_tools(
+            synced = await self.repo.upsert_synced_tools(
                 server=server,
                 tool_definitions=definitions,
                 default_risk=MCPToolRisk.READ_ONLY,
                 default_approval=MCPApprovalMode.AUTO_APPROVE,
             )
             await self.repo.db.commit()
-            return server
         except Exception:
             await self.repo.db.rollback()
             raise
+
+        synced_list = list(synced) if isinstance(synced, (list, tuple)) else []
+        synced_ids = {t.id for t in synced_list}
+        removed_ids = [tid for tid in prev_tool_ids if tid not in synced_ids]
+        if synced_list or removed_ids:
+            await self._get_tool_indexer().upsert_tools(
+                [orm_tool_to_catalog_item(t, server=server) for t in synced_list],
+                removed_tool_ids=removed_ids,
+            )
+        return server
 
     # ------------------------------------------------------------------
     # User Catalog, Connections & Per-Tool Policies

@@ -18,9 +18,9 @@ turn_memory_mcp = FastMCP("turn-memory-tools")
     title="Inspect Previous Turns",
     name="inspect_prev_turns",
     description=(
-        "Retrieve full details for specific past turns from the active conversation "
-        "thread when topic briefs or turn summaries are not sufficient. Accepts exact "
-        "turn UUIDs or chronological turn numbers cited as 'Turn #N:' (e.g., '4' or 'turn_4')."
+        "Retrieve full verbatim details of specific earlier conversation turns from the active "
+        "chat thread when topic summaries or briefs omit exact quotes, numbers, payloads, or "
+        "prior decisions. Accepts exact turn UUIDs or chronological 'Turn #N:' numbers (e.g., '4' or 'turn_4')."
     ),
     output_schema=InspectPrevTurnsResponse.model_json_schema(),
     tags={"single_step", "multi_step", "agentic"},

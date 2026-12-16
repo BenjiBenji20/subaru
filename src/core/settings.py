@@ -190,6 +190,12 @@ class Settings(BaseSettings):
     MCP_CREDENTIAL_ENCRYPTION_KEY: OptionalSecretStr = None
     MCP_CREDENTIAL_KEY_VERSION: str = "v1"
     MCP_SSRF_ALLOWED_HOSTS: str = ""
+
+    # Adaptive MCP Tool Retrieval (Shared Catalog Collection & Pruning)
+    MCP_TOOLS_COLLECTION_NAME: str = "mcp_tools_catalog"
+    MCP_TOOL_BYPASS_THRESHOLD: int = 3
+    MCP_TOOL_RETRIEVAL_MAX_K: int = 3
+    MCP_TOOL_RETRIEVAL_MIN_SCORE: float = 0.25
     
     # MODELS - LLM & VLM (VLM overrides fall back to LLM settings when sharing a provider)
     LLM_PROVIDER_URL: str = "https://api.openai.com/v1"

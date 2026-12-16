@@ -18,8 +18,9 @@ image_vision_mcp = FastMCP("image-vision-tools")
     title="Inspect Image Asset",
     name="inspect_image",
     description=(
-        "Re-inspect an ingested S3 figure, chart, or diagram with a vision model "
-        "when the text caption is insufficient or needs closer visual verification."
+        "Visually inspect an ingested S3 image, chart, graph, architecture diagram, screenshot, "
+        "or scanned figure using a vision-language model (VLM) to read fine text, labels, "
+        "visual flows, or data values when the text caption is insufficient."
     ),
     output_schema=InspectImageResponse.model_json_schema(),
     tags={"single_step", "multi_step", "agentic"},
