@@ -301,12 +301,17 @@ class SingleStepResponse(BaseModel):
 
 
 class MultiStepStepLog(BaseModel):
-    """Structured execution log entry for one sequential step in the multi-step route."""
+    """Structured execution log entry for one step in the multi-step ReAct route."""
 
     step_number: int = Field(ge=1, description="1-based chronological step number.")
-    step_type: Literal["plan_subqueries", "retrieval", "tool_call", "synthesis"] = Field(
-        description="Category of sequential step executed."
-    )
+    step_type: Literal[
+        "plan_subqueries",
+        "retrieval",
+        "plan_step",
+        "tool_call",
+        "verify",
+        "synthesis",
+    ] = Field(description="Category of step executed.")
     detail: str = Field(description="Concise summary of what the step did.")
     tool_name: str | None = Field(
         default=None,
@@ -318,9 +323,9 @@ class MultiStepStepLog(BaseModel):
 
 
 class MultiStepRequest(BaseModel):
-    """Input payload for the synchronous sequential multi-step route."""
+    """Input payload for the linear-but-cyclical ReAct multi-step route."""
 
-    query: str = Field(description="User message requiring multi-doc or iterative investigation.")
+    query: str = Field(default="", description="User message requiring multi-doc or iterative investigation.")
     user_id: UUID | None = Field(
         default=None,
         description="Owning user ID used to scope per-user RAG retrieval and MCP tool calls.",
@@ -328,6 +333,18 @@ class MultiStepRequest(BaseModel):
     thread_id: str | None = Field(
         default=None,
         description="Active conversation thread ID used to isolate turn memory lookups.",
+    )
+    graph_thread_id: str | None = Field(
+        default=None,
+        description="LangGraph checkpointer thread_id (typically str(run_id)) for durable resume.",
+    )
+    resume_from_checkpoint: bool = Field(
+        default=False,
+        description="When True, resumes the LangGraph state from its last checkpointed node.",
+    )
+    resume_command: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional payload passed into Command(resume=...) when resuming an interrupt.",
     )
     chunks: list[RetrievedChunk] = Field(
         default_factory=list,
@@ -353,11 +370,15 @@ class MultiStepRequest(BaseModel):
         default=None,
         description="Optional post-RBAC tool catalog resolved via MCPRegistryService.resolve_user_tools().",
     )
-    max_steps: int = Field(
-        default=6,
+    max_steps: int | None = Field(
+        default=None,
         ge=1,
-        le=10,
-        description="Maximum sequential tool/reasoning steps before forcing final synthesis.",
+        description="Deprecated legacy field kept for API compatibility; stagnation & soft checkpoints govern termination.",
+    )
+    soft_cycle_checkpoint: int = Field(
+        default_factory=lambda: settings.AGENT_SOFT_CYCLE_CHECKPOINT,
+        ge=1,
+        description="Resumable soft cycle checkpoint threshold (replaces arbitrary hard tool caps).",
     )
     per_step_timeout_sec: float = Field(
         default=20.0,
@@ -365,27 +386,41 @@ class MultiStepRequest(BaseModel):
         le=120.0,
         description="Maximum seconds allowed for a single tool invocation.",
     )
+    raise_on_connection_error: bool = Field(
+        default=True,
+        description="Propagate MCP connection errors so LangGraph checkpoints allow exact-node resume.",
+    )
 
     @field_validator("query")
     @classmethod
     def clean_query(cls, q: str) -> str:
-        cleaned = q.strip()
-        if not cleaned:
-            raise ValueError("query must not be empty.")
-        return cleaned
+        return q.strip()
 
 
 class MultiStepResponse(BaseModel):
-    """Grounded multi-source response produced by the multi-step route."""
+    """Grounded multi-source response produced by the multi-step ReAct route."""
 
     route: PipelineRoute = Field(
         default=PipelineRoute.MULTI_STEP,
         description="Pipeline route that produced this response.",
     )
-    model_answer: str = Field(description="Final synthesized multi-source answer.")
+    status: Literal["completed", "blocked", "paused_checkpoint"] = Field(
+        default="completed",
+        description="Terminal or paused status of the multi-step ReAct execution.",
+    )
+    model_answer: str = Field(description="Final verified multi-source answer.")
     grounded: bool = Field(
         default=True,
         description="False when retrieved evidence was empty and the model responded cautiously.",
+    )
+    verification_passed: bool = Field(
+        default=True,
+        description="True when the ChildLabourer Verify gate confirmed task completion.",
+    )
+    cycles_used: int = Field(default=0, ge=0, description="Total ReAct cycles executed.")
+    blocker_reason: str | None = Field(
+        default=None,
+        description="Structured blocker explanation when status == 'blocked'.",
     )
     sub_queries: list[str] = Field(
         default_factory=list,
@@ -393,7 +428,7 @@ class MultiStepResponse(BaseModel):
     )
     steps: list[MultiStepStepLog] = Field(
         default_factory=list,
-        description="Ordered log of sequential steps executed.",
+        description="Ordered log of steps executed.",
     )
     citations: list[Citation] = Field(
         default_factory=list,
@@ -401,7 +436,7 @@ class MultiStepResponse(BaseModel):
     )
     tool_calls: list[ToolCallTrace] = Field(
         default_factory=list,
-        description="MCP tool calls executed across sequential steps.",
+        description="MCP tool calls executed across ReAct cycles.",
     )
     model_name: str = Field(
         default_factory=lambda: settings.MAIN_LLM_MODEL_NAME,
@@ -426,6 +461,18 @@ class RouterDispatchRequest(BaseModel):
     thread_id: str | None = Field(
         default=None,
         description="Active conversation UUID string for memory read and turn inspection.",
+    )
+    graph_thread_id: str | None = Field(
+        default=None,
+        description="LangGraph checkpointer thread_id (typically str(run_id)) for durable resume.",
+    )
+    resume_from_checkpoint: bool = Field(
+        default=False,
+        description="When True, resumes a checkpointed multi_step/agentic run from its last node.",
+    )
+    resume_command: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional payload passed into Command(resume=...) when resuming an interrupt.",
     )
     has_pending_hil: bool = Field(
         default=False,
@@ -502,40 +549,33 @@ class RouterDispatchRequest(BaseModel):
 
 
 # ===========================================================================================
-# AGENTIC MODELS (PLANNER, PARALLEL WORKERS, HIL CHECKPOINTS, VALIDATION)
+# AGENTIC MODELS (SUPERVISOR + DYNAMIC SEND() CHILD LABOURERS + NATIVE LANGGRAPH INTERRUPT)
 # ===========================================================================================
 
 
 class SubTask(BaseModel):
-    """Single planned work unit inside an AgenticPlan DAG."""
+    """Dynamic, tool-agnostic work assignment dispatched by the Supervisor to a ChildLabourer."""
 
     task_id: str = Field(min_length=1, max_length=64, description="Unique subtask ID in plan.")
     title: str = Field(min_length=1, max_length=200, description="Short human-readable task title.")
-    instruction: str = Field(min_length=1, description="Concrete execution directive for the worker.")
-    task_type: Literal["research", "tool_action", "document_edit"] = Field(
-        default="research",
-        description="Worker execution mode.",
+    goal: str = Field(default="", description="Concrete objective for this ChildLabourer.")
+    instruction: str = Field(min_length=1, description="Execution directive for the ChildLabourer.")
+    acceptance_criteria: list[str] = Field(
+        default_factory=list,
+        description="Criteria the ChildLabourer verifies before returning.",
+    )
+    tool_hints: list[str] = Field(
+        default_factory=list,
+        description="Optional capability hints seeding dynamic tool discovery.",
     )
     depends_on: list[str] = Field(
         default_factory=list,
         description="Task IDs that must complete before this subtask runs.",
     )
-    tool_name: str | None = Field(
-        default=None,
-        description="Optional MCP tool name when task_type is 'tool_action'.",
-    )
-    tool_arguments: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Structured arguments for tool_action or document_edit metadata.",
-    )
-    requires_approval: bool = Field(
-        default=False,
-        description="True when this subtask must pause for Human-in-the-Loop approval.",
-    )
 
 
 class AgenticPlan(BaseModel):
-    """Structured task graph produced by the AgenticRouter planner stage."""
+    """Dynamic task plan produced/updated by the AgenticRouter Supervisor."""
 
     goal: str = Field(min_length=1, description="Overall user objective.")
     needs_clarification: bool = Field(
@@ -548,53 +588,36 @@ class AgenticPlan(BaseModel):
     )
     subtasks: list[SubTask] = Field(
         default_factory=list,
-        max_length=8,
-        description="Ordered/dependency-linked subtasks (max 8).",
+        max_length=12,
+        description="Dynamic subtasks assigned to parallel ChildLabourer workers.",
     )
     validation_criteria: list[str] = Field(
         default_factory=list,
-        description="Checklist criteria verified by validate_outputs before final delivery.",
+        description="Overall goal acceptance criteria verified by supervisor_verify.",
     )
 
 
 class SubTaskResult(BaseModel):
-    """Execution outcome of a single SubTask worker."""
+    """Verified outcome returned by a ChildLabourer back to the Supervisor."""
 
     task_id: str = Field(description="Completed SubTask ID.")
     title: str = Field(description="SubTask title.")
-    status: Literal["succeeded", "failed", "rejected", "skipped"] = Field(
+    status: Literal["succeeded", "blocked", "failed", "rejected", "skipped"] = Field(
         default="succeeded",
-        description="Terminal outcome of this subtask.",
+        description="Terminal outcome of this ChildLabourer assignment.",
     )
-    output: str = Field(default="", description="Compact worker output / findings.")
+    output: str = Field(default="", description="Verified worker deliverable / findings.")
+    cycles_used: int = Field(default=0, ge=0, description="ReAct cycles spent by this worker.")
+    verification_passed: bool = Field(default=True, description="Whether worker verification passed.")
     tool_calls: list[ToolCallTrace] = Field(
         default_factory=list,
         description="Tool calls made while executing this subtask.",
     )
-    error: str | None = Field(default=None, description="Error or rejection reason if not succeeded.")
-
-
-class HILCheckpoint(BaseModel):
-    """Serializable checkpoint stored in `agent.agent_runs.checkpoint_state` on HIL pause."""
-
-    action_type: str = Field(description="Category of gated action (e.g. 'mcp_tool_call').")
-    action_summary: str = Field(description="Human-readable summary shown in the approval prompt.")
-    task_id: str = Field(description="Paused SubTask ID awaiting approval.")
-    tool_name: str = Field(description="Gated MCP tool name.")
-    proposed_payload: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Exact tool arguments proposed for human review.",
-    )
-    plan: AgenticPlan = Field(description="Full active plan preserved across pause/resume.")
-    completed_results: dict[str, SubTaskResult] = Field(
-        default_factory=dict,
-        description="Already-finished subtask outputs so resumed runs skip completed waves.",
-    )
-    validation_retries: int = Field(default=0, ge=0)
+    error: str | None = Field(default=None, description="Blocker, error, or rejection reason.")
 
 
 class HILResumeDecision(BaseModel):
-    """User's approval or rejection payload passed when resuming a waiting_hil run."""
+    """User's approval or rejection payload passed into LangGraph Command(resume=...)."""
 
     approved: bool = Field(description="True to execute the paused action, False to reject it.")
     user_feedback: str | None = Field(
@@ -604,9 +627,9 @@ class HILResumeDecision(BaseModel):
 
 
 class AgenticRequest(BaseModel):
-    """Input payload for the autonomous AgenticRouter LangGraph pipeline."""
+    """Input payload for the Supervisor + Send() ChildLabourer AgenticRouter LangGraph pipeline."""
 
-    query: str = Field(default="", description="User prompt or resume message.")
+    query: str = Field(default="", description="User prompt or resume guidance.")
     user_id: UUID | None = Field(
         default=None,
         description="Owning user UUID for RAG collection and MCP tool scoping.",
@@ -614,6 +637,18 @@ class AgenticRequest(BaseModel):
     thread_id: str | None = Field(
         default=None,
         description="Active conversation UUID string.",
+    )
+    graph_thread_id: str | None = Field(
+        default=None,
+        description="LangGraph checkpointer thread_id (typically str(run_id)) for durable resume.",
+    )
+    resume_from_checkpoint: bool = Field(
+        default=False,
+        description="When True, resumes the checkpointed graph from its last saved node.",
+    )
+    resume_command: dict[str, Any] | None = Field(
+        default=None,
+        description="Payload passed to Command(resume=...) when resuming native LangGraph interrupt().",
     )
     memory_context: MemoryReadContext | None = Field(
         default=None,
@@ -629,7 +664,7 @@ class AgenticRequest(BaseModel):
     )
     chunks: list[RetrievedChunk] = Field(
         default_factory=list,
-        description="Optional pre-hydrated chunks available to research workers.",
+        description="Optional pre-hydrated chunks seeding ChildLabourer workers.",
     )
     allowed_tool_names: set[str] | None = Field(
         default=None,
@@ -645,29 +680,26 @@ class AgenticRequest(BaseModel):
     )
     checkpoint_state: dict[str, Any] | None = Field(
         default=None,
-        description="Serialized HILCheckpoint JSON when resuming a waiting_hil run.",
+        description="Persisted run checkpoint metadata (e.g., langgraph_thread_id) when resuming.",
     )
     hil_decision: HILResumeDecision | None = Field(
         default=None,
-        description="User approval/rejection decision when resuming a waiting_hil run.",
+        description="User approval/rejection decision mapped onto Command(resume=...).",
     )
-    max_parallel_workers: int = Field(
-        default=3,
+    soft_cycle_checkpoint: int = Field(
+        default_factory=lambda: settings.AGENT_SOFT_CYCLE_CHECKPOINT,
         ge=1,
-        le=5,
-        description="Concurrency cap (asyncio.Semaphore) for parallel wave execution.",
-    )
-    max_validation_retries: int = Field(
-        default=2,
-        ge=0,
-        le=3,
-        description="Maximum validation-and-fix loops before forcing final synthesis.",
+        description="Resumable soft cycle checkpoint threshold for Supervisor & ChildLabourer.",
     )
     per_step_timeout_sec: float = Field(
         default=25.0,
         ge=1.0,
         le=120.0,
         description="Timeout in seconds for a single worker tool call.",
+    )
+    raise_on_connection_error: bool = Field(
+        default=True,
+        description="Propagate MCP connection errors so LangGraph checkpoints allow exact-node resume.",
     )
 
     @field_validator("query")
@@ -677,25 +709,37 @@ class AgenticRequest(BaseModel):
 
 
 class AgenticResponse(BaseModel):
-    """Structured final or HIL-paused response produced by the agentic route."""
+    """Structured final, blocked, or interrupt-paused response produced by the agentic route."""
 
     route: PipelineRoute = Field(
         default=PipelineRoute.AGENTIC,
         description="Pipeline route that produced this response.",
     )
-    status: Literal["completed", "waiting_hil", "clarification_needed"] = Field(
+    status: Literal[
+        "completed",
+        "waiting_hil",
+        "clarification_needed",
+        "blocked",
+        "paused_checkpoint",
+    ] = Field(
         default="completed",
-        description="completed | waiting_hil (caller must NOT record memory yet) | clarification_needed.",
+        description="Terminal or paused status (caller must NOT record memory on waiting_hil/paused_checkpoint).",
     )
-    model_answer: str = Field(description="Final deliverable, clarification prompt, or HIL approval prompt.")
+    model_answer: str = Field(
+        description="Final deliverable, clarification prompt, blocker summary, or HIL approval prompt."
+    )
     plan: AgenticPlan | None = Field(default=None, description="Executed or paused AgenticPlan.")
     task_results: list[SubTaskResult] = Field(
         default_factory=list,
-        description="Subtask execution results in completion order.",
+        description="ChildLabourer execution results in completion order.",
     )
-    pending_hil: HILCheckpoint | None = Field(
+    pending_hil: dict[str, Any] | None = Field(
         default=None,
-        description="Populated when status == 'waiting_hil' for persistence in agent.hil_approvals.",
+        description="Native LangGraph interrupt payload when status == 'waiting_hil' or 'paused_checkpoint'.",
+    )
+    blocker_reason: str | None = Field(
+        default=None,
+        description="Structured blocker reason when status == 'blocked'.",
     )
     citations: list[Citation] = Field(
         default_factory=list,
@@ -703,16 +747,16 @@ class AgenticResponse(BaseModel):
     )
     tool_calls: list[ToolCallTrace] = Field(
         default_factory=list,
-        description="All MCP tool calls executed during this run.",
+        description="All MCP tool calls executed across ChildLabourer workers.",
     )
     validation_passed: bool = Field(
         default=True,
-        description="True when deliverables passed validation criteria.",
+        description="True when deliverables passed supervisor_verify.",
     )
     validation_retries: int = Field(
         default=0,
         ge=0,
-        description="Number of validation-and-fix retries performed.",
+        description="Number of supervisor verify-and-replan cycles performed.",
     )
     model_name: str = Field(
         default_factory=lambda: settings.MAIN_LLM_MODEL_NAME,

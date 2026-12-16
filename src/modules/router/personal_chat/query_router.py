@@ -7,6 +7,7 @@ from typing import Any, Literal, TypedDict
 from uuid import UUID
 
 from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from loguru import logger
@@ -138,6 +139,7 @@ class QueryRouter:
         multi_step_router: MultiStepRouter | None = None,
         agentic_router: AgenticRouter | None = None,
         memory_service: ConversationMemoryPort | None = None,
+        checkpointer: BaseCheckpointSaver | None = None,
     ):
         self.model_name = model_name or settings.MAIN_LLM_MODEL_NAME
         self.temperature = temperature
@@ -150,6 +152,7 @@ class QueryRouter:
         self._multi_step_router = multi_step_router
         self._agentic_router = agentic_router
         self._memory_service = memory_service
+        self._checkpointer = checkpointer
         self.graph = self._build_graph()
 
     def _get_snapshot_router(self) -> SnapshotRouter:
@@ -173,6 +176,7 @@ class QueryRouter:
             self._multi_step_router = MultiStepRouter(
                 model_name=self.model_name,
                 client=self.client,
+                checkpointer=self._checkpointer,
             )
         return self._multi_step_router
 
@@ -181,6 +185,7 @@ class QueryRouter:
             self._agentic_router = AgenticRouter(
                 model_name=self.model_name,
                 client=self.client,
+                checkpointer=self._checkpointer,
             )
         return self._agentic_router
 
@@ -474,6 +479,9 @@ class QueryRouter:
                 query=req.query,
                 user_id=req.user_id,
                 thread_id=req.thread_id,
+                graph_thread_id=req.graph_thread_id,
+                resume_from_checkpoint=req.resume_from_checkpoint,
+                resume_command=req.resume_command,
                 chunks=req.chunks,
                 memory_context=state.get("memory_context"),
                 custom_instructions=req.custom_instructions,
@@ -498,6 +506,9 @@ class QueryRouter:
                 query=req.query,
                 user_id=req.user_id,
                 thread_id=req.thread_id,
+                graph_thread_id=req.graph_thread_id,
+                resume_from_checkpoint=req.resume_from_checkpoint,
+                resume_command=req.resume_command,
                 chunks=req.chunks,
                 memory_context=state.get("memory_context"),
                 custom_instructions=req.custom_instructions,

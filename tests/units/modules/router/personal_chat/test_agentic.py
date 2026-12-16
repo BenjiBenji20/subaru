@@ -1,21 +1,23 @@
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
+from langgraph.checkpoint.memory import InMemorySaver
 import pytest
-from tenacity import wait_none
 
 from modules.mcp_server.server import rag_mcp
 from modules.mcp_server.tool_retrieval.retriever import AdaptiveToolRetriever
-from modules.mcp_server.tool_retrieval.vector_store import ToolCatalogVectorStore
-from modules.rag.retriever.schema import RetrievedChunk
+from modules.mcp_server.tool_retrieval.schema import ToolCatalogItem
 from modules.router.personal_chat.agentic import (
     AgenticRouter,
-    _AgenticPlanWire,
-    _SubTaskWire,
-    _ToolThoughtsWire,
-    _ValidationWire,
+    _SupervisorPlanWire,
+    _SupervisorTaskWire,
+    _SupervisorVerifyWire,
+)
+from modules.router.personal_chat.child_labourer import (
+    _PlanStepWire,
+    _VerifyWorkWire,
 )
 from modules.router.personal_chat.schema import (
     AgenticRequest,
@@ -34,52 +36,67 @@ def _make_text_stream(*pieces: str):
     return _gen()
 
 
-def _make_worker_completion(text: str):
+def _make_parsed(wire_obj) -> SimpleNamespace:
     return SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content=text))]
-    )
-
-
-def _make_openai_mock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    monkeypatch.setattr(AgenticRouter._plan_llm.retry, "wait", wait_none())
-    monkeypatch.setattr(AgenticRouter._validate_llm.retry, "wait", wait_none())
-    monkeypatch.setattr(AgenticRouter._worker_complete.retry, "wait", wait_none())
-    monkeypatch.setattr(AgenticRouter._synthesis_stream.retry, "wait", wait_none())
-    return SimpleNamespace(
-        chat=SimpleNamespace(
-            completions=SimpleNamespace(
-                parse=AsyncMock(),
-                create=AsyncMock(),
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    parsed=wire_obj,
+                    content=wire_obj.model_dump_json(),
+                )
             )
-        )
+        ]
     )
 
 
-@pytest.mark.anyio
-async def test_agentic_clarification_stops_early_without_running_workers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client = _make_openai_mock(monkeypatch)
-    plan_wire = _AgenticPlanWire(
+def _make_tool_call_completion(tool_id: str, name: str, arguments: dict) -> SimpleNamespace:
+    tc = SimpleNamespace(
+        id=tool_id,
+        function=SimpleNamespace(
+            name=name,
+            arguments=json.dumps(arguments),
+        ),
+    )
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=None, tool_calls=[tc]))]
+    )
+
+
+def _offline_tool_retriever() -> AdaptiveToolRetriever:
+    store = MagicMock()
+    store.search_tools = AsyncMock(side_effect=RuntimeError("offline-test"))
+    return AdaptiveToolRetriever(vector_store=store, bypass_threshold=3)
+
+
+@pytest.mark.asyncio
+async def test_agentic_clarification_stops_early_without_running_labourers() -> None:
+    client = MagicMock()
+    plan_wire = _SupervisorPlanWire(
         goal="Send Q4 report",
-        needs_clarification=True,
+        decision="clarify",
+        reasoning="Missing recipient addresses.",
         clarification_question="Which email recipients should receive the Q4 report?",
-        subtasks=[],
+        next_tasks=[],
         validation_criteria=[],
+        blocker_reason=None,
     )
-    client.chat.completions.parse.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(parsed=plan_wire, content=None))]
-    )
+    client.chat.completions.parse = AsyncMock(return_value=_make_parsed(plan_wire))
+    client.chat.completions.create = AsyncMock()
 
-    router = AgenticRouter(client=client, mcp_server=rag_mcp)
+    router = AgenticRouter(
+        client=client,
+        mcp_server=rag_mcp,
+        tool_retriever=_offline_tool_retriever(),
+        checkpointer=InMemorySaver(),
+        retry_policy=None,
+    )
     assert {
-        "plan_tasks",
+        "supervisor_plan",
         "finalize_clarification",
-        "handle_hil_resume",
-        "select_next_wave",
-        "pause_for_hil",
-        "execute_wave",
-        "validate_outputs",
+        "run_labourer",
+        "supervisor_observe",
+        "pause_supervisor_checkpoint",
+        "supervisor_verify",
         "synthesize_final",
     }.issubset(set(router.graph.nodes.keys()))
 
@@ -94,145 +111,166 @@ async def test_agentic_clarification_stops_early_without_running_workers(
     client.chat.completions.create.assert_not_awaited()
 
 
-@pytest.mark.anyio
-async def test_agentic_parallel_wave_document_edit_and_validation_retry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    user_id = uuid4()
-    chunk_1 = RetrievedChunk(
-        chunk_id=uuid4(),
-        score=0.9,
-        chunk_type="text",
-        content="Travel hotel cap is $200/night.",
-        source="travel_2024.pdf",
-    )
-    chunk_2 = RetrievedChunk(
-        chunk_id=uuid4(),
-        score=0.85,
-        chunk_type="text",
-        content="Flight booking requires economy class.",
-        source="travel_2024.pdf",
-    )
-
-    retriever = SimpleNamespace(
-        retrieve=AsyncMock(side_effect=[[chunk_1], [chunk_2], [chunk_1]])
-    )
-    reranker = SimpleNamespace(
-        rerank=AsyncMock(side_effect=[[chunk_1], [chunk_2], [chunk_1]])
-    )
-    hydrator = SimpleNamespace(
-        hydrate=AsyncMock(side_effect=[[chunk_1], [chunk_2], [chunk_1]])
-    )
-
-    client = _make_openai_mock(monkeypatch)
-    plan_wire = _AgenticPlanWire(
-        goal="Research travel rules and draft guide",
-        needs_clarification=False,
-        clarification_question=None,
-        subtasks=[
-            _SubTaskWire(
-                task_id="t1",
-                title="Check hotel cap",
-                instruction="Find hotel limit",
-                task_type="research",
-                depends_on=[],
-                tool_name=None,
-                tool_arguments_json="{}",
-                requires_approval=False,
+@pytest.mark.asyncio
+async def test_agentic_supervisor_send_parallel_labourers_replan_and_verify() -> None:
+    """Supervisor fans out 2 parallel ChildLabourers via Send(), observes, replans on verify failure, and completes."""
+    supervisor_client = MagicMock()
+    supervisor_client.chat.completions.parse = AsyncMock(
+        side_effect=[
+            # Supervisor cycle 1 -> dispatch 2 parallel dynamic tasks via Send()
+            _make_parsed(
+                _SupervisorPlanWire(
+                    goal="Research travel rules and draft guide",
+                    decision="dispatch",
+                    reasoning="Fan out hotel and flight policy checks in parallel.",
+                    clarification_question=None,
+                    next_tasks=[
+                        _SupervisorTaskWire(
+                            task_id="t1",
+                            title="Check hotel cap",
+                            goal="Find hotel nightly cap",
+                            instruction="Look up hotel nightly limit.",
+                            acceptance_criteria=["Exact USD nightly cap"],
+                            tool_hints=["search travel policy"],
+                        ),
+                        _SupervisorTaskWire(
+                            task_id="t2",
+                            title="Check flight policy",
+                            goal="Find flight booking class rule",
+                            instruction="Look up flight class requirement.",
+                            acceptance_criteria=["Cabin class rule"],
+                            tool_hints=["search travel policy"],
+                        ),
+                    ],
+                    validation_criteria=["Must include hotel cap, flight class, and receipt deadline."],
+                    blocker_reason=None,
+                )
             ),
-            _SubTaskWire(
-                task_id="t2",
-                title="Check flight policy",
-                instruction="Find flight class rule",
-                task_type="research",
-                depends_on=[],
-                tool_name=None,
-                tool_arguments_json="{}",
-                requires_approval=False,
+            # Supervisor cycle 2 (after observing t1 & t2) -> move to verify
+            _make_parsed(
+                _SupervisorPlanWire(
+                    goal="Research travel rules and draft guide",
+                    decision="verify",
+                    reasoning="Both parallel tasks completed; check validation criteria.",
+                    clarification_question=None,
+                    next_tasks=[],
+                    validation_criteria=["Must include hotel cap, flight class, and receipt deadline."],
+                    blocker_reason=None,
+                )
             ),
-            _SubTaskWire(
-                task_id="t3",
-                title="Draft travel guide",
-                instruction="Write markdown travel guide",
-                task_type="document_edit",
-                depends_on=["t1", "t2"],
-                tool_name=None,
-                tool_arguments_json=json.dumps({"title": "Travel Guide 2024"}),
-                requires_approval=False,
+            # Supervisor verify #1 -> FAIL (missing receipt deadline) -> loop back to supervisor_plan!
+            _make_parsed(
+                _SupervisorVerifyWire(
+                    passed=False,
+                    feedback="Missing receipt submission deadline.",
+                    corrective_instruction="Dispatch a worker to check receipt submission deadline.",
+                )
             ),
-        ],
-        validation_criteria=["Must include both hotel and flight rules."],
+            # Supervisor cycle 3 -> dispatch corrective task t3
+            _make_parsed(
+                _SupervisorPlanWire(
+                    goal="Research travel rules and draft guide",
+                    decision="dispatch",
+                    reasoning="Dispatching corrective receipt deadline check.",
+                    clarification_question=None,
+                    next_tasks=[
+                        _SupervisorTaskWire(
+                            task_id="t3",
+                            title="Check receipt deadline",
+                            goal="Find receipt submission window",
+                            instruction="Find how many days after travel receipts are due.",
+                            acceptance_criteria=["Exact days window"],
+                            tool_hints=["search expense policy"],
+                        ),
+                    ],
+                    validation_criteria=["Must include hotel cap, flight class, and receipt deadline."],
+                    blocker_reason=None,
+                )
+            ),
+            # Supervisor cycle 4 -> verify
+            _make_parsed(
+                _SupervisorPlanWire(
+                    goal="Research travel rules and draft guide",
+                    decision="verify",
+                    reasoning="All three findings gathered.",
+                    clarification_question=None,
+                    next_tasks=[],
+                    validation_criteria=["Must include hotel cap, flight class, and receipt deadline."],
+                    blocker_reason=None,
+                )
+            ),
+            # Supervisor verify #2 -> PASS
+            _make_parsed(
+                _SupervisorVerifyWire(
+                    passed=True,
+                    feedback="All criteria satisfied.",
+                    corrective_instruction=None,
+                )
+            ),
+        ]
     )
-    val_fail = _ValidationWire(
-        passed=False,
-        feedback="Missing receipt deadline.",
-        corrective_instruction="Verify receipt submission window.",
+    supervisor_client.chat.completions.create = AsyncMock(
+        return_value=_make_text_stream(
+            "Travel Guide 2024: ", "Hotel $200/night, Economy flights, receipts due in 14 days."
+        )
     )
-    val_pass = _ValidationWire(
-        passed=True,
-        feedback="All criteria satisfied.",
-        corrective_instruction=None,
-    )
-    thoughts_wire = _ToolThoughtsWire(
-        thoughts=["Search uploaded travel policy documents"]
-    )
-    client.chat.completions.parse.side_effect = [
-        SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=thoughts_wire, content=None))]),
-        SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=plan_wire, content=None))]),
-        SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=val_fail, content=None))]),
-        SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=val_pass, content=None))]),
-    ]
 
-    # Worker calls: t1, t2, t3 (doc edit), fix_1 (validation fix), then final synthesis stream
-    client.chat.completions.create.side_effect = [
-        _make_worker_completion("Hotel cap is $200/night [1]."),
-        _make_worker_completion("Economy class required [1]."),
-        _make_worker_completion("# Travel Guide 2024\n- Hotel: $200/night\n- Flights: Economy"),
-        _make_worker_completion("Receipts due within 14 days."),
-        _make_text_stream("Completed Travel Guide 2024 ", "with hotel, flight, and receipt rules."),
-    ]
-
-    doc_updater = AsyncMock(return_value={"revision_number": 1})
-    router = AgenticRouter(
-        client=client,
-        retriever=retriever,
-        reranker=reranker,
-        hydrator=hydrator,
-        mcp_server=rag_mcp,
-        document_updater=doc_updater,
-    )
-
-    events = [
-        ev
-        async for ev in router.stream(
-            AgenticRequest(
-                query="Research our travel rules and draft a travel guide",
-                user_id=user_id,
-                max_validation_retries=2,
+    # Dedicated worker LLM client handling t1, t2 (parallel) and t3 (corrective) dynamically!
+    async def _worker_parse(**kwargs):
+        payload = json.loads(kwargs["messages"][1]["content"])
+        if "draft_answer" in payload:
+            # Verify call
+            return _make_parsed(
+                _VerifyWorkWire(passed=True, feedback="Verified.", adjustment_instruction=None)
+            )
+        tid = payload["task_id"]
+        answers = {
+            "t1": "Hotel cap is $200/night.",
+            "t2": "Economy class required for all domestic flights.",
+            "t3": "Receipts must be submitted within 14 days.",
+        }
+        return _make_parsed(
+            _PlanStepWire(
+                decision="verify",
+                reasoning=f"Completed {tid}.",
+                tool_thoughts=[],
+                draft_answer=answers[tid],
+                blocker_reason=None,
             )
         )
-    ]
 
-    doc_events = [ev for ev in events if ev.event == "document_updated"]
-    assert len(doc_events) == 1
-    assert doc_events[0].data["title"] == "Travel Guide 2024"
-    assert doc_events[0].data["revision_number"] == 1
-    doc_updater.assert_awaited_once()
+    worker_client = MagicMock()
+    worker_client.chat.completions.parse = AsyncMock(side_effect=_worker_parse)
+    worker_client.chat.completions.create = AsyncMock()
 
-    done = events[-1].data
-    assert done["status"] == "completed"
-    assert done["validation_passed"] is True
-    assert done["validation_retries"] == 1
-    assert len(done["citations"]) == 2
-    assert {r["task_id"] for r in done["task_results"]} == {"t1", "t2", "t3", "fix_1"}
-    assert "Travel Guide 2024" in done["model_answer"]
+    router = AgenticRouter(
+        client=supervisor_client,
+        worker_client=worker_client,
+        mcp_server=rag_mcp,
+        tool_retriever=_offline_tool_retriever(),
+        checkpointer=InMemorySaver(),
+        retry_policy=None,
+    )
+
+    res = await router.run(
+        AgenticRequest(
+            query="Research our travel rules and draft a travel guide",
+            user_id=uuid4(),
+        )
+    )
+
+    assert res.status == "completed"
+    assert res.validation_passed is True
+    assert res.validation_retries == 1
+    assert {r.task_id for r in res.task_results} == {"t1", "t2", "t3"}
+    assert "Travel Guide 2024" in res.model_answer
 
 
-@pytest.mark.anyio
-async def test_agentic_hil_pause_then_resume_approve_and_reject(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.asyncio
+async def test_agentic_native_hil_interrupt_and_resume_preserves_parallel_branch(
     mock_redis_client: SimpleNamespace,
 ) -> None:
+    """HIL tool inside a ChildLabourer triggers native interrupt(); resume executes tool without re-running completed work."""
     user_id = uuid4()
     thread_id = str(uuid4())
     turn_id = str(uuid4())
@@ -245,40 +283,135 @@ async def test_agentic_hil_pause_then_resume_approve_and_reject(
         }
     )
 
-    client = _make_openai_mock(monkeypatch)
-    # Planner forgets requires_approval=False, but server policy approval_required_tools forces HIL!
-    plan_wire = _AgenticPlanWire(
-        goal="Run gated inspection and summarize",
-        needs_clarification=False,
-        clarification_question=None,
-        subtasks=[
-            _SubTaskWire(
-                task_id="t1",
-                title="Inspect audited turn",
-                instruction="Fetch Turn #2 details",
-                task_type="tool_action",
-                depends_on=[],
-                tool_name="inspect_prev_turns",
-                tool_arguments_json=json.dumps({"turn_ids": [turn_id]}),
-                requires_approval=False,
-            ),
-        ],
-        validation_criteria=[],
-    )
-    client.chat.completions.parse.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(parsed=plan_wire, content=None))]
-    )
+    def _build_router_pair():
+        sup_client = MagicMock()
+        sup_client.chat.completions.parse = AsyncMock(
+            side_effect=[
+                # Supervisor dispatches 2 parallel ChildLabourers: t_read (no HIL) & t_gated (HIL tool)
+                _make_parsed(
+                    _SupervisorPlanWire(
+                        goal="Gather context and run audited turn inspection",
+                        decision="dispatch",
+                        reasoning="Dispatch parallel read and gated inspection tasks.",
+                        clarification_question=None,
+                        next_tasks=[
+                            _SupervisorTaskWire(
+                                task_id="t_read",
+                                title="Read context",
+                                goal="Summarize context",
+                                instruction="Summarize known context.",
+                                acceptance_criteria=["Short summary"],
+                                tool_hints=[],
+                            ),
+                            _SupervisorTaskWire(
+                                task_id="t_gated",
+                                title="Inspect audited turn",
+                                goal="Fetch Turn #2 details via inspect_prev_turns",
+                                instruction="Call inspect_prev_turns for Turn #2.",
+                                acceptance_criteria=["Exact Turn #2 wording"],
+                                tool_hints=["inspect previous turns"],
+                            ),
+                        ],
+                        validation_criteria=["Include audited turn outcome."],
+                        blocker_reason=None,
+                    )
+                ),
+                _make_parsed(
+                    _SupervisorPlanWire(
+                        goal="Gather context and run audited turn inspection",
+                        decision="verify",
+                        reasoning="Both workers completed.",
+                        clarification_question=None,
+                        next_tasks=[],
+                        validation_criteria=["Include audited turn outcome."],
+                        blocker_reason=None,
+                    )
+                ),
+                _make_parsed(
+                    _SupervisorVerifyWire(
+                        passed=True,
+                        feedback="Verified.",
+                        corrective_instruction=None,
+                    )
+                ),
+            ]
+        )
+        sup_client.chat.completions.create = AsyncMock(
+            return_value=_make_text_stream("Audit workflow completed.")
+        )
 
-    router = AgenticRouter(client=client, mcp_server=rag_mcp)
+        read_branch_calls = {"count": 0}
 
-    # 1. Fresh run pauses at HIL gate and emits hil_required + waiting_hil
+        async def _worker_parse(**kwargs):
+            payload = json.loads(kwargs["messages"][1]["content"])
+            if "draft_answer" in payload:
+                return _make_parsed(
+                    _VerifyWorkWire(passed=True, feedback="OK", adjustment_instruction=None)
+                )
+            tid = payload["task_id"]
+            if tid == "t_read":
+                read_branch_calls["count"] += 1
+                return _make_parsed(
+                    _PlanStepWire(
+                        decision="verify",
+                        reasoning="Context ready.",
+                        tool_thoughts=[],
+                        draft_answer="Background context ready.",
+                        blocker_reason=None,
+                    )
+                )
+            # t_gated: cycle 1 -> act (call HIL-gated inspect_prev_turns); cycle 2 -> verify
+            if payload["cycle"] == 1:
+                return _make_parsed(
+                    _PlanStepWire(
+                        decision="act",
+                        reasoning="Need inspect_prev_turns.",
+                        tool_thoughts=["inspect previous turns"],
+                        draft_answer=None,
+                        blocker_reason=None,
+                    )
+                )
+            return _make_parsed(
+                _PlanStepWire(
+                    decision="verify",
+                    reasoning="Observed tool outcome.",
+                    tool_thoughts=[],
+                    draft_answer=f"Observed: {payload['observations'][:300]}",
+                    blocker_reason=None,
+                )
+            )
+
+        w_client = MagicMock()
+        w_client.chat.completions.parse = AsyncMock(side_effect=_worker_parse)
+        w_client.chat.completions.create = AsyncMock(
+            return_value=_make_tool_call_completion(
+                "gated_tc_1",
+                "inspect_prev_turns",
+                {"turn_ids": [turn_id]},
+            )
+        )
+
+        router = AgenticRouter(
+            client=sup_client,
+            worker_client=w_client,
+            mcp_server=rag_mcp,
+            tool_retriever=_offline_tool_retriever(),
+            checkpointer=InMemorySaver(),
+            retry_policy=None,
+        )
+        return router, read_branch_calls
+
+    # --- Approve flow ---
+    router_ok, read_calls = _build_router_pair()
+    graph_tid = f"ag-hil-ok-{uuid4()}"
     pause_events = [
         ev
-        async for ev in router.stream(
+        async for ev in router_ok.stream(
             AgenticRequest(
                 query="Run the gated turn audit",
                 user_id=user_id,
                 thread_id=thread_id,
+                graph_thread_id=graph_tid,
                 allowed_tool_names={"inspect_prev_turns"},
                 approval_required_tools={"inspect_prev_turns"},
             )
@@ -287,205 +420,137 @@ async def test_agentic_hil_pause_then_resume_approve_and_reject(
 
     hil_events = [ev for ev in pause_events if ev.event == "hil_required"]
     assert len(hil_events) == 1
-    saved_checkpoint = hil_events[0].data
-    assert saved_checkpoint["tool_name"] == "inspect_prev_turns"
+    assert hil_events[0].data["tool_name"] == "inspect_prev_turns"
     assert pause_events[-1].event == "done"
     assert pause_events[-1].data["status"] == "waiting_hil"
-    assert pause_events[-1].data["pending_hil"] is not None
+    assert pause_events[-1].data["pending_hil"]["langgraph_thread_id"] == graph_tid
+    assert read_calls["count"] == 1
 
-    # 2. Resume with approved=True executes the gated MCP tool and completes without re-planning
-    client.chat.completions.parse.reset_mock()
-    client.chat.completions.create.return_value = _make_text_stream(
-        "Approved action executed: External sync payload verified."
-    )
-    res_approved = await router.run(
+    # Resume with approved=True -> t_read MUST NOT re-run; t_gated runs inspect_prev_turns!
+    resumed_ok = await router_ok.run(
         AgenticRequest(
-            query="ok",
+            query="Proceed",
             user_id=user_id,
             thread_id=thread_id,
-            checkpoint_state=saved_checkpoint,
+            graph_thread_id=graph_tid,
+            allowed_tool_names={"inspect_prev_turns"},
+            approval_required_tools={"inspect_prev_turns"},
             hil_decision=HILResumeDecision(approved=True),
         )
     )
-    assert res_approved.status == "completed"
-    assert len(res_approved.tool_calls) == 1
-    assert res_approved.tool_calls[0].tool_name == "inspect_prev_turns"
-    assert res_approved.tool_calls[0].success is True
-    assert "External sync payload verified" in res_approved.model_answer
-    client.chat.completions.parse.assert_not_awaited()
+    assert resumed_ok.status == "completed"
+    assert read_calls["count"] == 1  # Parallel sibling NEVER re-ran!
+    assert len(resumed_ok.tool_calls) == 1
+    assert resumed_ok.tool_calls[0].tool_name == "inspect_prev_turns"
+    assert resumed_ok.tool_calls[0].success is True
 
-    # 3. Resume with approved=False skips tool execution and acknowledges rejection cleanly
-    client.chat.completions.create.return_value = _make_text_stream(
-        "Understood — skipped inspect_prev_turns as requested."
-    )
-    res_rejected = await router.run(
+    # --- Reject flow ---
+    router_rej, _ = _build_router_pair()
+    graph_tid_rej = f"ag-hil-rej-{uuid4()}"
+    paused_rej = await router_rej.run(
         AgenticRequest(
-            query="cancel",
+            query="Run the gated turn audit",
             user_id=user_id,
             thread_id=thread_id,
-            checkpoint_state=saved_checkpoint,
-            hil_decision=HILResumeDecision(
-                approved=False,
-                user_feedback="Do not run this right now.",
-            ),
-        )
-    )
-    assert res_rejected.status == "completed"
-    assert res_rejected.tool_calls == []
-    assert res_rejected.task_results[0].status == "rejected"
-    assert "Do not run" in (res_rejected.task_results[0].error or "")
-
-
-@pytest.mark.anyio
-async def test_agentic_planner_receives_full_tool_specs_and_sanitizes_hallucinations(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client = _make_openai_mock(monkeypatch)
-    # Planner hallucinates an unauthorized tool name; sanitizer must downgrade it to research
-    plan_wire = _AgenticPlanWire(
-        goal="Inspect chart and summarize",
-        needs_clarification=False,
-        clarification_question=None,
-        subtasks=[
-            _SubTaskWire(
-                task_id="t1",
-                title="Try unknown tool",
-                instruction="Summarize chart findings",
-                task_type="tool_action",
-                depends_on=[],
-                tool_name="nonexistent_evil_tool",
-                tool_arguments_json="{}",
-                requires_approval=False,
-            )
-        ],
-        validation_criteria=[],
-    )
-    client.chat.completions.parse.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(parsed=plan_wire, content=None))]
-    )
-    client.chat.completions.create.side_effect = [
-        _make_worker_completion("Downgraded research output."),
-        _make_text_stream("Final grounded summary."),
-    ]
-
-    # Only 2 allowed tools -> <= 3 bypass (no _derive_tool_thoughts LLM call!)
-    router = AgenticRouter(client=client, mcp_server=rag_mcp)
-    res = await router.run(
-        AgenticRequest(
-            query="Inspect the chart",
-            allowed_tool_names={"inspect_image", "run_duckdb_sql"},
-        )
-    )
-
-    # Exactly 1 parse call (planner only, because <= 3 tools bypassed thought extraction)
-    assert client.chat.completions.parse.await_count == 1
-    planner_user_msg = json.loads(
-        client.chat.completions.parse.await_args.kwargs["messages"][1]["content"]
-    )
-    specs = {t["tool_name"]: t for t in planner_user_msg["available_tools"]}
-    assert set(specs.keys()) == {"inspect_image", "run_duckdb_sql"}
-    assert "vision" in specs["inspect_image"]["description"].lower()
-    assert "asset_key" in specs["inspect_image"]["input_schema"]["properties"]
-    assert "sql" in specs["run_duckdb_sql"]["input_schema"]["properties"]
-
-    # Hallucinated tool was safely downgraded to research (never invoked via MCP)
-    assert res.plan is not None
-    assert res.plan.subtasks[0].task_type == "research"
-    assert res.plan.subtasks[0].tool_name is None
-    assert res.tool_calls == []
-
-
-@pytest.mark.anyio
-async def test_agentic_binds_dependent_tool_arguments_before_hil_pause(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    user_id = uuid4()
-    thread_id = str(uuid4())
-    discovered_turn_id = str(uuid4())
-
-    client = _make_openai_mock(monkeypatch)
-    # Planner leaves tool_arguments_json='{}' on t2 because turn_id comes from t1!
-    plan_wire = _AgenticPlanWire(
-        goal="Find turn ID then inspect it with approval",
-        needs_clarification=False,
-        clarification_question=None,
-        subtasks=[
-            _SubTaskWire(
-                task_id="t1",
-                title="Locate relevant turn",
-                instruction="Identify which turn UUID discussed the budget",
-                task_type="research",
-                depends_on=[],
-                tool_name=None,
-                tool_arguments_json="{}",
-                requires_approval=False,
-            ),
-            _SubTaskWire(
-                task_id="t2",
-                title="Inspect budget turn",
-                instruction="Inspect the turn discovered in t1",
-                task_type="tool_action",
-                depends_on=["t1"],
-                tool_name="inspect_prev_turns",
-                tool_arguments_json="{}",
-                requires_approval=True,
-            ),
-        ],
-        validation_criteria=[],
-    )
-    client.chat.completions.parse.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(parsed=plan_wire, content=None))]
-    )
-
-    bound_tool_call_resp = SimpleNamespace(
-        choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(
-                    content=None,
-                    tool_calls=[
-                        SimpleNamespace(
-                            function=SimpleNamespace(
-                                name="inspect_prev_turns",
-                                arguments=json.dumps({"turn_ids": [discovered_turn_id]}),
-                            )
-                        )
-                    ],
-                )
-            )
-        ]
-    )
-    client.chat.completions.create.side_effect = [
-        _make_worker_completion(f"The budget was discussed in turn {discovered_turn_id}."),
-        bound_tool_call_resp,
-    ]
-
-    router = AgenticRouter(client=client, mcp_server=rag_mcp)
-    res = await router.run(
-        AgenticRequest(
-            query="Find the budget turn and inspect it",
-            user_id=user_id,
-            thread_id=thread_id,
-            chunks=[
-                RetrievedChunk(
-                    chunk_id=uuid4(),
-                    score=0.9,
-                    chunk_type="text",
-                    content="Budget context.",
-                )
-            ],
+            graph_thread_id=graph_tid_rej,
             allowed_tool_names={"inspect_prev_turns"},
             approval_required_tools={"inspect_prev_turns"},
         )
     )
+    assert paused_rej.status == "waiting_hil"
 
-    assert res.status == "waiting_hil"
-    assert res.pending_hil is not None
-    assert res.pending_hil.tool_name == "inspect_prev_turns"
-    # Arguments were bound from t1's output BEFORE emitting HIL approval checkpoint!
-    assert res.pending_hil.proposed_payload == {"turn_ids": [discovered_turn_id]}
+    resumed_rej = await router_rej.run(
+        AgenticRequest(
+            query="No",
+            user_id=user_id,
+            thread_id=thread_id,
+            graph_thread_id=graph_tid_rej,
+            allowed_tool_names={"inspect_prev_turns"},
+            approval_required_tools={"inspect_prev_turns"},
+            hil_decision=HILResumeDecision(approved=False, user_feedback="Do not inspect."),
+        )
+    )
+    assert resumed_rej.status == "completed"
+    assert resumed_rej.tool_calls == []  # Rejected tool NEVER executed!
 
-    # Verify binder call received ONLY that single tool's full schema
-    binder_kwargs = client.chat.completions.create.call_args_list[1].kwargs
-    assert len(binder_kwargs["tools"]) == 1
-    assert binder_kwargs["tools"][0]["function"]["name"] == "inspect_prev_turns"
-    assert "turn_ids" in binder_kwargs["tools"][0]["function"]["parameters"]["properties"]
+
+@pytest.mark.asyncio
+async def test_agentic_supervisor_stagnation_warns_and_blocks_repetitive_dispatches() -> None:
+    """Supervisor StagnationTracker injects STAGNATION ALERT on 2x identical failing waves and blocks at 3x."""
+    seen_sup_alerts: list[str] = []
+
+    async def _sup_parse(**kwargs):
+        payload = json.loads(kwargs["messages"][1]["content"])
+        if "stagnation_alert" in payload:
+            seen_sup_alerts.append(payload["stagnation_alert"])
+        return _make_parsed(
+            _SupervisorPlanWire(
+                goal="Pull unreachable CRM data",
+                decision="dispatch",
+                reasoning="Dispatch CRM fetch again.",
+                clarification_question=None,
+                next_tasks=[
+                    _SupervisorTaskWire(
+                        task_id="crm_fetch",
+                        title="Fetch CRM deals",
+                        goal="Fetch open deals from CRM",
+                        instruction="Query CRM API for open deals.",
+                        acceptance_criteria=["Deal list"],
+                        tool_hints=["crm"],
+                    )
+                ],
+                validation_criteria=[],
+                blocker_reason=None,
+            )
+        )
+
+    sup_client = MagicMock()
+    sup_client.chat.completions.parse = AsyncMock(side_effect=_sup_parse)
+    sup_client.chat.completions.create = AsyncMock(
+        return_value=_make_text_stream("Blocked: unable to fetch CRM deals after repeated attempts.")
+    )
+
+    worker_client = MagicMock()
+    worker_client.chat.completions.parse = AsyncMock(
+        return_value=_make_parsed(
+            _PlanStepWire(
+                decision="blocked",
+                reasoning="No CRM tool connected.",
+                tool_thoughts=[],
+                draft_answer=None,
+                blocker_reason="CRM MCP server is not connected.",
+            )
+        )
+    )
+    worker_client.chat.completions.create = AsyncMock()
+
+    router = AgenticRouter(
+        client=sup_client,
+        worker_client=worker_client,
+        mcp_server=rag_mcp,
+        tool_retriever=_offline_tool_retriever(),
+        checkpointer=InMemorySaver(),
+        retry_policy=None,
+    )
+
+    res = await router.run(
+        AgenticRequest(
+            query="Pull open CRM deals",
+            user_id=uuid4(),
+            resolved_tools=[
+                ToolCatalogItem(
+                    tool_id=str(uuid4()),
+                    tool_name="search_document_chunks",
+                    description="Search internal docs.",
+                    input_schema={"type": "object", "properties": {}},
+                )
+            ],
+        )
+    )
+
+    assert res.status == "blocked"
+    assert res.blocker_reason is not None
+    assert "infinite loop" in res.blocker_reason.lower()
+    # Supervisor received its own STAGNATION ALERT after 2nd identical blocked dispatch!
+    assert len(seen_sup_alerts) == 1
+    assert "STAGNATION ALERT [supervisor]" in seen_sup_alerts[0]

@@ -1,15 +1,17 @@
-import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 import json
+import operator
 import re
 import time
-from typing import Any, Literal, TypedDict
-from uuid import UUID
+from typing import Annotated, Any, Literal, TypedDict
+from uuid import uuid4
 
 from fastmcp import Client
 from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, RetryPolicy, Send, interrupt
 from loguru import logger
 from openai import (
     APIConnectionError,
@@ -20,13 +22,8 @@ from openai import (
     RateLimitError,
 )
 from pydantic import BaseModel, ConfigDict, Field
-from tenacity import (
-    retry,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_random_exponential,
-)
 
+from clients.langgraph_checkpointer import get_langgraph_checkpointer
 from clients.openai_client import get_llm_client
 from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
@@ -34,18 +31,16 @@ from modules.mcp_server.schema import ToolRequestScope
 from modules.mcp_server.tool_retrieval.retriever import (
     AdaptiveToolRetriever,
     build_authorized_catalog,
-    select_route_tools,
 )
-from modules.mcp_server.tool_retrieval.schema import ToolCatalogItem
-from modules.rag.retriever.asset_hydrator import AssetHydrator
-from modules.rag.retriever.document_reranker import DocumentReranker
-from modules.rag.retriever.document_retriever import DocumentRetriever
 from modules.rag.retriever.schema import RetrievedChunk
+from modules.router.personal_chat.child_labourer import ChildLabourer
+from modules.router.personal_chat.multi_step import _extract_interrupt_payload
 from modules.router.personal_chat.schema import (
     AgenticPlan,
     AgenticRequest,
     AgenticResponse,
-    HILCheckpoint,
+    ChildLabourerInput,
+    ChildLabourerOutput,
     RouterStreamEvent,
     SingleStepRequest,
     SubTask,
@@ -55,99 +50,93 @@ from modules.router.personal_chat.schema import (
 from modules.router.personal_chat.single_step import (
     SingleStepRouter,
     _chunks_to_citations,
-    _serialize_tool_result,
+)
+from modules.router.personal_chat.stagnation import (
+    StagnationStatus,
+    StagnationTracker,
+    canonical_hash,
 )
 from shares.route_enums import PipelineRoute
 
 _AGENTIC_TAG = "agentic"
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_TRANSIENT_LLM_ERRORS = (
+    APIConnectionError,
+    APITimeoutError,
+    RateLimitError,
+    InternalServerError,
+)
 
-DocumentUpdaterFn = Callable[
-    [str, str, dict[str, Any]],
-    Awaitable[dict[str, Any]],
-]
-
-_PLANNER_SYSTEM_PROMPT = (
-    "You are an office workflow planner. Break the user's complex goal into a concise, "
-    "minimal task DAG (1 to 6 subtasks) using available tools.\n"
+_SUPERVISOR_PLAN_PROMPT = (
+    "You are the Agentic Supervisor orchestrating universal, tool-capable `ChildLabourer` "
+    "workers in an iterative Plan -> Dispatch (Parallel) -> Observe -> Verify loop.\n"
+    "Every `ChildLabourer` dynamically discovers and uses ANY authorized MCP tools (document "
+    "search, SQL, vision, turn memory, workspace documents, or external MCP servers) and "
+    "verifies its own work — you do NOT assign hardcoded worker types.\n"
     "Rules:\n"
-    "- Set needs_clarification=true ONLY if critical requirements are genuinely missing and "
-    "cannot be inferred from context; provide one clear clarification_question.\n"
-    "- Assign each subtask a unique short task_id (t1, t2, ...), task_type "
-    "('research', 'tool_action', or 'document_edit'), and depends_on list so independent "
-    "subtasks can run in parallel.\n"
-    "- For 'tool_action' subtasks, choose tool_name STRICTLY from available_tools using each "
-    "tool's description and input_schema. Populate tool_arguments_json when all required "
-    "parameters are already known, or pass '{}' when arguments depend on upstream depends_on "
-    "subtask outputs (arguments will be bound before execution).\n"
-    "- Flag requires_approval=true on any side-effecting external action or tool marked "
-    "requires_approval=true.\n"
-    "- Include 1-3 short validation_criteria to check before final delivery."
+    "- Set decision='clarify' ONLY if critical user requirements are genuinely missing and "
+    "cannot be inferred; provide one clear `clarification_question`.\n"
+    "- Set decision='dispatch' to fan out 1 to 4 independent `next_tasks` to parallel "
+    "`ChildLabourer` workers right now. Each task needs a unique short `task_id`, clear "
+    "`title`, `goal`, concrete `instruction`, `acceptance_criteria`, and optional `tool_hints` "
+    "(capability phrases like 'query sales SQL table' or 'create workspace markdown report').\n"
+    "- Set decision='verify' when the completed worker outputs cover the overall goal and are "
+    "ready for final goal verification.\n"
+    "- Set decision='blocked' ONLY if an unrecoverable blocker prevents completion (e.g., "
+    "rejected HIL action with no alternative or missing access); explain in `blocker_reason`.\n"
+    "- Inspect all completed/failed/blocked worker outputs carefully. If a worker failed or "
+    "returned a gap, adapt your plan rather than repeating the exact same failed task.\n"
+    "- If a STAGNATION ALERT or VERIFICATION FEEDBACK is present, you MUST pivot strategy or "
+    "report a structured blocker."
 )
 
-_THOUGHTS_SYSTEM_PROMPT = (
-    "Identify 1 to 3 concise capability needs describing what tools or actions are needed "
-    "to accomplish the user's goal (e.g., 'inspect the architecture diagram image in S3', "
-    "'run SQL aggregation on Excel sales table', 'send email notification'). "
-    "Return ONLY short action-oriented thoughts."
-)
-
-_VALIDATOR_SYSTEM_PROMPT = (
-    "Evaluate whether the completed subtask outputs satisfy the plan's goal and validation_criteria. "
-    "Return passed=true if adequate and grounded; return passed=false with one concise "
-    "corrective_instruction ONLY if a concrete gap can be fixed by a follow-up research or edit step."
+_SUPERVISOR_VERIFY_PROMPT = (
+    "You are the Supervisor VERIFY gate for an agentic workflow.\n"
+    "Evaluate whether the completed `ChildLabourer` outputs genuinely satisfy the user's "
+    "overall goal and validation criteria without fabricating completion or hiding rejections.\n"
+    "Return passed=true if adequate and grounded; return passed=false with one concrete "
+    "`corrective_instruction` ONLY if a fixable gap remains."
 )
 
 _SYNTHESIS_SYSTEM_PROMPT = (
     "You are an office AI assistant delivering the final output of a completed agentic workflow.\n"
     "Rules:\n"
-    "- Combine all completed subtask outputs cleanly and cite document chunks inline as [1], [2].\n"
-    "- If any action was rejected by the user or failed, acknowledge it transparently without fabricating completion.\n"
+    "- Combine all verified worker outputs cleanly and cite document chunks inline as [1], [2].\n"
+    "- If any action was rejected by the user, blocked, or failed, acknowledge it transparently "
+    "without fabricating completion.\n"
     "- Honor any Custom Instructions and Conversation Memory constraints."
 )
 
 
-class _ToolThoughtsWire(BaseModel):
-    """Strict OpenAI json_schema wire model for thought-driven tool discovery."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    thoughts: list[str] = Field(
-        description="1 to 3 concise capability/tool need statements."
-    )
-
-
-class _SubTaskWire(BaseModel):
-    """Strict OpenAI json_schema wire model for one planned SubTask."""
+class _SupervisorTaskWire(BaseModel):
+    """Strict OpenAI json_schema wire model for one dynamic ChildLabourer assignment."""
 
     model_config = ConfigDict(extra="forbid")
 
     task_id: str
     title: str
+    goal: str
     instruction: str
-    task_type: Literal["research", "tool_action", "document_edit"]
-    depends_on: list[str]
-    tool_name: str | None
-    tool_arguments_json: str = Field(
-        description="JSON object string of arguments for tool_action or document_edit, or '{}'."
-    )
-    requires_approval: bool
+    acceptance_criteria: list[str]
+    tool_hints: list[str]
 
 
-class _AgenticPlanWire(BaseModel):
-    """Strict OpenAI json_schema wire model for the planner stage."""
+class _SupervisorPlanWire(BaseModel):
+    """Strict OpenAI json_schema wire model for Supervisor Plan/Replan decisions."""
 
     model_config = ConfigDict(extra="forbid")
 
     goal: str
-    needs_clarification: bool
+    decision: Literal["clarify", "dispatch", "verify", "blocked"]
+    reasoning: str
     clarification_question: str | None
-    subtasks: list[_SubTaskWire]
+    next_tasks: list[_SupervisorTaskWire]
     validation_criteria: list[str]
+    blocker_reason: str | None
 
 
-class _ValidationWire(BaseModel):
-    """Strict OpenAI json_schema wire model for the output validator stage."""
+class _SupervisorVerifyWire(BaseModel):
+    """Strict OpenAI json_schema wire model for Supervisor Verify stage."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -156,138 +145,114 @@ class _ValidationWire(BaseModel):
     corrective_instruction: str | None
 
 
+def _merge_worker_results(
+    existing: dict[str, ChildLabourerOutput] | None,
+    incoming: dict[str, ChildLabourerOutput] | None,
+) -> dict[str, ChildLabourerOutput]:
+    merged = dict(existing or {})
+    if incoming:
+        merged.update(incoming)
+    return merged
+
+
+def _dedup_chunks(
+    existing: list[RetrievedChunk] | None,
+    incoming: list[RetrievedChunk] | None,
+) -> list[RetrievedChunk]:
+    out = list(existing or [])
+    seen = {c.chunk_id for c in out}
+    for c in incoming or []:
+        if c.chunk_id not in seen:
+            seen.add(c.chunk_id)
+            out.append(c)
+    return out
+
+
 class AgenticState(TypedDict, total=False):
-    """Typed LangGraph state flowing through the AgenticRouter pipeline."""
+    """Serializable LangGraph state for the Supervisor + parallel Send() ChildLabourer graph.
+
+    Live runtime objects (`mcp_client`, `scope`, `authorized_tools`, `tool_retriever`)
+    live strictly in ``config["configurable"]`` so every node and parallel ``Send()``
+    branch checkpoints cleanly into PostgreSQL.
+    """
 
     request: AgenticRequest
     route_start: float
-    selected_tools: list[ToolCatalogItem]
+    supervisor_cycle: int
     plan: AgenticPlan
-    current_wave: list[SubTask]
-    pending_hil_task: SubTask | None
-    completed_results: dict[str, SubTaskResult]
-    chunks: list[RetrievedChunk]
-    tool_traces: list[ToolCallTrace]
-    validation_passed: bool
-    validation_retries: int
-    resume_rejected: bool
+    supervisor_decision: Literal["clarify", "dispatch", "verify", "blocked"]
+    dispatched_tasks: list[SubTask]
+    worker_results: Annotated[dict[str, ChildLabourerOutput], _merge_worker_results]
+    chunks: Annotated[list[RetrievedChunk], _dedup_chunks]
+    tool_traces: Annotated[list[ToolCallTrace], operator.add]
+    stagnation: StagnationTracker
+    stagnation_warning: str | None
+    verification_passed: bool
+    verification_retries: int
+    verification_feedback: str | None
+    next_after_observe: Literal["replan", "soft_checkpoint", "blocked"]
+    next_after_verify: Literal["passed", "replan", "blocked"]
+    terminal_status: Literal["completed", "blocked", "clarification_needed"]
+    blocker_reason: str | None
     response: AgenticResponse
 
 
-def _parse_json_dict(raw: str | None) -> dict[str, Any]:
-    if not raw or not raw.strip():
-        return {}
-    try:
-        parsed = json.loads(raw)
-        return parsed if isinstance(parsed, dict) else {}
-    except json.JSONDecodeError:
-        return {}
+class _LabourerSendPayload(TypedDict):
+    """Payload passed into each parallel LangGraph ``Send('run_labourer', ...)`` branch."""
+
+    labourer_task: ChildLabourerInput
 
 
-def _sanitize_plan(
-    raw_plan: AgenticPlan,
-    approval_required_tools: set[str],
-    valid_tool_names: set[str] | None = None,
-) -> AgenticPlan:
-    """Enforce unique task IDs, valid acyclic depends_on refs, valid tools, and HIL policies."""
-    seen_ids: set[str] = set()
-    cleaned_tasks: list[SubTask] = []
+def _parse_wire_json(raw: str, model_cls: type[BaseModel]) -> Any:
+    cleaned = _JSON_FENCE_RE.sub("", (raw or "").strip()).strip()
+    if not cleaned:
+        raise ValueError(f"Empty JSON content for {model_cls.__name__}.")
+    return model_cls.model_validate(json.loads(cleaned))
 
-    for idx, task in enumerate(raw_plan.subtasks[:8], start=1):
-        tid = task.task_id.strip() or f"t{idx}"
-        if tid in seen_ids:
-            tid = f"{tid}_{idx}"
-        seen_ids.add(tid)
 
-        task_type = task.task_type
-        tool_name = task.tool_name.strip() if isinstance(task.tool_name, str) and task.tool_name.strip() else None
-        tool_args = dict(task.tool_arguments)
-
-        if (
-            task_type == "tool_action"
-            and valid_tool_names is not None
-            and (not tool_name or tool_name not in valid_tool_names)
-        ):
-            logger.warning(
-                "Agentic planner selected unknown/unauthorized tool '{}' on task '{}'; "
-                "downgrading to research subtask.",
-                tool_name,
-                tid,
-            )
-            task_type = "research"
-            tool_name = None
-            tool_args = {}
-
-        requires_hil = bool(
-            task.requires_approval
-            or (tool_name and tool_name in approval_required_tools)
+def _format_worker_results_summary(
+    worker_results: dict[str, ChildLabourerOutput],
+    *,
+    max_chars_each: int = 2000,
+) -> str:
+    if not worker_results:
+        return "(none yet)"
+    blocks: list[str] = []
+    for res in worker_results.values():
+        body = (
+            res.output[:max_chars_each]
+            if res.output
+            else (f"Blocker/Error: {res.blocker_reason}" if res.blocker_reason else "(empty)")
         )
-        cleaned_tasks.append(
-            task.model_copy(
-                update={
-                    "task_id": tid,
-                    "task_type": task_type,
-                    "tool_name": tool_name,
-                    "tool_arguments": tool_args,
-                    "requires_approval": requires_hil,
-                }
-            )
+        blocks.append(
+            f"### {res.title} ({res.task_id}) "
+            f"[status={res.status}, verified={res.verification_passed}, cycles={res.cycles_used}]\n"
+            f"{body}"
         )
-
-    valid_ids = {t.task_id for t in cleaned_tasks}
-    final_tasks: list[SubTask] = []
-    for task in cleaned_tasks:
-        deps = [d for d in task.depends_on if d in valid_ids and d != task.task_id]
-        final_tasks.append(task.model_copy(update={"depends_on": deps}))
-
-    return raw_plan.model_copy(update={"subtasks": final_tasks})
-
-
-def _needs_argument_binding(
-    task: SubTask,
-    tool_item: ToolCatalogItem | None,
-    completed_results: dict[str, SubTaskResult],
-) -> bool:
-    """Return True when a tool_action needs execution-time schema-bound argument generation."""
-    if tool_item is None:
-        return False
-    schema = tool_item.input_schema or {}
-    props = schema.get("properties") if isinstance(schema, dict) else None
-    if not isinstance(props, dict) or not props:
-        return False
-
-    has_upstream = any(
-        dep in completed_results and bool(completed_results[dep].output)
-        for dep in task.depends_on
-    )
-    if has_upstream:
-        return True
-
-    required_keys = schema.get("required") if isinstance(schema, dict) else None
-    if isinstance(required_keys, list):
-        for key in required_keys:
-            val = task.tool_arguments.get(key)
-            if val is None or (isinstance(val, str) and not val.strip()):
-                return True
-    return not bool(task.tool_arguments)
+    return "\n\n".join(blocks)
 
 
 class AgenticRouter:
-    """LangGraph-orchestrated autonomous agentic router with HIL pause/resume & parallel waves.
+    """Supervisor + Dynamic ``Send()`` Parallel ``ChildLabourer`` LangGraph Router.
 
-    Compiled StateGraph topology:
-        START -> [checkpoint_state?]
-          ├── Yes -> handle_hil_resume -> [approved?]
-          │            ├── Yes -> select_next_wave
-          │            └── No  -> synthesize_final -> END
-          └── No  -> plan_tasks -> [needs_clarification?]
-                       ├── Yes -> finalize_clarification -> END
-                       └── No  -> select_next_wave
-                                    ├── [gated HIL task] -> pause_for_hil -> END
-                                    ├── [ready wave]     -> execute_wave  -> select_next_wave
-                                    └── [all done]       -> validate_outputs
-                                                              ├── [fix & retries left] -> execute_wave
-                                                              └── [passed / cap hit]   -> synthesize_final -> END
+    Compiled StateGraph topology (backed by durable Postgres/InMemory checkpointer):
+        START -> supervisor_plan
+                   ├── "clarify"  -> finalize_clarification -> END
+                   ├── "dispatch" -> [Send("run_labourer", task) ...] (parallel, each checkpointed!)
+                   │                     └── fan-in -> supervisor_observe
+                   │                                     ├── "replan"          -> supervisor_plan
+                   │                                     ├── "soft_checkpoint" -> pause_supervisor_checkpoint -> supervisor_plan
+                   │                                     └── "blocked"         -> synthesize_final -> END
+                   ├── "verify"   -> supervisor_verify
+                   │                   ├── "passed"  -> synthesize_final -> END
+                   │                   ├── "replan"  -> supervisor_plan
+                   │                   └── "blocked" -> synthesize_final -> END
+                   └── "blocked"  -> synthesize_final -> END
+
+    Every ``ChildLabourer`` is universal & tool-agnostic (zero hardcoded research/doc/tool
+    worker methods), discovers authorized MCP tools dynamically per thought via
+    ``AdaptiveToolRetriever``, enforces live RBAC + native LangGraph ``interrupt()`` HIL,
+    and is guarded by its own ``StagnationTracker`` alongside the Supervisor's tracker.
     """
 
     def __init__(
@@ -295,29 +260,21 @@ class AgenticRouter:
         *,
         client: AsyncOpenAI | None = None,
         worker_client: AsyncOpenAI | None = None,
-        retriever: DocumentRetriever | None = None,
-        reranker: DocumentReranker | None = None,
-        hydrator: AssetHydrator | None = None,
         mcp_server: Any | None = None,
         tool_retriever: AdaptiveToolRetriever | None = None,
-        document_updater: DocumentUpdaterFn | None = None,
+        checkpointer: BaseCheckpointSaver | None = None,
+        labourer: ChildLabourer | None = None,
         model_name: str | None = None,
         worker_model_name: str | None = None,
         temperature: float = 0.2,
         max_tokens: int = 2000,
         timeout: float = 60.0,
-        retrieve_top_k: int = 10,
-        rerank_max_k: int = 8,
-        rerank_token_budget: int = 3000,
+        retry_policy: RetryPolicy | None = ...,  # type: ignore[assignment]
     ) -> None:
         self.client = client if client is not None else get_llm_client()
         self.worker_client = worker_client if worker_client is not None else self.client
-        self._retriever = retriever
-        self._reranker = reranker
-        self._hydrator = hydrator
         self._mcp_server = mcp_server
         self._tool_retriever = tool_retriever
-        self._document_updater = document_updater
         self.model_name = (
             model_name if model_name is not None else settings.MAIN_LLM_MODEL_NAME
         )
@@ -325,25 +282,36 @@ class AgenticRouter:
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout
-        self.retrieve_top_k = retrieve_top_k
-        self.rerank_max_k = rerank_max_k
-        self.rerank_token_budget = rerank_token_budget
-        self.graph = self._build_graph()
+        if retry_policy is ...:
+            self._retry_policy: RetryPolicy | None = RetryPolicy(
+                initial_interval=0.5,
+                backoff_factor=2.0,
+                max_interval=8.0,
+                max_attempts=3,
+                retry_on=_TRANSIENT_LLM_ERRORS,
+            )
+        else:
+            self._retry_policy = retry_policy
 
-    def _get_retriever(self) -> DocumentRetriever:
-        if self._retriever is None:
-            self._retriever = DocumentRetriever()
-        return self._retriever
-
-    def _get_reranker(self) -> DocumentReranker:
-        if self._reranker is None:
-            self._reranker = DocumentReranker()
-        return self._reranker
-
-    def _get_hydrator(self) -> AssetHydrator:
-        if self._hydrator is None:
-            self._hydrator = AssetHydrator()
-        return self._hydrator
+        # ChildLabourer compiled with checkpointer=None so parent Supervisor checkpointer owns all branches
+        self._labourer = (
+            labourer
+            if labourer is not None
+            else ChildLabourer(
+                client=self.worker_client,
+                tool_retriever=self._tool_retriever,
+                checkpointer=None,
+                model_name=self.worker_model_name,
+                temperature=self.temperature,
+                max_tokens=1600,
+                timeout=self.timeout,
+                retry_policy=self._retry_policy,
+            )
+        )
+        self._checkpointer = (
+            checkpointer if checkpointer is not None else get_langgraph_checkpointer()
+        )
+        self.graph = self._build_graph(checkpointer=self._checkpointer)
 
     def _get_mcp_server(self) -> Any:
         if self._mcp_server is None:
@@ -357,325 +325,55 @@ class AgenticRouter:
             self._tool_retriever = AdaptiveToolRetriever()
         return self._tool_retriever
 
-    @retry(
-        retry=retry_if_exception_type(
-            (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
-        ),
-        wait=wait_random_exponential(min=0.5, max=4),
-        stop=stop_after_attempt(2),
-        reraise=True,
-    )
-    async def _derive_tool_thoughts(self, request: AgenticRequest) -> list[str]:
-        """Generate 1-3 concise capability thoughts for semantic tool retrieval when > 3 tools exist."""
-        payload: dict[str, Any] = {"query": request.query}
-        if request.custom_instructions:
-            payload["custom_instructions"] = request.custom_instructions
-        if request.memory_context and request.memory_context.topic_briefs:
-            payload["topic_briefs"] = [
-                f"{b.title}: {b.summary_brief[:240]}"
-                for b in request.memory_context.topic_briefs[:2]
-            ]
-        messages = [
-            {"role": "system", "content": _THOUGHTS_SYSTEM_PROMPT},
-            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-        ]
-        try:
-            parsed_comp = await self.client.chat.completions.parse(
-                model=self.model_name,
-                temperature=0.0,
-                max_tokens=200,
-                timeout=12.0,
-                messages=messages,
-                response_format=_ToolThoughtsWire,
-            )
-            wire = parsed_comp.choices[0].message.parsed
-            if wire is None:
-                wire = self._parse_wire_json(
-                    parsed_comp.choices[0].message.content or "",
-                    _ToolThoughtsWire,
-                )
-        except BadRequestError:
-            comp = await self.client.chat.completions.create(
-                model=self.model_name,
-                temperature=0.0,
-                max_tokens=200,
-                timeout=12.0,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": f'{_THOUGHTS_SYSTEM_PROMPT} Return ONLY JSON: {{"thoughts": [str]}}.',
-                    },
-                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-                ],
-                response_format={"type": "json_object"},
-            )
-            wire = self._parse_wire_json(
-                comp.choices[0].message.content or "",
-                _ToolThoughtsWire,
-            )
-
-        cleaned = [t.strip() for t in wire.thoughts if t and t.strip()][:3]
-        return cleaned or ([request.query] if request.query.strip() else [])
-
-    @retry(
-        retry=retry_if_exception_type(
-            (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
-        ),
-        wait=wait_random_exponential(min=0.5, max=6),
-        stop=stop_after_attempt(3),
-        reraise=True,
-    )
-    async def _bind_tool_arguments(
-        self,
-        *,
-        task: SubTask,
-        tool_item: ToolCatalogItem,
-        completed_results: dict[str, SubTaskResult],
-    ) -> dict[str, Any]:
-        """Bind exact schema-valid arguments for one selected tool using native function calling."""
-        upstream_blocks = [
-            f"### {completed_results[dep].title} ({dep})\n{completed_results[dep].output[:2000]}"
-            for dep in task.depends_on
-            if dep in completed_results and completed_results[dep].output
-        ]
-        prompt = (
-            f"Task: {task.title}\nInstruction: {task.instruction}\n"
-            f"Initial arguments (may be incomplete): {json.dumps(task.tool_arguments, ensure_ascii=False)}\n\n"
-            f"Upstream Completed Outputs:\n"
-            f"{chr(10).join(upstream_blocks) if upstream_blocks else '(none)'}"
-        )
-        comp = await self.worker_client.chat.completions.create(
-            model=self.worker_model_name,
-            temperature=0.0,
-            max_tokens=500,
-            timeout=20.0,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Populate exact, schema-valid arguments for the specified tool call "
-                        "based on the task instruction and upstream subtask outputs."
-                    ),
-                },
-                {"role": "user", "content": prompt},
-            ],
-            tools=[tool_item.to_openai_tool_schema()],
-            tool_choice={"type": "function", "function": {"name": tool_item.tool_name}},
-        )
-        choices = getattr(comp, "choices", None) or []
-        if not choices:
-            return dict(task.tool_arguments)
-        msg = getattr(choices[0], "message", None)
-        tcalls = getattr(msg, "tool_calls", None) or []
-        if tcalls:
-            fn = getattr(tcalls[0], "function", None)
-            raw_args = getattr(fn, "arguments", None) if fn is not None else None
-            bound = _parse_json_dict(raw_args)
-            if bound:
-                merged = dict(task.tool_arguments)
-                merged.update(bound)
-                return merged
-        return dict(task.tool_arguments)
-
-    @retry(
-        retry=retry_if_exception_type(
-            (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
-        ),
-        wait=wait_random_exponential(min=0.5, max=6),
-        stop=stop_after_attempt(3),
-        reraise=True,
-    )
-    async def _plan_llm(
-        self,
-        request: AgenticRequest,
-        available_tools: list[ToolCatalogItem],
-    ) -> AgenticPlan:
-        tool_specs = [
-            t.to_planner_spec()
-            if isinstance(t, ToolCatalogItem)
-            else {"tool_name": str(t), "description": str(t), "input_schema": {}}
-            for t in available_tools
-        ]
-        payload: dict[str, Any] = {
-            "query": request.query,
-            "available_tools": tool_specs,
-            "approval_required_tools": sorted(request.approval_required_tools),
-        }
-        if request.custom_instructions:
-            payload["custom_instructions"] = request.custom_instructions
-        if request.memory_context and request.memory_context.topic_briefs:
-            payload["topic_briefs"] = [
-                f"{b.title}: {b.summary_brief}"
-                for b in request.memory_context.topic_briefs
-            ]
-
-        messages = [
-            {"role": "system", "content": _PLANNER_SYSTEM_PROMPT},
-            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-        ]
-        try:
-            parsed_comp = await self.client.chat.completions.parse(
-                model=self.model_name,
-                temperature=0.0,
-                max_tokens=900,
-                timeout=20.0,
-                messages=messages,
-                response_format=_AgenticPlanWire,
-            )
-            wire = parsed_comp.choices[0].message.parsed
-            if wire is None:
-                wire = self._parse_wire_json(
-                    parsed_comp.choices[0].message.content or "",
-                    _AgenticPlanWire,
-                )
-        except BadRequestError:
-            fallback_prompt = (
-                f"{_PLANNER_SYSTEM_PROMPT}\n"
-                "Return ONLY JSON matching keys: goal, needs_clarification, "
-                "clarification_question, subtasks, validation_criteria."
-            )
-            comp = await self.client.chat.completions.create(
-                model=self.model_name,
-                temperature=0.0,
-                max_tokens=900,
-                timeout=20.0,
-                messages=[
-                    {"role": "system", "content": fallback_prompt},
-                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-                ],
-                response_format={"type": "json_object"},
-            )
-            wire = self._parse_wire_json(
-                comp.choices[0].message.content or "",
-                _AgenticPlanWire,
-            )
-
-        subtasks = [
-            SubTask(
-                task_id=st.task_id,
-                title=st.title,
-                instruction=st.instruction,
-                task_type=st.task_type,
-                depends_on=list(st.depends_on),
-                tool_name=st.tool_name,
-                tool_arguments=_parse_json_dict(st.tool_arguments_json),
-                requires_approval=st.requires_approval,
-            )
-            for st in wire.subtasks
-        ]
-        return AgenticPlan(
-            goal=wire.goal,
-            needs_clarification=wire.needs_clarification,
-            clarification_question=wire.clarification_question,
-            subtasks=subtasks,
-            validation_criteria=list(wire.validation_criteria),
-        )
-
-    @retry(
-        retry=retry_if_exception_type(
-            (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
-        ),
-        wait=wait_random_exponential(min=0.5, max=6),
-        stop=stop_after_attempt(3),
-        reraise=True,
-    )
-    async def _validate_llm(
-        self,
-        plan: AgenticPlan,
-        completed_results: dict[str, SubTaskResult],
-    ) -> _ValidationWire:
-        payload = {
-            "goal": plan.goal,
-            "validation_criteria": plan.validation_criteria,
-            "completed_results": [
-                {
-                    "task_id": r.task_id,
-                    "title": r.title,
-                    "status": r.status,
-                    "output": r.output[:1500],
-                    "error": r.error,
-                }
-                for r in completed_results.values()
-            ],
-        }
-        messages = [
-            {"role": "system", "content": _VALIDATOR_SYSTEM_PROMPT},
-            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-        ]
-        try:
-            parsed_comp = await self.client.chat.completions.parse(
-                model=self.model_name,
-                temperature=0.0,
-                max_tokens=300,
-                timeout=15.0,
-                messages=messages,
-                response_format=_ValidationWire,
-            )
-            wire = parsed_comp.choices[0].message.parsed
-            if wire is not None:
-                return wire
-            return self._parse_wire_json(
-                parsed_comp.choices[0].message.content or "",
-                _ValidationWire,
-            )
-        except BadRequestError:
-            comp = await self.client.chat.completions.create(
-                model=self.model_name,
-                temperature=0.0,
-                max_tokens=300,
-                timeout=15.0,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            f"{_VALIDATOR_SYSTEM_PROMPT}\n"
-                            'Return ONLY JSON: {"passed": bool, "feedback": str, '
-                            '"corrective_instruction": str | null}.'
-                        ),
-                    },
-                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-                ],
-                response_format={"type": "json_object"},
-            )
-            return self._parse_wire_json(
-                comp.choices[0].message.content or "",
-                _ValidationWire,
-            )
-
-    @retry(
-        retry=retry_if_exception_type(
-            (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
-        ),
-        wait=wait_random_exponential(min=0.5, max=8),
-        stop=stop_after_attempt(3),
-        reraise=True,
-    )
-    async def _worker_complete(
+    async def _structured_supervisor_call(
         self,
         *,
         system_prompt: str,
-        user_prompt: str,
-    ) -> str:
-        comp = await self.worker_client.chat.completions.create(
-            model=self.worker_model_name,
-            temperature=0.2,
-            max_tokens=900,
-            timeout=30.0,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        )
-        return (comp.choices[0].message.content or "").strip() if comp.choices else ""
+        payload: dict[str, Any],
+        wire_cls: type[BaseModel],
+        fallback_keys_hint: str,
+        max_tokens: int = 900,
+    ) -> Any:
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False, default=str)},
+        ]
+        try:
+            parsed_comp = await self.client.chat.completions.parse(
+                model=self.model_name,
+                temperature=0.0,
+                max_tokens=max_tokens,
+                timeout=self.timeout,
+                messages=messages,
+                response_format=wire_cls,
+            )
+            parsed = parsed_comp.choices[0].message.parsed
+            if parsed is not None:
+                return parsed
+            return _parse_wire_json(
+                parsed_comp.choices[0].message.content or "",
+                wire_cls,
+            )
+        except BadRequestError:
+            comp = await self.client.chat.completions.create(
+                model=self.model_name,
+                temperature=0.0,
+                max_tokens=max_tokens,
+                timeout=self.timeout,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": f"{system_prompt}\nReturn ONLY JSON matching keys: {fallback_keys_hint}.",
+                    },
+                    {
+                        "role": "user",
+                        "content": json.dumps(payload, ensure_ascii=False, default=str),
+                    },
+                ],
+                response_format={"type": "json_object"},
+            )
+            return _parse_wire_json(comp.choices[0].message.content or "", wire_cls)
 
-    @retry(
-        retry=retry_if_exception_type(
-            (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
-        ),
-        wait=wait_random_exponential(min=0.5, max=8),
-        stop=stop_after_attempt(3),
-        reraise=True,
-    )
     async def _synthesis_stream(
         self,
         *,
@@ -690,367 +388,416 @@ class AgenticRouter:
             messages=messages,
         )
 
-    @staticmethod
-    def _parse_wire_json(raw: str, model_cls: type[BaseModel]) -> Any:
-        cleaned = _JSON_FENCE_RE.sub("", (raw or "").strip()).strip()
-        if not cleaned:
-            raise ValueError(f"Empty JSON content for {model_cls.__name__}.")
-        return model_cls.model_validate(json.loads(cleaned))
-
-    async def _run_research_worker(
-        self,
-        task: SubTask,
-        request: AgenticRequest,
-        scope: ToolRequestScope | None,
-    ) -> tuple[SubTaskResult, list[RetrievedChunk]]:
-        retrieved: list[RetrievedChunk] = list(request.chunks)
-        if not retrieved and request.user_id is not None:
-            try:
-                coll = settings.user_collection_name(request.user_id)
-                raw_hits = await self._get_retriever().retrieve(
-                    query=task.instruction,
-                    top_k=self.retrieve_top_k,
-                    document_ids=request.document_ids,
-                    collection_name=coll,
-                )
-                if raw_hits:
-                    reranked = await self._get_reranker().rerank(
-                        query=task.instruction,
-                        documents=raw_hits,
-                        max_k=self.rerank_max_k,
-                        token_budget=self.rerank_token_budget,
-                    )
-                    if reranked:
-                        retrieved = await self._get_hydrator().hydrate(reranked)
-            except Exception as exc:
-                logger.warning(
-                    "Agentic research worker retrieval failed for task={} ({}: {}).",
-                    task.task_id,
-                    type(exc).__name__,
-                    exc,
-                )
-                retrieved = []
-
-        if scope is not None and retrieved:
-            scope.register_chunks(retrieved)
-
-        chunks_text = SingleStepRouter._format_chunks_section(retrieved)
-        worker_prompt = (
-            f"Subtask: {task.title}\nInstruction: {task.instruction}\n\n"
-            f"{chunks_text or 'No internal document chunks matched.'}"
-        )
-        output = await self._worker_complete(
-            system_prompt=(
-                "Complete this focused research subtask concisely using the provided evidence. "
-                "Preserve exact numbers, dates, and [1]/[2] source references."
-            ),
-            user_prompt=worker_prompt,
-        )
-        return (
-            SubTaskResult(
-                task_id=task.task_id,
-                title=task.title,
-                status="succeeded",
-                output=output or "Completed research subtask.",
-            ),
-            retrieved,
-        )
-
-    async def _run_tool_worker(
-        self,
-        task: SubTask,
-        request: AgenticRequest,
-        mcp_client: Any | None,
-        *,
-        tool_catalog: dict[str, ToolCatalogItem] | None = None,
-        completed_results: dict[str, SubTaskResult] | None = None,
-    ) -> tuple[SubTaskResult, list[ToolCallTrace]]:
-        if not task.tool_name or mcp_client is None:
-            return (
-                SubTaskResult(
-                    task_id=task.task_id,
-                    title=task.title,
-                    status="failed",
-                    error="No MCP tool client or tool_name configured for tool_action.",
-                ),
-                [],
-            )
-
-        effective_args = dict(task.tool_arguments)
-        tool_item = (tool_catalog or {}).get(task.tool_name)
-        prior_results = completed_results or {}
-        if _needs_argument_binding(task, tool_item, prior_results) and tool_item is not None:
-            try:
-                effective_args = await self._bind_tool_arguments(
-                    task=task,
-                    tool_item=tool_item,
-                    completed_results=prior_results,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Agentic tool argument binding failed for task='{}' tool='{}' ({}: {}); "
-                    "falling back to planned arguments.",
-                    task.task_id,
-                    task.tool_name,
-                    type(exc).__name__,
-                    exc,
-                )
-
-        tc_start = time.perf_counter()
-        try:
-            call_res = await asyncio.wait_for(
-                mcp_client.call_tool(task.tool_name, effective_args),
-                timeout=request.per_step_timeout_sec,
-            )
-            serialized = _serialize_tool_result(call_res)
-            latency = (time.perf_counter() - tc_start) * 1000
-            trace = ToolCallTrace(
-                tool_name=task.tool_name,
-                arguments=effective_args,
-                success=True,
-                latency_ms=latency,
-            )
-            return (
-                SubTaskResult(
-                    task_id=task.task_id,
-                    title=task.title,
-                    status="succeeded",
-                    output=serialized,
-                    tool_calls=[trace],
-                ),
-                [trace],
-            )
-        except Exception as exc:
-            latency = (time.perf_counter() - tc_start) * 1000
-            err_msg = (
-                f"Timed out after {request.per_step_timeout_sec}s"
-                if isinstance(exc, TimeoutError)
-                else (str(exc) or type(exc).__name__)
-            )
-            trace = ToolCallTrace(
-                tool_name=task.tool_name,
-                arguments=effective_args,
-                success=False,
-                latency_ms=latency,
-                error=err_msg,
-            )
-            return (
-                SubTaskResult(
-                    task_id=task.task_id,
-                    title=task.title,
-                    status="failed",
-                    error=err_msg,
-                    tool_calls=[trace],
-                ),
-                [trace],
-            )
-
-    async def _run_document_edit_worker(
-        self,
-        task: SubTask,
-        completed_results: dict[str, SubTaskResult],
-        writer: Any,
-    ) -> SubTaskResult:
-        prior_context = "\n\n".join(
-            f"## {r.title} ({r.task_id})\n{r.output}"
-            for r in completed_results.values()
-            if r.output
-        )
-        draft_markdown = await self._worker_complete(
-            system_prompt=(
-                "Write clean, structured Markdown content for the collaborative workspace document "
-                "based on the instruction and prior subtask findings."
-            ),
-            user_prompt=(
-                f"Document task: {task.title}\nInstruction: {task.instruction}\n\n"
-                f"Context:\n{prior_context or '(none)'}"
-            ),
-        )
-
-        doc_event_payload: dict[str, Any] = {
-            "task_id": task.task_id,
-            "title": task.tool_arguments.get("title") or task.title,
-            "document_id": task.tool_arguments.get("document_id"),
-            "content_markdown": draft_markdown,
-        }
-        if self._document_updater is not None:
-            persisted_meta = await self._document_updater(
-                task.title,
-                draft_markdown,
-                task.tool_arguments,
-            )
-            if isinstance(persisted_meta, dict):
-                doc_event_payload.update(persisted_meta)
-
-        writer(
-            RouterStreamEvent(
-                event="document_updated",
-                route=PipelineRoute.AGENTIC,
-                data=doc_event_payload,
-            )
-        )
-        return SubTaskResult(
-            task_id=task.task_id,
-            title=task.title,
-            status="succeeded",
-            output=draft_markdown,
-        )
-
-    def _build_graph(self) -> Any:
+    def _build_graph(self, *, checkpointer: BaseCheckpointSaver | None = None) -> Any:
         router = self
 
-        def entry_router(
-            state: AgenticState,
-        ) -> Literal["handle_hil_resume", "discover_tools"]:
-            if state["request"].checkpoint_state:
-                return "handle_hil_resume"
-            return "discover_tools"
-
-        async def discover_tools(
+        async def supervisor_plan(
             state: AgenticState,
             config: RunnableConfig | None = None,
         ) -> dict[str, Any]:
             writer = get_stream_writer()
             req = state["request"]
+            cycle = int(state.get("supervisor_cycle") or 0) + 1
+            existing_plan = state.get("plan")
+            worker_results = dict(state.get("worker_results") or {})
+            stagnation = state.get("stagnation") or StagnationTracker(
+                soft_cycle_checkpoint=req.soft_cycle_checkpoint
+            )
+            stagnation_warning = state.get("stagnation_warning")
+            verification_feedback = state.get("verification_feedback")
+
             configurable = (config or {}).get("configurable") or {}
-            authorized_tools: list[ToolCatalogItem] = (
-                configurable.get("authorized_tools") or []
-            )
-            if not authorized_tools:
-                return {"selected_tools": []}
-
-            tool_retriever = router._get_tool_retriever()
-            if len(authorized_tools) <= tool_retriever.bypass_threshold:
-                return {"selected_tools": list(authorized_tools)}
-
-            disc_start = time.perf_counter()
-            writer(
-                RouterStreamEvent(
-                    event="step_started",
-                    route=PipelineRoute.AGENTIC,
-                    data={"step": "discover_tools"},
-                )
-            )
-            try:
-                thoughts = await router._derive_tool_thoughts(req)
-            except Exception as exc:
-                logger.warning(
-                    "Agentic tool thought derivation failed (%s: %s); falling back to raw query.",
-                    type(exc).__name__,
-                    exc,
-                )
-                thoughts = [req.query] if req.query.strip() else []
-
-            selection = await select_route_tools(
-                retriever=tool_retriever,
-                authorized_tools=authorized_tools,
-                thoughts=thoughts,
-                chunks=req.chunks,
-                memory_context=req.memory_context,
-                max_per_thought=settings.MCP_TOOL_RETRIEVAL_MAX_K,
-                max_total=6,
-            )
-            writer(
-                RouterStreamEvent(
-                    event="step_completed",
-                    route=PipelineRoute.AGENTIC,
-                    data={
-                        "step": "discover_tools",
-                        "thoughts": selection.queries_run,
-                        "selected_tools": [t.tool_name for t in selection.tools],
-                        "bypassed": selection.bypassed_retrieval,
-                        "used_fallback": selection.used_fallback,
-                        "latency_ms": (time.perf_counter() - disc_start) * 1000,
-                    },
-                )
-            )
-            return {"selected_tools": selection.tools}
-
-        async def plan_tasks(
-            state: AgenticState,
-            config: RunnableConfig | None = None,
-        ) -> dict[str, Any]:
-            writer = get_stream_writer()
-            req = state["request"]
-            configurable = (config or {}).get("configurable") or {}
-            authorized_tools: list[ToolCatalogItem] = (
-                configurable.get("authorized_tools") or []
-            )
-            selected_tools: list[ToolCatalogItem] = (
-                state.get("selected_tools")
-                if state.get("selected_tools") is not None
-                else authorized_tools
-            )
-            valid_tool_names: set[str] | None = (
-                {t.tool_name for t in authorized_tools}
-                if authorized_tools
-                else None
-            )
+            authorized_tools = configurable.get("authorized_tools") or []
 
             plan_start = time.perf_counter()
             writer(
                 RouterStreamEvent(
                     event="step_started",
                     route=PipelineRoute.AGENTIC,
-                    data={"step": "plan_tasks"},
+                    data={"step": "supervisor_plan", "cycle": cycle},
                 )
             )
-            try:
-                raw_plan = await router._plan_llm(req, selected_tools)
-                plan = _sanitize_plan(
-                    raw_plan,
-                    req.approval_required_tools,
-                    valid_tool_names=valid_tool_names,
+
+            payload: dict[str, Any] = {
+                "query": req.query,
+                "cycle": cycle,
+                "available_tool_count": len(authorized_tools),
+                "completed_workers": _format_worker_results_summary(worker_results),
+                "existing_validation_criteria": (
+                    existing_plan.validation_criteria if existing_plan else []
+                ),
+            }
+            if req.custom_instructions:
+                payload["custom_instructions"] = req.custom_instructions
+            if req.memory_context and req.memory_context.topic_briefs:
+                payload["topic_briefs"] = [
+                    f"{b.title}: {b.summary_brief[:400]}"
+                    for b in req.memory_context.topic_briefs[:2]
+                ]
+            if stagnation_warning:
+                payload["stagnation_alert"] = stagnation_warning
+            if verification_feedback:
+                payload["verification_feedback"] = verification_feedback
+
+            wire: _SupervisorPlanWire = await router._structured_supervisor_call(
+                system_prompt=_SUPERVISOR_PLAN_PROMPT,
+                payload=payload,
+                wire_cls=_SupervisorPlanWire,
+                fallback_keys_hint=(
+                    "goal, decision, reasoning, clarification_question, "
+                    "next_tasks, validation_criteria, blocker_reason"
+                ),
+                max_tokens=900,
+            )
+
+            # Build unique, sanitized next tasks for parallel Send() dispatch
+            seen_ids = set(worker_results.keys())
+            new_tasks: list[SubTask] = []
+            for idx, st in enumerate(wire.next_tasks[:4], start=1):
+                tid = st.task_id.strip() or f"t{cycle}_{idx}"
+                if tid in seen_ids:
+                    tid = f"{tid}_c{cycle}"
+                seen_ids.add(tid)
+                new_tasks.append(
+                    SubTask(
+                        task_id=tid,
+                        title=st.title.strip() or f"Task {tid}",
+                        goal=(st.goal or st.title).strip() or st.instruction.strip(),
+                        instruction=st.instruction.strip(),
+                        acceptance_criteria=[
+                            c.strip() for c in st.acceptance_criteria if c and c.strip()
+                        ],
+                        tool_hints=[h.strip() for h in st.tool_hints if h and h.strip()][:3],
+                    )
                 )
-            except Exception as exc:
-                logger.warning(
-                    "Agentic planner failed (%s: %s); falling back to single research task.",
-                    type(exc).__name__,
-                    exc,
-                )
-                plan = AgenticPlan(
-                    goal=req.query or "Complete user request",
-                    needs_clarification=False,
-                    subtasks=[
-                        SubTask(
-                            task_id="t1",
-                            title="Investigate and answer",
-                            instruction=req.query or "Answer user request",
-                            task_type="research",
-                        )
-                    ],
-                )
+
+            all_subtasks = list(existing_plan.subtasks) if existing_plan else []
+            all_subtasks.extend(new_tasks)
+            criteria = [
+                c.strip() for c in wire.validation_criteria if c and c.strip()
+            ] or (existing_plan.validation_criteria if existing_plan else [])
+
+            decision = wire.decision
+            if decision == "dispatch" and not new_tasks:
+                decision = "verify" if worker_results else "blocked"
+
+            plan = AgenticPlan(
+                goal=(wire.goal or req.query or "Complete user request").strip(),
+                needs_clarification=(decision == "clarify"),
+                clarification_question=(wire.clarification_question or "").strip() or None,
+                subtasks=all_subtasks[:12],
+                validation_criteria=criteria,
+            )
 
             writer(
                 RouterStreamEvent(
                     event="step_completed",
                     route=PipelineRoute.AGENTIC,
                     data={
-                        "step": "plan_tasks",
+                        "step": "supervisor_plan",
+                        "cycle": cycle,
+                        "decision": decision,
                         "goal": plan.goal,
-                        "subtask_count": len(plan.subtasks),
-                        "needs_clarification": plan.needs_clarification,
+                        "dispatched_count": len(new_tasks),
+                        "reasoning": wire.reasoning[:400],
                         "latency_ms": (time.perf_counter() - plan_start) * 1000,
                     },
                 )
             )
+
             return {
+                "supervisor_cycle": cycle,
                 "plan": plan,
-                "completed_results": {},
-                "chunks": list(req.chunks),
-                "tool_traces": [],
-                "validation_passed": True,
-                "validation_retries": 0,
-                "resume_rejected": False,
+                "supervisor_decision": decision,
+                "dispatched_tasks": new_tasks,
+                "stagnation": stagnation,
+                "blocker_reason": (wire.blocker_reason or "").strip() or None,
+                "terminal_status": (
+                    "blocked"
+                    if decision == "blocked"
+                    else ("clarification_needed" if decision == "clarify" else "completed")
+                ),
             }
 
-        def route_after_plan(
+        def route_after_supervisor_plan(
             state: AgenticState,
-        ) -> Literal["finalize_clarification", "select_next_wave"]:
-            plan = state["plan"]
-            if plan.needs_clarification and (plan.clarification_question or "").strip():
+        ) -> Literal["finalize_clarification", "supervisor_verify", "synthesize_final"] | list[Send]:
+            decision = state.get("supervisor_decision", "verify")
+            if decision == "clarify":
                 return "finalize_clarification"
-            return "select_next_wave"
+            if decision == "blocked":
+                return "synthesize_final"
+            if decision == "verify":
+                return "supervisor_verify"
+
+            req = state["request"]
+            tasks = list(state.get("dispatched_tasks") or [])
+            if not tasks:
+                return "supervisor_verify"
+
+            prior_summary = _format_worker_results_summary(
+                dict(state.get("worker_results") or {})
+            )
+            chunks = list(state.get("chunks") or req.chunks)
+
+            sends: list[Send] = []
+            for task in tasks:
+                labourer_input = ChildLabourerInput(
+                    task_id=task.task_id,
+                    title=task.title,
+                    goal=task.goal or task.title,
+                    instruction=task.instruction,
+                    acceptance_criteria=list(task.acceptance_criteria),
+                    tool_hints=list(task.tool_hints),
+                    prior_context=None if prior_summary == "(none yet)" else prior_summary,
+                    route=PipelineRoute.AGENTIC,
+                    user_id=req.user_id,
+                    thread_id=req.thread_id,
+                    document_ids=req.document_ids,
+                    memory_context=req.memory_context,
+                    custom_instructions=req.custom_instructions,
+                    initial_chunks=chunks,
+                    enable_hil=True,
+                    approval_required_tools=set(req.approval_required_tools),
+                    per_step_timeout_sec=req.per_step_timeout_sec,
+                    soft_cycle_checkpoint=req.soft_cycle_checkpoint,
+                    raise_on_connection_error=req.raise_on_connection_error,
+                )
+                sends.append(Send("run_labourer", {"labourer_task": labourer_input}))
+            return sends
+
+        async def run_labourer(
+            payload: _LabourerSendPayload,
+            config: RunnableConfig | None = None,
+        ) -> dict[str, Any]:
+            """Parallel branch node running one universal ChildLabourer subgraph."""
+            task_input = payload["labourer_task"]
+            out_state = await router._labourer.graph.ainvoke(
+                {"task": task_input},
+                config=config,
+            )
+            worker_out: ChildLabourerOutput = out_state["result"]
+            return {
+                "worker_results": {worker_out.task_id: worker_out},
+                "chunks": list(worker_out.chunks),
+                "tool_traces": list(worker_out.tool_calls),
+            }
+
+        def supervisor_observe(state: AgenticState) -> dict[str, Any]:
+            """Supervisor observes fanned-in ChildLabourer outcomes & guards against repetition."""
+            writer = get_stream_writer()
+            req = state["request"]
+            cycle = int(state.get("supervisor_cycle") or 1)
+            dispatched = list(state.get("dispatched_tasks") or [])
+            worker_results = dict(state.get("worker_results") or {})
+            tracker = (
+                state["stagnation"].model_copy(deep=True)
+                if state.get("stagnation") is not None
+                else StagnationTracker(soft_cycle_checkpoint=req.soft_cycle_checkpoint)
+            )
+
+            wave_outputs = [
+                worker_results[t.task_id]
+                for t in dispatched
+                if t.task_id in worker_results
+            ]
+            wave_succeeded = all(r.status == "succeeded" for r in wave_outputs) if wave_outputs else False
+            wave_errors = "; ".join(
+                f"{r.task_id}:{r.blocker_reason}"
+                for r in wave_outputs
+                if r.status != "succeeded" and r.blocker_reason
+            ) or None
+            wave_args = [
+                {"title": t.title, "instruction": t.instruction}
+                for t in dispatched
+            ]
+            wave_digest = [
+                (r.task_id, r.status, r.output[:200], r.blocker_reason)
+                for r in wave_outputs
+            ]
+
+            verdict = tracker.record_and_evaluate(
+                actor_id="supervisor",
+                action_type="dispatch_worker",
+                target_name=",".join(t.title[:40] for t in dispatched) or "dispatch",
+                arguments=wave_args,
+                success=wave_succeeded,
+                error=wave_errors,
+                output=wave_digest,
+            )
+
+            writer(
+                RouterStreamEvent(
+                    event="step_completed",
+                    route=PipelineRoute.AGENTIC,
+                    data={
+                        "step": "supervisor_observe",
+                        "cycle": cycle,
+                        "completed_in_wave": len(wave_outputs),
+                        "stagnation_status": verdict.status.value,
+                    },
+                )
+            )
+
+            if verdict.status == StagnationStatus.BLOCKED_STAGNANT:
+                return {
+                    "stagnation": tracker,
+                    "stagnation_warning": None,
+                    "terminal_status": "blocked",
+                    "blocker_reason": verdict.blocker_reason,
+                    "next_after_observe": "blocked",
+                }
+
+            if verdict.status == StagnationStatus.SOFT_CHECKPOINT:
+                return {
+                    "stagnation": tracker,
+                    "stagnation_warning": verdict.warning_prompt,
+                    "next_after_observe": "soft_checkpoint",
+                }
+
+            return {
+                "stagnation": tracker,
+                "stagnation_warning": verdict.warning_prompt,
+                "next_after_observe": "replan",
+            }
+
+        def route_after_supervisor_observe(
+            state: AgenticState,
+        ) -> Literal["supervisor_plan", "pause_supervisor_checkpoint", "synthesize_final"]:
+            nxt = state.get("next_after_observe", "replan")
+            if nxt == "blocked":
+                return "synthesize_final"
+            if nxt == "soft_checkpoint":
+                return "pause_supervisor_checkpoint"
+            return "supervisor_plan"
+
+        def pause_supervisor_checkpoint(state: AgenticState) -> dict[str, Any]:
+            req = state["request"]
+            tracker = (
+                state["stagnation"].model_copy(deep=True)
+                if state.get("stagnation") is not None
+                else StagnationTracker(soft_cycle_checkpoint=req.soft_cycle_checkpoint)
+            )
+            payload = {
+                "type": "soft_checkpoint",
+                "actor_id": "supervisor",
+                "cycle": int(state.get("supervisor_cycle") or 0),
+                "message": (
+                    state.get("stagnation_warning")
+                    or "Supervisor reached soft checkpoint; confirm to continue."
+                ),
+            }
+            resume_val = interrupt(payload)
+            tracker.acknowledge_checkpoint_resume("supervisor")
+            guidance = (
+                resume_val.get("user_guidance")
+                if isinstance(resume_val, dict)
+                else None
+            )
+            return {
+                "stagnation": tracker,
+                "stagnation_warning": (
+                    f"User guidance on resume: {guidance}" if guidance else None
+                ),
+            }
+
+        async def supervisor_verify(state: AgenticState) -> dict[str, Any]:
+            writer = get_stream_writer()
+            req = state["request"]
+            plan = state["plan"]
+            worker_results = dict(state.get("worker_results") or {})
+            retries = int(state.get("verification_retries") or 0)
+            tracker = (
+                state["stagnation"].model_copy(deep=True)
+                if state.get("stagnation") is not None
+                else StagnationTracker(soft_cycle_checkpoint=req.soft_cycle_checkpoint)
+            )
+
+            val_start = time.perf_counter()
+            writer(
+                RouterStreamEvent(
+                    event="step_started",
+                    route=PipelineRoute.AGENTIC,
+                    data={"step": "supervisor_verify", "attempt": retries + 1},
+                )
+            )
+
+            payload = {
+                "goal": plan.goal,
+                "validation_criteria": plan.validation_criteria,
+                "completed_workers": _format_worker_results_summary(worker_results),
+            }
+            wire: _SupervisorVerifyWire = await router._structured_supervisor_call(
+                system_prompt=_SUPERVISOR_VERIFY_PROMPT,
+                payload=payload,
+                wire_cls=_SupervisorVerifyWire,
+                fallback_keys_hint="passed, feedback, corrective_instruction",
+                max_tokens=350,
+            )
+
+            writer(
+                RouterStreamEvent(
+                    event="step_completed",
+                    route=PipelineRoute.AGENTIC,
+                    data={
+                        "step": "supervisor_verify",
+                        "attempt": retries + 1,
+                        "passed": wire.passed,
+                        "feedback": wire.feedback[:300],
+                        "latency_ms": (time.perf_counter() - val_start) * 1000,
+                    },
+                )
+            )
+
+            if wire.passed:
+                return {
+                    "verification_passed": True,
+                    "verification_feedback": wire.feedback,
+                    "terminal_status": "completed",
+                    "next_after_verify": "passed",
+                }
+
+            evidence_digest = canonical_hash(
+                [
+                    (r.task_id, r.status, r.output[:200], r.blocker_reason)
+                    for r in worker_results.values()
+                ]
+            )
+            verdict = tracker.record_and_evaluate(
+                actor_id="supervisor",
+                action_type="verify_retry",
+                target_name="supervisor_verify",
+                arguments={"feedback": wire.feedback[:200]},
+                success=False,
+                output=evidence_digest,
+            )
+            if verdict.status == StagnationStatus.BLOCKED_STAGNANT:
+                return {
+                    "stagnation": tracker,
+                    "verification_passed": False,
+                    "verification_retries": retries + 1,
+                    "verification_feedback": wire.feedback,
+                    "terminal_status": "blocked",
+                    "blocker_reason": verdict.blocker_reason,
+                    "next_after_verify": "blocked",
+                }
+
+            correction = (wire.corrective_instruction or wire.feedback).strip()
+            return {
+                "stagnation": tracker,
+                "verification_passed": False,
+                "verification_retries": retries + 1,
+                "verification_feedback": correction,
+                "stagnation_warning": verdict.warning_prompt,
+                "next_after_verify": "replan",
+            }
+
+        def route_after_supervisor_verify(
+            state: AgenticState,
+        ) -> Literal["supervisor_plan", "synthesize_final"]:
+            if state.get("next_after_verify") == "replan":
+                return "supervisor_plan"
+            return "synthesize_final"
 
         def finalize_clarification(state: AgenticState) -> dict[str, Any]:
             writer = get_stream_writer()
@@ -1084,424 +831,16 @@ class AgenticRouter:
             )
             return {"response": response}
 
-        async def handle_hil_resume(
-            state: AgenticState,
-            config: RunnableConfig | None = None,
-        ) -> dict[str, Any]:
-            writer = get_stream_writer()
-            req = state["request"]
-            configurable = (config or {}).get("configurable") or {}
-            mcp_client = configurable.get("mcp_client")
-
-            checkpoint = HILCheckpoint.model_validate(req.checkpoint_state)
-            completed = dict(checkpoint.completed_results)
-            tool_traces: list[ToolCallTrace] = []
-            decision = req.hil_decision
-
-            if decision is None or not decision.approved:
-                reason = (
-                    (decision.user_feedback if decision else None)
-                    or "Action rejected by user."
-                )
-                completed[checkpoint.task_id] = SubTaskResult(
-                    task_id=checkpoint.task_id,
-                    title=checkpoint.action_summary,
-                    status="rejected",
-                    error=reason,
-                )
-                writer(
-                    RouterStreamEvent(
-                        event="step_completed",
-                        route=PipelineRoute.AGENTIC,
-                        data={
-                            "step": "hil_resume",
-                            "task_id": checkpoint.task_id,
-                            "approved": False,
-                            "reason": reason,
-                        },
-                    )
-                )
-                return {
-                    "plan": checkpoint.plan,
-                    "completed_results": completed,
-                    "chunks": list(req.chunks),
-                    "tool_traces": tool_traces,
-                    "validation_passed": True,
-                    "validation_retries": checkpoint.validation_retries,
-                    "resume_rejected": True,
-                }
-
-            writer(
-                RouterStreamEvent(
-                    event="step_started",
-                    route=PipelineRoute.AGENTIC,
-                    data={
-                        "step": "hil_approved_tool",
-                        "task_id": checkpoint.task_id,
-                        "tool_name": checkpoint.tool_name,
-                    },
-                )
-            )
-            gated_task = SubTask(
-                task_id=checkpoint.task_id,
-                title=checkpoint.action_summary,
-                instruction=checkpoint.action_summary,
-                task_type="tool_action",
-                tool_name=checkpoint.tool_name,
-                tool_arguments=checkpoint.proposed_payload,
-                requires_approval=False,
-            )
-            task_res, traces = await router._run_tool_worker(
-                gated_task,
-                req,
-                mcp_client,
-            )
-            completed[checkpoint.task_id] = task_res
-            tool_traces.extend(traces)
-            writer(
-                RouterStreamEvent(
-                    event="step_completed",
-                    route=PipelineRoute.AGENTIC,
-                    data={
-                        "step": "hil_approved_tool",
-                        "task_id": checkpoint.task_id,
-                        "tool_name": checkpoint.tool_name,
-                        "success": task_res.status == "succeeded",
-                        "error": task_res.error,
-                    },
-                )
-            )
-            return {
-                "plan": checkpoint.plan,
-                "completed_results": completed,
-                "chunks": list(req.chunks),
-                "tool_traces": tool_traces,
-                "validation_passed": True,
-                "validation_retries": checkpoint.validation_retries,
-                "resume_rejected": False,
-            }
-
-        def route_after_hil_resume(
-            state: AgenticState,
-        ) -> Literal["select_next_wave", "synthesize_final"]:
-            if state.get("resume_rejected"):
-                return "synthesize_final"
-            return "select_next_wave"
-
-        def select_next_wave(state: AgenticState) -> dict[str, Any]:
-            req = state["request"]
-            plan = state["plan"]
-            completed = state.get("completed_results") or {}
-
-            pending = [t for t in plan.subtasks if t.task_id not in completed]
-            if not pending:
-                return {"current_wave": [], "pending_hil_task": None}
-
-            ready = [
-                t for t in pending if all(dep in completed for dep in t.depends_on)
-            ]
-            if not ready:
-                # Deterministic cycle-breaker if LLM produced a circular dependency
-                ready = [pending[0]]
-
-            for task in ready:
-                needs_hil = bool(
-                    task.requires_approval
-                    or (task.tool_name and task.tool_name in req.approval_required_tools)
-                )
-                if needs_hil:
-                    return {"current_wave": [], "pending_hil_task": task}
-
-            return {"current_wave": ready, "pending_hil_task": None}
-
-        def route_after_select_wave(
-            state: AgenticState,
-        ) -> Literal["pause_for_hil", "execute_wave", "validate_outputs"]:
-            if state.get("pending_hil_task") is not None:
-                return "pause_for_hil"
-            if state.get("current_wave"):
-                return "execute_wave"
-            return "validate_outputs"
-
-        async def pause_for_hil(
-            state: AgenticState,
-            config: RunnableConfig | None = None,
-        ) -> dict[str, Any]:
-            writer = get_stream_writer()
-            plan = state["plan"]
-            task = state["pending_hil_task"]
-            assert task is not None
-            completed = dict(state.get("completed_results") or {})
-            tool_traces = list(state.get("tool_traces") or [])
-            chunks = list(state.get("chunks") or [])
-            route_start = float(state.get("route_start") or time.perf_counter())
-            configurable = (config or {}).get("configurable") or {}
-            tool_catalog: dict[str, ToolCatalogItem] = {
-                t.tool_name: t for t in (configurable.get("authorized_tools") or [])
-            }
-
-            proposed_payload = dict(task.tool_arguments)
-            tool_item = tool_catalog.get(task.tool_name or "")
-            if (
-                task.tool_name
-                and tool_item is not None
-                and _needs_argument_binding(task, tool_item, completed)
-            ):
-                try:
-                    proposed_payload = await router._bind_tool_arguments(
-                        task=task,
-                        tool_item=tool_item,
-                        completed_results=completed,
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "Agentic HIL argument binding failed for task='{}' tool='{}' ({}: {}); "
-                        "keeping planned payload.",
-                        task.task_id,
-                        task.tool_name,
-                        type(exc).__name__,
-                        exc,
-                    )
-
-            checkpoint = HILCheckpoint(
-                action_type="mcp_tool_call" if task.tool_name else task.task_type,
-                action_summary=f"{task.title}: {task.instruction}"[:500],
-                task_id=task.task_id,
-                tool_name=task.tool_name or task.task_type,
-                proposed_payload=proposed_payload,
-                plan=plan,
-                completed_results=completed,
-                validation_retries=int(state.get("validation_retries") or 0),
-            )
-            writer(
-                RouterStreamEvent(
-                    event="hil_required",
-                    route=PipelineRoute.AGENTIC,
-                    data=checkpoint.model_dump(mode="json"),
-                )
-            )
-            approval_prompt = (
-                f"Approval required before running `{checkpoint.tool_name}`: "
-                f"{checkpoint.action_summary}. Please approve or reject to continue."
-            )
-            writer(
-                RouterStreamEvent(
-                    event="token",
-                    route=PipelineRoute.AGENTIC,
-                    data={"delta": approval_prompt},
-                )
-            )
-            response = AgenticResponse(
-                route=PipelineRoute.AGENTIC,
-                status="waiting_hil",
-                model_answer=approval_prompt,
-                plan=plan,
-                task_results=list(completed.values()),
-                pending_hil=checkpoint,
-                citations=_chunks_to_citations(chunks),
-                tool_calls=tool_traces,
-                validation_passed=True,
-                validation_retries=checkpoint.validation_retries,
-                model_name=router.model_name,
-                latency_ms=(time.perf_counter() - route_start) * 1000,
-            )
-            writer(
-                RouterStreamEvent(
-                    event="done",
-                    route=PipelineRoute.AGENTIC,
-                    data=response.model_dump(mode="json"),
-                )
-            )
-            return {"response": response}
-
-        async def execute_wave(
-            state: AgenticState,
-            config: RunnableConfig | None = None,
-        ) -> dict[str, Any]:
-            writer = get_stream_writer()
-            req = state["request"]
-            wave = list(state.get("current_wave") or [])
-            completed = dict(state.get("completed_results") or {})
-            chunks = list(state.get("chunks") or [])
-            tool_traces = list(state.get("tool_traces") or [])
-            configurable = (config or {}).get("configurable") or {}
-            scope: ToolRequestScope | None = configurable.get("scope")
-            mcp_client = configurable.get("mcp_client")
-            tool_catalog: dict[str, ToolCatalogItem] = {
-                t.tool_name: t for t in (configurable.get("authorized_tools") or [])
-            }
-
-            sem = asyncio.Semaphore(req.max_parallel_workers)
-
-            async def _run_subtask(
-                task: SubTask,
-            ) -> tuple[SubTaskResult, list[RetrievedChunk], list[ToolCallTrace]]:
-                async with sem:
-                    st_start = time.perf_counter()
-                    writer(
-                        RouterStreamEvent(
-                            event="step_started",
-                            route=PipelineRoute.AGENTIC,
-                            data={
-                                "step": "subtask",
-                                "task_id": task.task_id,
-                                "title": task.title,
-                                "task_type": task.task_type,
-                            },
-                        )
-                    )
-                    try:
-                        if task.task_type == "tool_action":
-                            res, traces = await router._run_tool_worker(
-                                task,
-                                req,
-                                mcp_client,
-                                tool_catalog=tool_catalog,
-                                completed_results=completed,
-                            )
-                            new_chunks: list[RetrievedChunk] = []
-                        elif task.task_type == "document_edit":
-                            res = await router._run_document_edit_worker(
-                                task, completed, writer
-                            )
-                            new_chunks, traces = [], []
-                        else:
-                            res, new_chunks = await router._run_research_worker(
-                                task, req, scope
-                            )
-                            traces = []
-                    except Exception as exc:
-                        logger.warning(
-                            "Agentic subtask '{}' failed ({}: {}).",
-                            task.task_id,
-                            type(exc).__name__,
-                            exc,
-                        )
-                        res = SubTaskResult(
-                            task_id=task.task_id,
-                            title=task.title,
-                            status="failed",
-                            error=str(exc) or type(exc).__name__,
-                        )
-                        new_chunks, traces = [], []
-
-                    writer(
-                        RouterStreamEvent(
-                            event="step_completed",
-                            route=PipelineRoute.AGENTIC,
-                            data={
-                                "step": "subtask",
-                                "task_id": task.task_id,
-                                "title": task.title,
-                                "status": res.status,
-                                "error": res.error,
-                                "latency_ms": (time.perf_counter() - st_start) * 1000,
-                            },
-                        )
-                    )
-                    return res, new_chunks, traces
-
-            outcomes = await asyncio.gather(*(_run_subtask(t) for t in wave))
-            seen_chunk_ids = {c.chunk_id for c in chunks}
-            for res, new_chunks, traces in outcomes:
-                completed[res.task_id] = res
-                tool_traces.extend(traces)
-                for c in new_chunks:
-                    if c.chunk_id not in seen_chunk_ids:
-                        seen_chunk_ids.add(c.chunk_id)
-                        chunks.append(c)
-
-            return {
-                "completed_results": completed,
-                "chunks": chunks,
-                "tool_traces": tool_traces,
-                "current_wave": [],
-            }
-
-        async def validate_outputs(state: AgenticState) -> dict[str, Any]:
-            writer = get_stream_writer()
-            req = state["request"]
-            plan = state["plan"]
-            completed = state.get("completed_results") or {}
-            retries = int(state.get("validation_retries") or 0)
-
-            if retries >= req.max_validation_retries or not plan.validation_criteria:
-                return {"validation_passed": True, "current_wave": []}
-
-            val_start = time.perf_counter()
-            writer(
-                RouterStreamEvent(
-                    event="step_started",
-                    route=PipelineRoute.AGENTIC,
-                    data={"step": "validation", "attempt": retries + 1},
-                )
-            )
-            try:
-                verdict = await router._validate_llm(plan, completed)
-            except Exception as exc:
-                logger.warning(
-                    "Agentic validation call failed (%s: %s); accepting outputs.",
-                    type(exc).__name__,
-                    exc,
-                )
-                verdict = _ValidationWire(
-                    passed=True,
-                    feedback="Validation skipped due to transient error.",
-                    corrective_instruction=None,
-                )
-
-            writer(
-                RouterStreamEvent(
-                    event="step_completed",
-                    route=PipelineRoute.AGENTIC,
-                    data={
-                        "step": "validation",
-                        "attempt": retries + 1,
-                        "passed": verdict.passed,
-                        "feedback": verdict.feedback,
-                        "latency_ms": (time.perf_counter() - val_start) * 1000,
-                    },
-                )
-            )
-
-            if not verdict.passed and (verdict.corrective_instruction or "").strip():
-                next_retry = retries + 1
-                fix_task = SubTask(
-                    task_id=f"fix_{next_retry}",
-                    title=f"Validation fix #{next_retry}",
-                    instruction=(verdict.corrective_instruction or "").strip(),
-                    task_type="research",
-                )
-                updated_plan = plan.model_copy(
-                    update={"subtasks": [*plan.subtasks, fix_task]}
-                )
-                return {
-                    "plan": updated_plan,
-                    "validation_passed": False,
-                    "validation_retries": next_retry,
-                    "current_wave": [fix_task],
-                }
-
-            return {
-                "validation_passed": verdict.passed,
-                "current_wave": [],
-            }
-
-        def route_after_validate(
-            state: AgenticState,
-        ) -> Literal["execute_wave", "synthesize_final"]:
-            if state.get("current_wave"):
-                return "execute_wave"
-            return "synthesize_final"
-
         async def synthesize_final(state: AgenticState) -> dict[str, Any]:
             writer = get_stream_writer()
             req = state["request"]
-            plan = state["plan"]
-            completed = state.get("completed_results") or {}
+            plan = state.get("plan")
+            worker_results = dict(state.get("worker_results") or {})
             chunks = list(state.get("chunks") or [])
             tool_traces = list(state.get("tool_traces") or [])
             route_start = float(state.get("route_start") or time.perf_counter())
+            terminal_status = state.get("terminal_status", "completed")
+            blocker_reason = state.get("blocker_reason")
 
             sys_sections = [_SYNTHESIS_SYSTEM_PROMPT]
             if req.custom_instructions and req.custom_instructions.strip():
@@ -1509,7 +848,7 @@ class AgenticRouter:
                     f"### Custom Instructions\n{req.custom_instructions.strip()}"
                 )
             proxy_req = SingleStepRequest(
-                query=req.query or plan.goal,
+                query=req.query or (plan.goal if plan else "Complete request"),
                 memory_context=req.memory_context,
             )
             mem_block = SingleStepRouter._format_memory_section(proxy_req)
@@ -1519,25 +858,22 @@ class AgenticRouter:
             if chunks_block:
                 sys_sections.append(chunks_block)
 
-            results_block = "\n\n".join(
-                f"### {r.title} ({r.task_id}) [{r.status}]\n"
-                f"{r.output or (f'Error: {r.error}' if r.error else '(no output)')}"
-                for r in completed.values()
+            results_block = _format_worker_results_summary(worker_results)
+            user_content = (
+                f"Goal: {plan.goal if plan else req.query}\n\n"
+                f"Worker Outputs:\n{results_block}"
             )
-            messages = [
-                {"role": "system", "content": "\n\n".join(sys_sections)},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Goal: {plan.goal}\n\nCompleted Subtask Outputs:\n"
-                        f"{results_block or '(none)'}"
-                    ),
-                },
-            ]
+            if blocker_reason:
+                user_content += f"\n\nBlocker Reason:\n{blocker_reason}"
 
             answer_parts: list[str] = []
             try:
-                stream = await router._synthesis_stream(messages=messages)
+                stream = await router._synthesis_stream(
+                    messages=[
+                        {"role": "system", "content": "\n\n".join(sys_sections)},
+                        {"role": "user", "content": user_content},
+                    ]
+                )
                 async for chunk in stream:
                     choices = getattr(chunk, "choices", None) or []
                     if not choices:
@@ -1582,9 +918,9 @@ class AgenticRouter:
             final_answer = "".join(answer_parts).strip()
             if not final_answer:
                 final_answer = (
-                    results_block[:1500]
-                    if results_block
-                    else "The agentic workflow finished with no output."
+                    blocker_reason
+                    or (results_block[:1500] if worker_results else None)
+                    or "The agentic workflow finished with no output."
                 )
                 writer(
                     RouterStreamEvent(
@@ -1594,17 +930,31 @@ class AgenticRouter:
                     )
                 )
 
+            task_results = [
+                SubTaskResult(
+                    task_id=r.task_id,
+                    title=r.title,
+                    status=r.status,
+                    output=r.output,
+                    cycles_used=r.cycles_used,
+                    verification_passed=r.verification_passed,
+                    tool_calls=r.tool_calls,
+                    error=r.blocker_reason,
+                )
+                for r in worker_results.values()
+            ]
             response = AgenticResponse(
                 route=PipelineRoute.AGENTIC,
-                status="completed",
+                status="blocked" if terminal_status == "blocked" else "completed",
                 model_answer=final_answer,
                 plan=plan,
-                task_results=list(completed.values()),
+                task_results=task_results,
                 pending_hil=None,
+                blocker_reason=blocker_reason,
                 citations=citations,
                 tool_calls=tool_traces,
-                validation_passed=bool(state.get("validation_passed", True)),
-                validation_retries=int(state.get("validation_retries") or 0),
+                validation_passed=bool(state.get("verification_passed", terminal_status == "completed")),
+                validation_retries=int(state.get("verification_retries") or 0),
                 model_name=router.model_name,
                 latency_ms=(time.perf_counter() - route_start) * 1000,
             )
@@ -1618,70 +968,54 @@ class AgenticRouter:
             return {"response": response}
 
         graph = StateGraph(AgenticState)
-        graph.add_node("discover_tools", discover_tools)
-        graph.add_node("plan_tasks", plan_tasks)
+        graph.add_node("supervisor_plan", supervisor_plan, retry_policy=router._retry_policy)
         graph.add_node("finalize_clarification", finalize_clarification)
-        graph.add_node("handle_hil_resume", handle_hil_resume)
-        graph.add_node("select_next_wave", select_next_wave)
-        graph.add_node("pause_for_hil", pause_for_hil)
-        graph.add_node("execute_wave", execute_wave)
-        graph.add_node("validate_outputs", validate_outputs)
-        graph.add_node("synthesize_final", synthesize_final)
+        graph.add_node("run_labourer", run_labourer)
+        graph.add_node("supervisor_observe", supervisor_observe)
+        graph.add_node("pause_supervisor_checkpoint", pause_supervisor_checkpoint)
+        graph.add_node("supervisor_verify", supervisor_verify, retry_policy=router._retry_policy)
+        graph.add_node("synthesize_final", synthesize_final, retry_policy=router._retry_policy)
 
+        graph.add_edge(START, "supervisor_plan")
         graph.add_conditional_edges(
-            START,
-            entry_router,
-            {
-                "handle_hil_resume": "handle_hil_resume",
-                "discover_tools": "discover_tools",
-            },
-        )
-        graph.add_edge("discover_tools", "plan_tasks")
-        graph.add_conditional_edges(
-            "plan_tasks",
-            route_after_plan,
-            {
-                "finalize_clarification": "finalize_clarification",
-                "select_next_wave": "select_next_wave",
-            },
+            "supervisor_plan",
+            route_after_supervisor_plan,
+            [
+                "finalize_clarification",
+                "run_labourer",
+                "supervisor_verify",
+                "synthesize_final",
+            ],
         )
         graph.add_edge("finalize_clarification", END)
+        graph.add_edge("run_labourer", "supervisor_observe")
         graph.add_conditional_edges(
-            "handle_hil_resume",
-            route_after_hil_resume,
+            "supervisor_observe",
+            route_after_supervisor_observe,
             {
-                "select_next_wave": "select_next_wave",
+                "supervisor_plan": "supervisor_plan",
+                "pause_supervisor_checkpoint": "pause_supervisor_checkpoint",
                 "synthesize_final": "synthesize_final",
             },
         )
+        graph.add_edge("pause_supervisor_checkpoint", "supervisor_plan")
         graph.add_conditional_edges(
-            "select_next_wave",
-            route_after_select_wave,
+            "supervisor_verify",
+            route_after_supervisor_verify,
             {
-                "pause_for_hil": "pause_for_hil",
-                "execute_wave": "execute_wave",
-                "validate_outputs": "validate_outputs",
-            },
-        )
-        graph.add_edge("pause_for_hil", END)
-        graph.add_edge("execute_wave", "select_next_wave")
-        graph.add_conditional_edges(
-            "validate_outputs",
-            route_after_validate,
-            {
-                "execute_wave": "execute_wave",
+                "supervisor_plan": "supervisor_plan",
                 "synthesize_final": "synthesize_final",
             },
         )
         graph.add_edge("synthesize_final", END)
 
-        return graph.compile()
+        return graph.compile(checkpointer=checkpointer)
 
     async def stream(
         self,
         request: AgenticRequest,
     ) -> AsyncIterator[RouterStreamEvent]:
-        """Execute the compiled Agentic LangGraph and yield typed `RouterStreamEvent` events."""
+        """Run or resume the compiled Supervisor + Send() ChildLabourer LangGraph."""
         route_start = time.perf_counter()
         scope = ToolRequestScope(
             user_id=request.user_id,
@@ -1689,10 +1023,15 @@ class AgenticRouter:
             document_ids=request.document_ids,
         )
         scope.register_chunks(request.chunks)
-        initial_state: AgenticState = {
-            "request": request,
-            "route_start": route_start,
-        }
+
+        # Resolve durable thread_id (prefer explicit graph_thread_id or persisted checkpoint metadata)
+        graph_thread_id = request.graph_thread_id
+        if not graph_thread_id and isinstance(request.checkpoint_state, dict):
+            raw_tid = request.checkpoint_state.get("langgraph_thread_id")
+            if isinstance(raw_tid, str) and raw_tid.strip():
+                graph_thread_id = raw_tid.strip()
+        if not graph_thread_id:
+            graph_thread_id = f"ag-{uuid4()}"
 
         async with tool_request_scope(scope):
             async with Client(self._get_mcp_server()) as mcp_client:
@@ -1709,18 +1048,90 @@ class AgenticRouter:
                     approval_required_tools=request.approval_required_tools,
                 )
 
-                async for event in self.graph.astream(
-                    initial_state,
-                    config={
-                        "configurable": {
-                            "scope": scope,
-                            "mcp_client": mcp_client,
-                            "authorized_tools": authorized_tools,
-                        }
+                cfg: dict[str, Any] = {
+                    "recursion_limit": settings.AGENT_GRAPH_RECURSION_LIMIT,
+                    "configurable": {
+                        "thread_id": graph_thread_id,
+                        "scope": scope,
+                        "mcp_client": mcp_client,
+                        "authorized_tools": authorized_tools,
+                        "tool_retriever": self._get_tool_retriever(),
                     },
+                }
+
+                # Determine graph input: Command(resume=...) | None (error resume) | initial state
+                resume_payload = request.resume_command
+                if resume_payload is None and request.hil_decision is not None:
+                    resume_payload = request.hil_decision.model_dump(mode="json")
+
+                graph_input: Any
+                if resume_payload is not None:
+                    graph_input = Command(resume=resume_payload)
+                elif request.resume_from_checkpoint:
+                    graph_input = None
+                else:
+                    graph_input = {
+                        "request": request,
+                        "route_start": route_start,
+                        "chunks": list(request.chunks),
+                    }
+
+                saw_done = False
+                async for _ns, event in self.graph.astream(
+                    graph_input,
+                    config=cfg,
                     stream_mode="custom",
+                    subgraphs=True,
                 ):
-                    yield event
+                    if isinstance(event, RouterStreamEvent):
+                        if event.event == "done":
+                            saw_done = True
+                        yield event
+
+                # If graph paused cleanly via native LangGraph interrupt(), emit structured done
+                if not saw_done:
+                    snapshot = await self.graph.aget_state(cfg, subgraphs=True)
+                    int_payload = _extract_interrupt_payload(snapshot)
+                    if int_payload is not None:
+                        int_payload_with_thread = {
+                            **int_payload,
+                            "langgraph_thread_id": graph_thread_id,
+                        }
+                        is_hil = int_payload.get("type") == "hil_approval"
+                        if is_hil:
+                            tool_name = int_payload.get("tool_name") or "tool"
+                            summary = int_payload.get("action_summary") or tool_name
+                            prompt = (
+                                f"Approval required before running `{tool_name}`: "
+                                f"{summary}. Please approve or reject to continue."
+                            )
+                            status_val: Literal["waiting_hil", "paused_checkpoint"] = "waiting_hil"
+                        else:
+                            prompt = str(
+                                int_payload.get("message")
+                                or "Workflow paused at a resumable checkpoint."
+                            )
+                            status_val = "paused_checkpoint"
+
+                        yield RouterStreamEvent(
+                            event="token",
+                            route=PipelineRoute.AGENTIC,
+                            data={"delta": prompt},
+                        )
+                        paused_resp = AgenticResponse(
+                            route=PipelineRoute.AGENTIC,
+                            status=status_val,
+                            model_answer=prompt,
+                            plan=snapshot.values.get("plan") if snapshot else None,
+                            pending_hil=int_payload_with_thread,
+                            model_name=self.model_name,
+                            latency_ms=(time.perf_counter() - route_start) * 1000,
+                        )
+                        yield RouterStreamEvent(
+                            event="done",
+                            route=PipelineRoute.AGENTIC,
+                            data=paused_resp.model_dump(mode="json"),
+                        )
 
     async def run(self, request: AgenticRequest) -> AgenticResponse:
         """Non-streaming convenience wrapper consuming `stream(request)` into `AgenticResponse`."""

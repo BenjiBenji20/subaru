@@ -3,13 +3,15 @@ from collections.abc import AsyncIterator
 import json
 import re
 import time
-from typing import Any, Literal, TypedDict
-from uuid import UUID
+from typing import Any, TypedDict
+from uuid import UUID, uuid4
 
 from fastmcp import Client
 from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, RetryPolicy
 from loguru import logger
 from openai import (
     APIConnectionError,
@@ -20,13 +22,8 @@ from openai import (
     RateLimitError,
 )
 from pydantic import BaseModel, ConfigDict, Field
-from tenacity import (
-    retry,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_random_exponential,
-)
 
+from clients.langgraph_checkpointer import get_langgraph_checkpointer
 from clients.openai_client import get_llm_client
 from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
@@ -34,32 +31,37 @@ from modules.mcp_server.schema import ToolRequestScope
 from modules.mcp_server.tool_retrieval.retriever import (
     AdaptiveToolRetriever,
     build_authorized_catalog,
-    select_route_tools,
 )
-from modules.mcp_server.tool_retrieval.schema import ToolCatalogItem
 from modules.rag.retriever.asset_hydrator import AssetHydrator
 from modules.rag.retriever.document_reranker import DocumentReranker
 from modules.rag.retriever.document_retriever import DocumentRetriever
 from modules.rag.retriever.schema import RetrievedChunk
+from modules.router.personal_chat.child_labourer import ChildLabourer
 from modules.router.personal_chat.schema import (
+    ChildLabourerInput,
+    ChildLabourerOutput,
     MultiStepRequest,
     MultiStepResponse,
     MultiStepStepLog,
     RouterStreamEvent,
     SingleStepRequest,
-    ToolCallTrace,
 )
 from modules.router.personal_chat.single_step import (
     SingleStepRouter,
     _NO_EVIDENCE_FALLBACK_ANSWER,
     _ZERO_CHUNK_HONESTY_ADDENDUM,
     _chunks_to_citations,
-    _serialize_tool_result,
 )
 from shares.route_enums import PipelineRoute
 
 _MULTI_STEP_TAG = "multi_step"
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_TRANSIENT_LLM_ERRORS = (
+    APIConnectionError,
+    APITimeoutError,
+    RateLimitError,
+    InternalServerError,
+)
 
 _SUBQUERY_SYSTEM_PROMPT = (
     "Decompose the user's complex office query into 1 to 3 concise, non-overlapping "
@@ -68,23 +70,18 @@ _SUBQUERY_SYSTEM_PROMPT = (
     "If the query is already focused on a single comparison target, return 1-2 queries."
 )
 
-_MULTI_STEP_DIRECTIVE = (
-    "You are an analytical office AI assistant executing on the `multi_step` route.\n"
+_MULTI_STEP_SYNTHESIS_PROMPT = (
+    "You are an analytical office AI assistant delivering the final verified answer on the `multi_step` route.\n"
     "Rules:\n"
-    "- Synthesize and compare evidence carefully across multiple chunks, revisions, tables, "
-    "and conversation memory.\n"
-    "- Cite retrieved chunks inline with bracket numbers like [1], [2].\n"
-    "- Execute tools sequentially when additional verification is needed: use `search_document_chunks` "
-    "for missing angles, `expand_chunk_context` for full paragraphs, `run_duckdb_sql` for exact table "
-    "aggregations, `inspect_image` for figure details, and `inspect_prev_turns` (by UUID or 'Turn #N:') "
-    "for exact past conversation wording.\n"
-    "Use the best tool to get the best outcome to complete the tasks.\n"
-    "- Explicitly call out discrepancies, missing revisions, or gaps instead of fabricating facts."
+    "- Present the verified findings clearly, concisely, and completely.\n"
+    "- Cite retrieved document chunks inline with bracket numbers like [1], [2].\n"
+    "- If the investigation hit a blocker or partial evidence gap, report it transparently without fabricating facts.\n"
+    "- Honor any Custom Instructions and Conversation Memory constraints."
 )
 
 
 class _SubQueryPlanWire(BaseModel):
-    """Strict OpenAI json_schema wire model for query decomposition."""
+    """Strict OpenAI json_schema wire model for initial hybrid retrieval decomposition."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -94,29 +91,51 @@ class _SubQueryPlanWire(BaseModel):
 
 
 class MultiStepState(TypedDict, total=False):
-    """Typed LangGraph state flowing through the sequential Multi-Step pipeline."""
+    """Serializable LangGraph state flowing through the cyclical Multi-Step ReAct pipeline."""
 
     request: MultiStepRequest
     route_start: float
     sub_queries: list[str]
     chunks: list[RetrievedChunk]
-    selected_openai_tools: list[dict[str, Any]]
-    messages: list[dict[str, Any]]
-    pending_tool_calls: list[dict[str, Any]]
-    steps_used: int
     step_logs: list[MultiStepStepLog]
-    tool_traces: list[ToolCallTrace]
-    answer_parts: list[str]
+    labourer_output: ChildLabourerOutput
     response: MultiStepResponse
 
 
-class MultiStepRouter:
-    """LangGraph-orchestrated sequential multi-step RAG + extended MCP tools router.
+def _extract_interrupt_payload(snapshot: Any) -> dict[str, Any] | None:
+    """Inspect a LangGraph StateSnapshot (including nested subgraphs) for active interrupt payloads."""
+    if snapshot is None:
+        return None
+    interrupts = getattr(snapshot, "interrupts", None) or ()
+    if interrupts:
+        val = getattr(interrupts[0], "value", interrupts[0])
+        return val if isinstance(val, dict) else {"value": val}
+    for task in getattr(snapshot, "tasks", None) or ():
+        task_ints = getattr(task, "interrupts", None) or ()
+        if task_ints:
+            val = getattr(task_ints[0], "value", task_ints[0])
+            return val if isinstance(val, dict) else {"value": val}
+        sub_state = getattr(task, "state", None)
+        if sub_state is not None:
+            nested = _extract_interrupt_payload(sub_state)
+            if nested is not None:
+                return nested
+    return None
 
-    Compiled 5-node StateGraph topology:
-        START -> plan_subqueries -> retrieve_all -> step_generate
-                                                      ├── [pending_tool_calls] -> execute_tools -> step_generate
-                                                      └── [done / max_steps]   -> finalize      -> END
+
+class MultiStepRouter:
+    """Linear-but-cyclical single-agent ReAct router powered by a universal ``ChildLabourer``.
+
+    Compiled LangGraph StateGraph topology (backed by durable Postgres/InMemory checkpointer):
+        START -> plan_subqueries -> retrieve_all -> run_labourer (ChildLabourer ReAct loop) -> stream_final -> END
+
+    Characteristics:
+    - Cyclical ``Plan -> Discover Tools -> Act -> Observe -> Verify`` loop until task
+      completion, structured blocker, or resumable checkpoint/error pause (no arbitrary low cap).
+    - Linear single-worker scope: does NOT spawn parallel sub-workers, uses read/analysis
+      ``multi_step``-tagged tools, and runs with ``enable_hil=False``.
+    - Intermediate thoughts & tool drafts stay internal; only the verified final answer
+      streams as user-facing ``token`` events.
     """
 
     def __init__(
@@ -128,6 +147,8 @@ class MultiStepRouter:
         hydrator: AssetHydrator | None = None,
         mcp_server: Any | None = None,
         tool_retriever: AdaptiveToolRetriever | None = None,
+        checkpointer: BaseCheckpointSaver | None = None,
+        labourer: ChildLabourer | None = None,
         model_name: str | None = None,
         temperature: float = 0.2,
         max_tokens: int = 1800,
@@ -136,6 +157,7 @@ class MultiStepRouter:
         rerank_max_k: int = 12,
         rerank_token_budget: int = 5000,
         max_sub_queries: int = 3,
+        retry_policy: RetryPolicy | None = ...,  # type: ignore[assignment]
     ) -> None:
         self.client = client if client is not None else get_llm_client()
         self._retriever = retriever
@@ -153,7 +175,36 @@ class MultiStepRouter:
         self.rerank_max_k = rerank_max_k
         self.rerank_token_budget = rerank_token_budget
         self.max_sub_queries = max(1, min(3, max_sub_queries))
-        self.graph = self._build_graph()
+        if retry_policy is ...:
+            self._retry_policy: RetryPolicy | None = RetryPolicy(
+                initial_interval=0.5,
+                backoff_factor=2.0,
+                max_interval=8.0,
+                max_attempts=3,
+                retry_on=_TRANSIENT_LLM_ERRORS,
+            )
+        else:
+            self._retry_policy = retry_policy
+
+        # ChildLabourer compiled WITHOUT its own checkpointer so parent checkpointer owns all inner nodes
+        self._labourer = (
+            labourer
+            if labourer is not None
+            else ChildLabourer(
+                client=self.client,
+                tool_retriever=self._tool_retriever,
+                checkpointer=None,
+                model_name=self.model_name,
+                temperature=self.temperature,
+                max_tokens=self.max_tokens,
+                timeout=self.timeout,
+                retry_policy=self._retry_policy,
+            )
+        )
+        self._checkpointer = (
+            checkpointer if checkpointer is not None else get_langgraph_checkpointer()
+        )
+        self.graph = self._build_graph(checkpointer=self._checkpointer)
 
     def _get_retriever(self) -> DocumentRetriever:
         if self._retriever is None:
@@ -182,19 +233,6 @@ class MultiStepRouter:
             self._tool_retriever = AdaptiveToolRetriever()
         return self._tool_retriever
 
-    @retry(
-        retry=retry_if_exception_type(
-            (
-                APIConnectionError,
-                APITimeoutError,
-                RateLimitError,
-                InternalServerError,
-            )
-        ),
-        wait=wait_random_exponential(min=0.5, max=6),
-        stop=stop_after_attempt(3),
-        reraise=True,
-    )
     async def _plan_subqueries_llm(self, query: str) -> list[str]:
         messages = [
             {"role": "system", "content": _SUBQUERY_SYSTEM_PROMPT},
@@ -242,37 +280,19 @@ class MultiStepRouter:
         validated = _SubQueryPlanWire.model_validate(data)
         return list(validated.sub_queries)
 
-    @retry(
-        retry=retry_if_exception_type(
-            (
-                APIConnectionError,
-                APITimeoutError,
-                RateLimitError,
-                InternalServerError,
-            )
-        ),
-        wait=wait_random_exponential(min=0.5, max=8),
-        stop=stop_after_attempt(3),
-        reraise=True,
-    )
-    async def _create_stream(
+    async def _stream_synthesis_llm(
         self,
         *,
         messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]] | None,
     ) -> Any:
-        kwargs: dict[str, Any] = {
-            "model": self.model_name,
-            "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
-            "timeout": self.timeout,
-            "stream": True,
-            "messages": messages,
-        }
-        if tools:
-            kwargs["tools"] = tools
-            kwargs["tool_choice"] = "auto"
-        return await self.client.chat.completions.create(**kwargs)
+        return await self.client.chat.completions.create(
+            model=self.model_name,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+            timeout=self.timeout,
+            stream=True,
+            messages=messages,
+        )
 
     async def _retrieve_across_subqueries(
         self,
@@ -300,7 +320,6 @@ class MultiStepRouter:
             return_exceptions=True,
         )
 
-        # Deduplicate across sub-queries keeping the highest initial score per chunk_id
         best_by_id: dict[UUID, RetrievedChunk] = {}
         for batch in batches:
             if isinstance(batch, Exception):
@@ -334,41 +353,7 @@ class MultiStepRouter:
 
         return await self._get_hydrator().hydrate(reranked)
 
-    def _build_system_prompt(
-        self,
-        request: MultiStepRequest,
-        chunks: list[RetrievedChunk],
-        sub_queries: list[str],
-    ) -> str:
-        sections: list[str] = [_MULTI_STEP_DIRECTIVE]
-
-        if not chunks:
-            sections.append(_ZERO_CHUNK_HONESTY_ADDENDUM)
-
-        custom = (request.custom_instructions or "").strip()
-        if custom:
-            sections.append(f"### Custom Instructions\n{custom}")
-
-        if len(sub_queries) > 1:
-            bullets = "\n".join(f"- {q}" for q in sub_queries)
-            sections.append(f"### Decomposed Investigation Angles\n{bullets}")
-
-        # Reuse SingleStepRouter's memory & chunk formatters directly (zero duplication)
-        proxy_req = SingleStepRequest(
-            query=request.query,
-            memory_context=request.memory_context,
-        )
-        memory_block = SingleStepRouter._format_memory_section(proxy_req)
-        if memory_block:
-            sections.append(f"## Conversation Memory\n{memory_block}")
-
-        chunks_block = SingleStepRouter._format_chunks_section(chunks)
-        if chunks_block:
-            sections.append(chunks_block)
-
-        return "\n\n".join(sections)
-
-    def _build_graph(self) -> Any:
+    def _build_graph(self, *, checkpointer: BaseCheckpointSaver | None = None) -> Any:
         router = self
 
         async def plan_subqueries(state: MultiStepState) -> dict[str, Any]:
@@ -376,9 +361,9 @@ class MultiStepRouter:
             req = state["request"]
             step_logs: list[MultiStepStepLog] = []
 
-            if req.chunks or req.user_id is None:
+            if req.chunks or req.user_id is None or not req.query:
                 return {
-                    "sub_queries": [req.query],
+                    "sub_queries": [req.query] if req.query else [],
                     "step_logs": step_logs,
                 }
 
@@ -461,13 +446,13 @@ class MultiStepRouter:
         ) -> dict[str, Any]:
             writer = get_stream_writer()
             req = state["request"]
-            sub_queries = list(state.get("sub_queries") or [req.query])
+            sub_queries = list(state.get("sub_queries") or ([req.query] if req.query else []))
             step_logs = list(state.get("step_logs") or [])
             configurable = (config or {}).get("configurable") or {}
             scope: ToolRequestScope | None = configurable.get("scope")
 
             chunks: list[RetrievedChunk] = list(req.chunks)
-            if not chunks and req.user_id is not None:
+            if not chunks and req.user_id is not None and sub_queries:
                 ret_start = time.perf_counter()
                 writer(
                     RouterStreamEvent(
@@ -534,85 +519,123 @@ class MultiStepRouter:
                         )
                     )
 
-            if scope is not None:
+            if scope is not None and chunks:
                 scope.register_chunks(chunks)
 
-            authorized_tools: list[ToolCatalogItem] = (
-                configurable.get("authorized_tools") or []
-            )
-            selected_openai_tools: list[dict[str, Any]] = []
-            if authorized_tools:
-                tool_sel = await select_route_tools(
-                    retriever=router._get_tool_retriever(),
-                    authorized_tools=authorized_tools,
-                    thoughts=sub_queries or [req.query],
-                    chunks=chunks,
-                    memory_context=req.memory_context,
-                    max_total=settings.MCP_TOOL_RETRIEVAL_MAX_K,
-                )
-                selected_openai_tools = [
-                    t.to_openai_tool_schema() for t in tool_sel.tools
-                ]
-
-            system_prompt = router._build_system_prompt(req, chunks, sub_queries)
-            messages: list[dict[str, Any]] = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": req.query},
-            ]
             return {
                 "chunks": chunks,
-                "selected_openai_tools": selected_openai_tools,
-                "messages": messages,
-                "pending_tool_calls": [],
-                "steps_used": 0,
                 "step_logs": step_logs,
-                "tool_traces": [],
-                "answer_parts": [],
             }
 
-        async def step_generate(
+        async def run_labourer(
             state: MultiStepState,
             config: RunnableConfig | None = None,
         ) -> dict[str, Any]:
+            req = state["request"]
+            chunks = list(state.get("chunks") or [])
+            sub_queries = list(state.get("sub_queries") or [])
+            step_logs = list(state.get("step_logs") or [])
+
+            task = ChildLabourerInput(
+                task_id="multi_step",
+                title="Multi-Step Analytical Investigation",
+                goal=req.query or "Answer user query thoroughly",
+                instruction=req.query or "Answer user query thoroughly",
+                acceptance_criteria=[
+                    "Directly and accurately answer every facet of the user query.",
+                    "Ground claims in retrieved documents, tool outputs, or conversation memory.",
+                    "Explicitly call out missing data or discrepancies instead of guessing.",
+                ],
+                tool_hints=sub_queries[:3],
+                route=PipelineRoute.MULTI_STEP,
+                user_id=req.user_id,
+                thread_id=req.thread_id,
+                document_ids=req.document_ids,
+                memory_context=req.memory_context,
+                custom_instructions=req.custom_instructions,
+                initial_chunks=chunks,
+                enable_hil=False,  # Multi-step never requires HIL or spawns sub-workers
+                per_step_timeout_sec=req.per_step_timeout_sec,
+                soft_cycle_checkpoint=req.soft_cycle_checkpoint,
+                raise_on_connection_error=req.raise_on_connection_error,
+            )
+
+            out_state = await router._labourer.graph.ainvoke(
+                {"task": task},
+                config=config,
+            )
+            labourer_out: ChildLabourerOutput = out_state["result"]
+
+            for tc in labourer_out.tool_calls:
+                step_logs.append(
+                    MultiStepStepLog(
+                        step_number=len(step_logs) + 1,
+                        step_type="tool_call",
+                        detail=f"Executed {tc.tool_name}.",
+                        tool_name=tc.tool_name,
+                        success=tc.success,
+                        latency_ms=tc.latency_ms,
+                        error=tc.error,
+                    )
+                )
+
+            return {
+                "labourer_output": labourer_out,
+                "chunks": labourer_out.chunks or chunks,
+                "step_logs": step_logs,
+            }
+
+        async def stream_final(state: MultiStepState) -> dict[str, Any]:
             writer = get_stream_writer()
             req = state["request"]
-            configurable = (config or {}).get("configurable") or {}
-            mcp_client = configurable.get("mcp_client")
-            openai_tools: list[dict[str, Any]] = (
-                state.get("selected_openai_tools")
-                if state.get("selected_openai_tools") is not None
-                else (configurable.get("openai_tools") or [])
+            chunks = list(state.get("chunks") or [])
+            sub_queries = list(state.get("sub_queries") or [])
+            step_logs = list(state.get("step_logs") or [])
+            labourer_out = state["labourer_output"]
+            route_start = float(state.get("route_start") or time.perf_counter())
+
+            sys_sections = [_MULTI_STEP_SYNTHESIS_PROMPT]
+            if not chunks:
+                sys_sections.append(_ZERO_CHUNK_HONESTY_ADDENDUM)
+            if req.custom_instructions and req.custom_instructions.strip():
+                sys_sections.append(
+                    f"### Custom Instructions\n{req.custom_instructions.strip()}"
+                )
+            proxy_req = SingleStepRequest(
+                query=req.query or "Answer",
+                memory_context=req.memory_context,
             )
+            mem_block = SingleStepRouter._format_memory_section(proxy_req)
+            if mem_block:
+                sys_sections.append(f"## Conversation Memory\n{mem_block}")
+            chunks_block = SingleStepRouter._format_chunks_section(chunks)
+            if chunks_block:
+                sys_sections.append(chunks_block)
 
-            messages = list(state.get("messages") or [])
-            answer_parts = list(state.get("answer_parts") or [])
-            steps_used = int(state.get("steps_used") or 0)
-            remaining_steps = req.max_steps - steps_used
-            active_tools = (
-                openai_tools
-                if (remaining_steps > 0 and mcp_client is not None and openai_tools)
-                else None
+            verified_body = labourer_out.output or _NO_EVIDENCE_FALLBACK_ANSWER
+            user_prompt = (
+                f"User Query: {req.query}\n\n"
+                f"Verified Investigation Outcome (status={labourer_out.status}):\n"
+                f"{verified_body}"
             )
+            if labourer_out.blocker_reason:
+                user_prompt += f"\n\nBlocker Reason:\n{labourer_out.blocker_reason}"
 
-            round_text: list[str] = []
-            accumulated_calls: dict[int, dict[str, str]] = {}
-
+            answer_parts: list[str] = []
             try:
-                stream = await router._create_stream(
-                    messages=messages,
-                    tools=active_tools,
+                stream = await router._stream_synthesis_llm(
+                    messages=[
+                        {"role": "system", "content": "\n\n".join(sys_sections)},
+                        {"role": "user", "content": user_prompt},
+                    ]
                 )
                 async for chunk in stream:
                     choices = getattr(chunk, "choices", None) or []
                     if not choices:
                         continue
                     delta = getattr(choices[0], "delta", None)
-                    if delta is None:
-                        continue
-
-                    content_delta = getattr(delta, "content", None)
+                    content_delta = getattr(delta, "content", None) if delta else None
                     if content_delta:
-                        round_text.append(content_delta)
                         answer_parts.append(content_delta)
                         writer(
                             RouterStreamEvent(
@@ -621,230 +644,25 @@ class MultiStepRouter:
                                 data={"delta": content_delta},
                             )
                         )
-
-                    tc_deltas = getattr(delta, "tool_calls", None) or []
-                    for tc_delta in tc_deltas:
-                        idx = getattr(tc_delta, "index", 0) or 0
-                        entry = accumulated_calls.setdefault(
-                            idx,
-                            {"id": "", "name": "", "arguments": ""},
-                        )
-                        if getattr(tc_delta, "id", None):
-                            entry["id"] = tc_delta.id
-                        fn = getattr(tc_delta, "function", None)
-                        if fn is not None:
-                            if getattr(fn, "name", None):
-                                entry["name"] += fn.name
-                            if getattr(fn, "arguments", None):
-                                entry["arguments"] += fn.arguments
             except Exception as exc:
-                logger.error(
-                    "Multi-step generation round failed (%s: %s).",
+                logger.warning(
+                    "Multi-step final streaming failed (%s: %s); falling back to verified output.",
                     type(exc).__name__,
                     exc,
                 )
+
+            final_answer = "".join(answer_parts).strip()
+            if not final_answer:
+                final_answer = verified_body
                 writer(
                     RouterStreamEvent(
-                        event="error",
+                        event="token",
                         route=PipelineRoute.MULTI_STEP,
-                        data={"message": f"Generation error: {type(exc).__name__}"},
-                    )
-                )
-                return {
-                    "messages": messages,
-                    "answer_parts": answer_parts,
-                    "pending_tool_calls": [],
-                }
-
-            if not accumulated_calls or mcp_client is None or remaining_steps <= 0:
-                return {
-                    "messages": messages,
-                    "answer_parts": answer_parts,
-                    "pending_tool_calls": [],
-                }
-
-            ordered_calls = [
-                accumulated_calls[idx] for idx in sorted(accumulated_calls.keys())
-            ][:remaining_steps]
-
-            assistant_tool_calls_payload = [
-                {
-                    "id": tc["id"] or f"ms_call_{steps_used + pos}",
-                    "type": "function",
-                    "function": {
-                        "name": tc["name"],
-                        "arguments": tc["arguments"] or "{}",
-                    },
-                }
-                for pos, tc in enumerate(ordered_calls)
-            ]
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": "".join(round_text) or None,
-                    "tool_calls": assistant_tool_calls_payload,
-                }
-            )
-            return {
-                "messages": messages,
-                "answer_parts": answer_parts,
-                "pending_tool_calls": assistant_tool_calls_payload,
-            }
-
-        def route_after_step(
-            state: MultiStepState,
-        ) -> Literal["execute_tools", "finalize"]:
-            if state.get("pending_tool_calls"):
-                return "execute_tools"
-            return "finalize"
-
-        async def execute_tools(
-            state: MultiStepState,
-            config: RunnableConfig | None = None,
-        ) -> dict[str, Any]:
-            writer = get_stream_writer()
-            req = state["request"]
-            configurable = (config or {}).get("configurable") or {}
-            mcp_client = configurable.get("mcp_client")
-
-            messages = list(state.get("messages") or [])
-            step_logs = list(state.get("step_logs") or [])
-            tool_traces = list(state.get("tool_traces") or [])
-            steps_used = int(state.get("steps_used") or 0)
-            pending = list(state.get("pending_tool_calls") or [])
-
-            for tc_payload in pending:
-                steps_used += 1
-                tool_name = tc_payload["function"]["name"]
-                raw_args = tc_payload["function"]["arguments"]
-                try:
-                    parsed_args = json.loads(raw_args) if raw_args.strip() else {}
-                    if not isinstance(parsed_args, dict):
-                        parsed_args = {}
-                except json.JSONDecodeError:
-                    parsed_args = {}
-
-                writer(
-                    RouterStreamEvent(
-                        event="step_started",
-                        route=PipelineRoute.MULTI_STEP,
-                        data={
-                            "step": "tool_call",
-                            "step_number": steps_used,
-                            "tool_name": tool_name,
-                            "arguments": parsed_args,
-                        },
+                        data={"delta": final_answer},
                     )
                 )
 
-                tc_start = time.perf_counter()
-                try:
-                    call_res = await asyncio.wait_for(
-                        mcp_client.call_tool(tool_name, parsed_args),
-                        timeout=req.per_step_timeout_sec,
-                    )
-                    serialized = _serialize_tool_result(call_res)
-                    tc_latency = (time.perf_counter() - tc_start) * 1000
-                    tool_traces.append(
-                        ToolCallTrace(
-                            tool_name=tool_name,
-                            arguments=parsed_args,
-                            success=True,
-                            latency_ms=tc_latency,
-                        )
-                    )
-                    step_logs.append(
-                        MultiStepStepLog(
-                            step_number=len(step_logs) + 1,
-                            step_type="tool_call",
-                            detail=f"Executed {tool_name}.",
-                            tool_name=tool_name,
-                            success=True,
-                            latency_ms=tc_latency,
-                        )
-                    )
-                    writer(
-                        RouterStreamEvent(
-                            event="step_completed",
-                            route=PipelineRoute.MULTI_STEP,
-                            data={
-                                "step": "tool_call",
-                                "step_number": steps_used,
-                                "tool_name": tool_name,
-                                "success": True,
-                                "latency_ms": tc_latency,
-                            },
-                        )
-                    )
-                except Exception as exc:
-                    tc_latency = (time.perf_counter() - tc_start) * 1000
-                    err_msg = (
-                        f"Timed out after {req.per_step_timeout_sec}s"
-                        if isinstance(exc, TimeoutError)
-                        else (str(exc) or type(exc).__name__)
-                    )
-                    serialized = json.dumps({"error": err_msg})
-                    tool_traces.append(
-                        ToolCallTrace(
-                            tool_name=tool_name,
-                            arguments=parsed_args,
-                            success=False,
-                            latency_ms=tc_latency,
-                            error=err_msg,
-                        )
-                    )
-                    step_logs.append(
-                        MultiStepStepLog(
-                            step_number=len(step_logs) + 1,
-                            step_type="tool_call",
-                            detail=f"Tool {tool_name} failed.",
-                            tool_name=tool_name,
-                            success=False,
-                            latency_ms=tc_latency,
-                            error=err_msg,
-                        )
-                    )
-                    writer(
-                        RouterStreamEvent(
-                            event="step_completed",
-                            route=PipelineRoute.MULTI_STEP,
-                            data={
-                                "step": "tool_call",
-                                "step_number": steps_used,
-                                "tool_name": tool_name,
-                                "success": False,
-                                "error": err_msg,
-                                "latency_ms": tc_latency,
-                            },
-                        )
-                    )
-
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": tc_payload["id"],
-                        "content": serialized,
-                    }
-                )
-
-            return {
-                "messages": messages,
-                "steps_used": steps_used,
-                "step_logs": step_logs,
-                "tool_traces": tool_traces,
-                "pending_tool_calls": [],
-            }
-
-        def finalize(state: MultiStepState) -> dict[str, Any]:
-            writer = get_stream_writer()
-            chunks = list(state.get("chunks") or [])
-            sub_queries = list(state.get("sub_queries") or [])
-            step_logs = list(state.get("step_logs") or [])
-            tool_traces = list(state.get("tool_traces") or [])
-            answer_parts = list(state.get("answer_parts") or [])
-            route_start = float(state.get("route_start") or time.perf_counter())
-
-            citations = _chunks_to_citations(chunks)
+            citations = labourer_out.citations or _chunks_to_citations(chunks)
             if citations:
                 writer(
                     RouterStreamEvent(
@@ -856,25 +674,19 @@ class MultiStepRouter:
                     )
                 )
 
-            final_answer = "".join(answer_parts).strip()
-            if not final_answer:
-                final_answer = _NO_EVIDENCE_FALLBACK_ANSWER
-                writer(
-                    RouterStreamEvent(
-                        event="token",
-                        route=PipelineRoute.MULTI_STEP,
-                        data={"delta": final_answer},
-                    )
-                )
-
+            final_status = "blocked" if labourer_out.status == "blocked" else "completed"
             response = MultiStepResponse(
                 route=PipelineRoute.MULTI_STEP,
+                status=final_status,
                 model_answer=final_answer,
-                grounded=bool(chunks),
+                grounded=bool(chunks or labourer_out.tool_calls),
+                verification_passed=labourer_out.verification_passed,
+                cycles_used=labourer_out.cycles_used,
+                blocker_reason=labourer_out.blocker_reason,
                 sub_queries=sub_queries,
                 steps=step_logs,
                 citations=citations,
-                tool_calls=tool_traces,
+                tool_calls=labourer_out.tool_calls,
                 model_name=router.model_name,
                 latency_ms=(time.perf_counter() - route_start) * 1000,
             )
@@ -890,41 +702,30 @@ class MultiStepRouter:
         graph = StateGraph(MultiStepState)
         graph.add_node("plan_subqueries", plan_subqueries)
         graph.add_node("retrieve_all", retrieve_all)
-        graph.add_node("step_generate", step_generate)
-        graph.add_node("execute_tools", execute_tools)
-        graph.add_node("finalize", finalize)
+        graph.add_node("run_labourer", run_labourer)
+        graph.add_node("stream_final", stream_final, retry_policy=router._retry_policy)
 
         graph.add_edge(START, "plan_subqueries")
         graph.add_edge("plan_subqueries", "retrieve_all")
-        graph.add_edge("retrieve_all", "step_generate")
-        graph.add_conditional_edges(
-            "step_generate",
-            route_after_step,
-            {
-                "execute_tools": "execute_tools",
-                "finalize": "finalize",
-            },
-        )
-        graph.add_edge("execute_tools", "step_generate")
-        graph.add_edge("finalize", END)
+        graph.add_edge("retrieve_all", "run_labourer")
+        graph.add_edge("run_labourer", "stream_final")
+        graph.add_edge("stream_final", END)
 
-        return graph.compile()
+        return graph.compile(checkpointer=checkpointer)
 
     async def stream(
         self,
         request: MultiStepRequest,
     ) -> AsyncIterator[RouterStreamEvent]:
-        """Run the compiled Multi-Step LangGraph and yield typed `RouterStreamEvent` events."""
+        """Run or resume the compiled Multi-Step ReAct LangGraph and yield typed events."""
         route_start = time.perf_counter()
         scope = ToolRequestScope(
             user_id=request.user_id,
             thread_id=request.thread_id,
             document_ids=request.document_ids,
         )
-        initial_state: MultiStepState = {
-            "request": request,
-            "route_start": route_start,
-        }
+        scope.register_chunks(request.chunks)
+        graph_thread_id = request.graph_thread_id or f"ms-{uuid4()}"
 
         async with tool_request_scope(scope):
             async with Client(self._get_mcp_server()) as mcp_client:
@@ -940,18 +741,62 @@ class MultiStepRouter:
                     allowed_tool_names=request.allowed_tool_names,
                 )
 
-                async for event in self.graph.astream(
-                    initial_state,
-                    config={
-                        "configurable": {
-                            "scope": scope,
-                            "mcp_client": mcp_client,
-                            "authorized_tools": authorized_tools,
-                        }
+                cfg: dict[str, Any] = {
+                    "recursion_limit": settings.AGENT_GRAPH_RECURSION_LIMIT,
+                    "configurable": {
+                        "thread_id": graph_thread_id,
+                        "scope": scope,
+                        "mcp_client": mcp_client,
+                        "authorized_tools": authorized_tools,
+                        "tool_retriever": self._get_tool_retriever(),
                     },
+                }
+
+                graph_input: Any
+                if request.resume_command is not None:
+                    graph_input = Command(resume=request.resume_command)
+                elif request.resume_from_checkpoint:
+                    graph_input = None
+                else:
+                    graph_input = {
+                        "request": request,
+                        "route_start": route_start,
+                    }
+
+                saw_done = False
+                async for _ns, event in self.graph.astream(
+                    graph_input,
+                    config=cfg,
                     stream_mode="custom",
+                    subgraphs=True,
                 ):
-                    yield event
+                    if isinstance(event, RouterStreamEvent):
+                        if event.event == "done":
+                            saw_done = True
+                        yield event
+
+                if not saw_done:
+                    snapshot = await self.graph.aget_state(cfg, subgraphs=True)
+                    int_payload = _extract_interrupt_payload(snapshot)
+                    if int_payload is not None:
+                        pause_msg = str(
+                            int_payload.get("message")
+                            or "Execution paused at a resumable checkpoint."
+                        )
+                        paused_resp = MultiStepResponse(
+                            route=PipelineRoute.MULTI_STEP,
+                            status="paused_checkpoint",
+                            model_answer=pause_msg,
+                            grounded=False,
+                            verification_passed=False,
+                            model_name=self.model_name,
+                            latency_ms=(time.perf_counter() - route_start) * 1000,
+                        )
+                        yield RouterStreamEvent(
+                            event="done",
+                            route=PipelineRoute.MULTI_STEP,
+                            data=paused_resp.model_dump(mode="json"),
+                        )
 
     async def run(self, request: MultiStepRequest) -> MultiStepResponse:
         """Non-streaming convenience wrapper consuming `stream(request)` into `MultiStepResponse`."""

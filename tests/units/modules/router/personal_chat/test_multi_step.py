@@ -1,19 +1,23 @@
-import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
+from langgraph.checkpoint.memory import InMemorySaver
 import pytest
-from tenacity import wait_none
 
 from modules.mcp_server.server import rag_mcp
+from modules.mcp_server.tool_retrieval.retriever import AdaptiveToolRetriever
 from modules.model_memory.personal_chat.schema import (
     MemoryReadContext,
     MemoryTurnPointer,
     TopicBrief,
 )
 from modules.rag.retriever.schema import RetrievedChunk
+from modules.router.personal_chat.child_labourer import (
+    _PlanStepWire,
+    _VerifyWorkWire,
+)
 from modules.router.personal_chat.multi_step import MultiStepRouter, _SubQueryPlanWire
 from modules.router.personal_chat.schema import MultiStepRequest
 from shares.route_enums import PipelineRoute
@@ -33,48 +37,40 @@ def _make_text_stream(*pieces: str):
     return _gen()
 
 
-def _make_tool_call_stream(tool_id: str, name: str, arguments_json: str):
-    async def _gen():
-        yield SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    delta=SimpleNamespace(
-                        content=None,
-                        tool_calls=[
-                            SimpleNamespace(
-                                index=0,
-                                id=tool_id,
-                                function=SimpleNamespace(
-                                    name=name,
-                                    arguments=arguments_json,
-                                ),
-                            )
-                        ],
-                    )
-                )
-            ]
-        )
-
-    return _gen()
-
-
-def _make_openai_mock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    monkeypatch.setattr(MultiStepRouter._plan_subqueries_llm.retry, "wait", wait_none())
-    monkeypatch.setattr(MultiStepRouter._create_stream.retry, "wait", wait_none())
+def _make_tool_call_completion(tool_id: str, name: str, arguments: dict) -> SimpleNamespace:
+    tc = SimpleNamespace(
+        id=tool_id,
+        function=SimpleNamespace(
+            name=name,
+            arguments=json.dumps(arguments),
+        ),
+    )
     return SimpleNamespace(
-        chat=SimpleNamespace(
-            completions=SimpleNamespace(
-                parse=AsyncMock(),
-                create=AsyncMock(),
-            )
-        )
+        choices=[SimpleNamespace(message=SimpleNamespace(content=None, tool_calls=[tc]))]
     )
 
 
-@pytest.mark.anyio
-async def test_multi_step_plans_subqueries_deduplicates_retrieval_and_streams(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _make_parsed(wire_obj) -> SimpleNamespace:
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    parsed=wire_obj,
+                    content=wire_obj.model_dump_json(),
+                )
+            )
+        ]
+    )
+
+
+def _offline_tool_retriever() -> AdaptiveToolRetriever:
+    store = MagicMock()
+    store.search_tools = AsyncMock(side_effect=RuntimeError("offline-test"))
+    return AdaptiveToolRetriever(vector_store=store, bypass_threshold=3)
+
+
+@pytest.mark.asyncio
+async def test_multi_step_plans_subqueries_deduplicates_retrieval_verifies_and_streams() -> None:
     user_id = uuid4()
     conv_id = uuid4()
     doc_2022 = uuid4()
@@ -106,39 +102,59 @@ async def test_multi_step_plans_subqueries_deduplicates_retrieval_and_streams(
     reranker = SimpleNamespace(rerank=AsyncMock(return_value=[c_2024, c_2022_high]))
     hydrator = SimpleNamespace(hydrate=AsyncMock(return_value=[c_2024, c_2022_high]))
 
-    openai_client = _make_openai_mock(monkeypatch)
-    openai_client.chat.completions.parse.return_value = SimpleNamespace(
-        choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(
-                    parsed=_SubQueryPlanWire(
-                        sub_queries=[
-                            "2022 remote work policy",
-                            "2024 remote work policy",
-                        ]
-                    ),
-                    content=None,
+    client = MagicMock()
+    client.chat.completions.parse = AsyncMock(
+        side_effect=[
+            # 1. plan_subqueries
+            _make_parsed(
+                _SubQueryPlanWire(
+                    sub_queries=[
+                        "2022 remote work policy",
+                        "2024 remote work policy",
+                    ]
                 )
-            )
+            ),
+            # 2. ChildLabourer plan_step -> ready to verify from grounded chunks
+            _make_parsed(
+                _PlanStepWire(
+                    decision="verify",
+                    reasoning="Both 2022 and 2024 policy chunks are present.",
+                    tool_thoughts=[],
+                    draft_answer="Remote work increased from 2 days [2] to 3 days [1].",
+                    blocker_reason=None,
+                )
+            ),
+            # 3. ChildLabourer verify -> pass
+            _make_parsed(
+                _VerifyWorkWire(
+                    passed=True,
+                    feedback="Both policies compared accurately.",
+                    adjustment_instruction=None,
+                )
+            ),
         ]
     )
-    openai_client.chat.completions.create.return_value = _make_text_stream(
-        "Remote days increased ", "from 2 [2] to 3 [1]."
+    client.chat.completions.create = AsyncMock(
+        return_value=_make_text_stream(
+            "Remote days increased ", "from 2 [2] to 3 [1]."
+        )
     )
 
     router = MultiStepRouter(
-        client=openai_client,
+        client=client,
         retriever=retriever,
         reranker=reranker,
         hydrator=hydrator,
         mcp_server=rag_mcp,
+        tool_retriever=_offline_tool_retriever(),
+        checkpointer=InMemorySaver(),
+        retry_policy=None,
     )
     assert {
         "plan_subqueries",
         "retrieve_all",
-        "step_generate",
-        "execute_tools",
-        "finalize",
+        "run_labourer",
+        "stream_final",
     }.issubset(set(router.graph.nodes.keys()))
 
     memory_ctx = MemoryReadContext(
@@ -169,24 +185,16 @@ async def test_multi_step_plans_subqueries_deduplicates_retrieval_and_streams(
         )
     ]
 
-    event_types = [ev.event for ev in events]
-    assert event_types == [
-        "step_started",   # plan_subqueries
-        "step_completed",
-        "step_started",   # retrieval
-        "step_completed",
-        "token",
-        "token",
-        "citations",
-        "done",
-    ]
+    token_text = "".join(ev.data["delta"] for ev in events if ev.event == "token")
+    assert token_text == "Remote days increased from 2 [2] to 3 [1]."
+    assert events[-1].event == "done"
     done = events[-1].data
     assert done["route"] == "multi_step"
+    assert done["status"] == "completed"
     assert done["grounded"] is True
+    assert done["verification_passed"] is True
     assert done["sub_queries"] == ["2022 remote work policy", "2024 remote work policy"]
-    assert done["model_answer"] == "Remote days increased from 2 [2] to 3 [1]."
     assert len(done["citations"]) == 2
-    assert len(done["steps"]) == 2
 
     # Deduplicated chunk_2022_id kept highest score (0.85) before reranking
     rerank_docs = reranker.rerank.await_args.kwargs["documents"]
@@ -195,11 +203,11 @@ async def test_multi_step_plans_subqueries_deduplicates_retrieval_and_streams(
     assert by_id[chunk_2022_id] == pytest.approx(0.85)
 
 
-@pytest.mark.anyio
-async def test_multi_step_executes_sequential_fastmcp_tools_and_enforces_max_steps(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.asyncio
+async def test_multi_step_cyclical_react_verify_adjustment_with_real_fastmcp_tool(
     mock_redis_client: SimpleNamespace,
 ) -> None:
+    """Multi-step loops Plan -> Act -> Observe -> Verify -> Adjust -> Act -> Verify without low hard caps."""
     user_id = uuid4()
     thread_id = str(uuid4())
     turn_id = str(uuid4())
@@ -213,62 +221,147 @@ async def test_multi_step_executes_sequential_fastmcp_tools_and_enforces_max_ste
         }
     )
 
-    openai_client = _make_openai_mock(monkeypatch)
-    # Planner raises -> graceful fallback to [query]
-    openai_client.chat.completions.parse.side_effect = RuntimeError("planner timeout")
-    # Round 1 calls inspect_prev_turns; Round 2 forces synthesis (tools=None because max_steps=1)
-    openai_client.chat.completions.create.side_effect = [
-        _make_tool_call_stream(
-            "ms_1",
-            "inspect_prev_turns",
-            json.dumps({"turn_ids": [turn_id]}),
-        ),
-        _make_text_stream("In Turn #3 we recorded the 2022 cap at $150/night."),
-    ]
+    client = MagicMock()
+    client.chat.completions.parse = AsyncMock(
+        side_effect=[
+            # 1. plan_subqueries fails -> graceful fallback to [query]
+            RuntimeError("planner timeout"),
+            # 2. Cycle 1 plan_step -> tries to verify too early
+            _make_parsed(
+                _PlanStepWire(
+                    decision="verify",
+                    reasoning="Drafting from memory.",
+                    tool_thoughts=[],
+                    draft_answer="Maybe $120/night.",
+                    blocker_reason=None,
+                )
+            ),
+            # 3. Cycle 1 verify -> FAIL, instruct to inspect Turn #3!
+            _make_parsed(
+                _VerifyWorkWire(
+                    passed=False,
+                    feedback="Unverified estimate.",
+                    adjustment_instruction="Call inspect_prev_turns to fetch exact Turn #3 travel cap.",
+                )
+            ),
+            # 4. Cycle 2 plan_step -> act (discover inspect_prev_turns)
+            _make_parsed(
+                _PlanStepWire(
+                    decision="act",
+                    reasoning="Inspect exact Turn #3 wording.",
+                    tool_thoughts=["inspect previous conversation turns"],
+                    draft_answer=None,
+                    blocker_reason=None,
+                )
+            ),
+            # 5. Cycle 3 plan_step -> verify with real tool output
+            _make_parsed(
+                _PlanStepWire(
+                    decision="verify",
+                    reasoning="Verified exact cap from Turn #3.",
+                    tool_thoughts=[],
+                    draft_answer="In Turn #3 we recorded the 2022 travel cap at $150/night.",
+                    blocker_reason=None,
+                )
+            ),
+            # 6. Cycle 3 verify -> PASS
+            _make_parsed(
+                _VerifyWorkWire(
+                    passed=True,
+                    feedback="Verified directly against Turn #3.",
+                    adjustment_instruction=None,
+                )
+            ),
+        ]
+    )
+    client.chat.completions.create = AsyncMock(
+        side_effect=[
+            # ChildLabourer propose_action tool call
+            _make_tool_call_completion("ms_1", "inspect_prev_turns", {"turn_ids": [turn_id]}),
+            # Final verified stream
+            _make_text_stream("In Turn #3 we recorded the 2022 cap at $150/night."),
+        ]
+    )
 
     router = MultiStepRouter(
-        client=openai_client,
+        client=client,
         retriever=SimpleNamespace(retrieve=AsyncMock(return_value=[])),
         reranker=SimpleNamespace(rerank=AsyncMock(return_value=[])),
         hydrator=SimpleNamespace(hydrate=AsyncMock(return_value=[])),
         mcp_server=rag_mcp,
+        tool_retriever=_offline_tool_retriever(),
+        checkpointer=InMemorySaver(),
+        retry_policy=None,
     )
 
     res = await router.run(
         MultiStepRequest(
-            query="Cross-check Turn #3 travel cap with 2024 rules",
+            query="Cross-check Turn #3 travel cap",
             user_id=user_id,
             thread_id=thread_id,
             allowed_tool_names={"inspect_prev_turns"},
-            max_steps=1,
         )
     )
 
     assert res.route == PipelineRoute.MULTI_STEP
+    assert res.status == "completed"
+    assert res.verification_passed is True
+    assert res.cycles_used == 3
     assert "$150/night" in res.model_answer
-    assert res.sub_queries == ["Cross-check Turn #3 travel cap with 2024 rules"]
     assert len(res.tool_calls) == 1
     assert res.tool_calls[0].tool_name == "inspect_prev_turns"
     assert res.tool_calls[0].success is True
-    # Final round passed no tools because max_steps=1 was reached
-    assert "tools" not in openai_client.chat.completions.create.call_args_list[1].kwargs
 
 
-@pytest.mark.anyio
-async def test_multi_step_recovers_cleanly_from_tool_failure(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.asyncio
+async def test_multi_step_recovers_from_tool_failure_via_observe_cycle(
     mock_redis_client: SimpleNamespace,
 ) -> None:
-    openai_client = _make_openai_mock(monkeypatch)
-    openai_client.chat.completions.create.side_effect = [
-        # Invalid empty turn_ids triggers GuardrailError inside MCP tool
-        _make_tool_call_stream("ms_err", "inspect_prev_turns", json.dumps({"turn_ids": []})),
-        _make_text_stream("Recovered cleanly after tool error."),
-    ]
+    client = MagicMock()
+    client.chat.completions.parse = AsyncMock(
+        side_effect=[
+            # Cycle 1: act with invalid empty turn_ids -> triggers tool error
+            _make_parsed(
+                _PlanStepWire(
+                    decision="act",
+                    reasoning="Inspect previous turn.",
+                    tool_thoughts=["inspect previous turns"],
+                    draft_answer=None,
+                    blocker_reason=None,
+                )
+            ),
+            # Cycle 2: observes error and falls back cleanly to grounded chunk
+            _make_parsed(
+                _PlanStepWire(
+                    decision="verify",
+                    reasoning="Tool errored; answer transparently from grounded chunk.",
+                    tool_thoughts=[],
+                    draft_answer="Recovered cleanly after tool error using pre-hydrated chunk.",
+                    blocker_reason=None,
+                )
+            ),
+            _make_parsed(
+                _VerifyWorkWire(
+                    passed=True,
+                    feedback="Honest recovery.",
+                    adjustment_instruction=None,
+                )
+            ),
+        ]
+    )
+    client.chat.completions.create = AsyncMock(
+        side_effect=[
+            _make_tool_call_completion("ms_err", "inspect_prev_turns", {"turn_ids": []}),
+            _make_text_stream("Recovered cleanly after tool error."),
+        ]
+    )
 
     router = MultiStepRouter(
-        client=openai_client,
+        client=client,
         mcp_server=rag_mcp,
+        tool_retriever=_offline_tool_retriever(),
+        checkpointer=InMemorySaver(),
+        retry_policy=None,
     )
 
     res = await router.run(
@@ -285,72 +378,138 @@ async def test_multi_step_recovers_cleanly_from_tool_failure(
                 )
             ],
             allowed_tool_names={"inspect_prev_turns"},
-            max_steps=2,
         )
     )
 
+    assert res.status == "completed"
     assert res.model_answer == "Recovered cleanly after tool error."
     assert len(res.tool_calls) == 1
     assert res.tool_calls[0].success is False
     assert res.tool_calls[0].error is not None
 
 
-@pytest.mark.anyio
-async def test_multi_step_applies_adaptive_tool_retrieval_with_subqueries(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from unittest.mock import MagicMock
-    from modules.mcp_server.tool_retrieval.retriever import AdaptiveToolRetriever
-    from modules.mcp_server.tool_retrieval.vector_store import ToolCatalogVectorStore
-
-    disabled_store = MagicMock(spec=ToolCatalogVectorStore)
-    disabled_store.is_available.return_value = False
-    tool_retriever = AdaptiveToolRetriever(
-        vector_store=disabled_store,
-        bypass_threshold=3,
-        max_k=3,
+@pytest.mark.asyncio
+async def test_multi_step_resumes_exact_node_after_mcp_connection_error() -> None:
+    """When ChildLabourer hits ConnectionError inside MultiStepRouter, resume skips retrieve_all."""
+    user_id = uuid4()
+    chunk = RetrievedChunk(
+        chunk_id=uuid4(),
+        score=0.92,
+        chunk_type="text",
+        content="Q3 target is $1M.",
+        source="targets.pdf",
     )
+    retriever = SimpleNamespace(retrieve=AsyncMock(return_value=[chunk]))
+    reranker = SimpleNamespace(rerank=AsyncMock(return_value=[chunk]))
+    hydrator = SimpleNamespace(hydrate=AsyncMock(return_value=[chunk]))
 
-    openai_client = _make_openai_mock(monkeypatch)
-    openai_client.chat.completions.parse.return_value = SimpleNamespace(
-        choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(
-                    parsed=_SubQueryPlanWire(
-                        sub_queries=[
-                            "Inspect architecture diagram image in S3",
-                            "Run SQL sum aggregation on Excel revenue spreadsheet",
-                        ]
-                    ),
-                    content=None,
+    client = MagicMock()
+    client.chat.completions.parse = AsyncMock(
+        side_effect=[
+            _make_parsed(_SubQueryPlanWire(sub_queries=["Q3 target"])),
+            _make_parsed(
+                _PlanStepWire(
+                    decision="act",
+                    reasoning="Inspect past turn to compare.",
+                    tool_thoughts=["inspect past turns"],
+                    draft_answer=None,
+                    blocker_reason=None,
                 )
-            )
+            ),
+            _make_parsed(
+                _PlanStepWire(
+                    decision="verify",
+                    reasoning="All data gathered after recovery.",
+                    tool_thoughts=[],
+                    draft_answer="Q3 target $1M confirmed [1].",
+                    blocker_reason=None,
+                )
+            ),
+            _make_parsed(
+                _VerifyWorkWire(
+                    passed=True,
+                    feedback="Verified.",
+                    adjustment_instruction=None,
+                )
+            ),
         ]
     )
-    openai_client.chat.completions.create.return_value = _make_text_stream(
-        "Synthesized visual and SQL analysis."
+    client.chat.completions.create = AsyncMock(
+        side_effect=[
+            _make_tool_call_completion("c1", "inspect_prev_turns", {"turn_ids": ["t1"]}),
+            _make_text_stream("Q3 target $1M confirmed [1]."),
+        ]
     )
 
+    # Mock MCP server via custom client patch: fail first call with ConnectionError, succeed on resume!
+    attempts = {"count": 0}
+
+    class _FlakyMCPClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def list_tools(self):
+            return [
+                SimpleNamespace(
+                    name="inspect_prev_turns",
+                    description="Inspect previous turns.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {"turn_ids": {"type": "array"}},
+                    },
+                    tags={"multi_step"},
+                )
+            ]
+
+        async def call_tool(self, name: str, args: dict):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise ConnectionError("Temporary MCP outage")
+            return SimpleNamespace(structured_content={"turns": [{"summary": "Q3 target $1M"}]})
+
+    checkpointer = InMemorySaver()
     router = MultiStepRouter(
-        client=openai_client,
-        retriever=SimpleNamespace(retrieve=AsyncMock(return_value=[])),
-        reranker=SimpleNamespace(rerank=AsyncMock(return_value=[])),
-        hydrator=SimpleNamespace(hydrate=AsyncMock(return_value=[])),
+        client=client,
+        retriever=retriever,
+        reranker=reranker,
+        hydrator=hydrator,
         mcp_server=rag_mcp,
-        tool_retriever=tool_retriever,
-    )
-    res = await router.run(
-        MultiStepRequest(
-            query="Compare the architecture diagram with Q4 Excel revenue totals",
-            user_id=uuid4(),
-            max_steps=2,
-        )
+        tool_retriever=_offline_tool_retriever(),
+        checkpointer=checkpointer,
+        retry_policy=None,
     )
 
-    assert "Synthesized visual and SQL analysis" in res.model_answer
-    sent_tools = openai_client.chat.completions.create.await_args.kwargs["tools"]
-    # 5 tools in rag_mcp (> 3) pruned via sub_queries to <= 3 matching inspect_image + run_duckdb_sql
-    assert 1 <= len(sent_tools) <= 3
-    sent_names = {t["function"]["name"] for t in sent_tools}
-    assert "inspect_image" in sent_names
-    assert "run_duckdb_sql" in sent_names
+    from unittest.mock import patch
+
+    graph_tid = f"ms-resume-{uuid4()}"
+    with patch("modules.router.personal_chat.multi_step.Client", return_value=_FlakyMCPClient()):
+        with pytest.raises(ConnectionError, match="Temporary MCP outage"):
+            await router.run(
+                MultiStepRequest(
+                    query="Compare Q3 target",
+                    user_id=user_id,
+                    graph_thread_id=graph_tid,
+                )
+            )
+
+        assert retriever.retrieve.await_count == 1
+        assert attempts["count"] == 1
+
+        # Outage resolved -> resume exact checkpointed node!
+        resumed = await router.run(
+            MultiStepRequest(
+                query="Compare Q3 target",
+                user_id=user_id,
+                graph_thread_id=graph_tid,
+                resume_from_checkpoint=True,
+            )
+        )
+
+    assert resumed.status == "completed"
+    assert "Q3 target $1M" in resumed.model_answer
+    # retrieve_all was NEVER re-executed!
+    assert retriever.retrieve.await_count == 1
+    assert attempts["count"] == 2
