@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum as PyEnum
 from typing import Any, TYPE_CHECKING
@@ -172,6 +172,12 @@ class Conversation(Base, TimestampMixin):
     __table_args__ = (
         CheckConstraint("turn_count >= 0", name="turn_count_non_negative"),
         Index("ix_chat_conv_owner_last_msg", "owner_user_id", desc("last_message_at")),
+        Index(
+            "ix_chat_conv_owner_activity_id_desc",
+            "owner_user_id",
+            desc("last_message_at"),
+            desc("id"),
+        ),
         Index("ix_chat_conv_owner_folder", "owner_user_id", "folder_id"),
         Index("ix_chat_conv_status", "status"),
         Index("ix_chat_conv_active_leaf", "active_leaf_message_id"),
@@ -244,6 +250,7 @@ class Conversation(Base, TimestampMixin):
     )
     last_message_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
         nullable=True,
     )
 
@@ -308,6 +315,12 @@ class Message(Base, TimestampMixin):
             name="token_count_non_negative",
         ),
         Index("ix_chat_msg_conv_created", "conversation_id", "created_at"),
+        Index(
+            "ix_chat_msg_conv_created_id_desc",
+            "conversation_id",
+            desc("created_at"),
+            desc("id"),
+        ),
         Index("ix_chat_msg_conv_parent", "conversation_id", "parent_message_id"),
         Index("ix_chat_msg_owner", "owner_user_id"),
         {"schema": CHAT_SCHEMA},

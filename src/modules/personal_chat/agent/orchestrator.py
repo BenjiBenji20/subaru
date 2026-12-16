@@ -1,0 +1,1133 @@
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from datetime import datetime, timezone
+from decimal import Decimal
+import time
+from typing import Any
+from uuid import UUID
+
+from fastapi import Depends
+from loguru import logger
+
+from clients.postgres_client import postgres_session
+from core.settings import settings
+from exceptions.app_exception import ConflictException, NotFoundException
+from modules.mcp_server.resources.registry.repository import MCPRegistryRepository
+from modules.mcp_server.resources.registry.service import MCPRegistryService
+from modules.model_memory.personal_chat.schema import MemoryWriteRequest
+from modules.model_memory.personal_chat.service import PersonalMemoryService
+from modules.personal_chat.agent.model import (
+    AgentRun,
+    AgentStep,
+    RunStatus,
+    StepStatus,
+    StepType,
+)
+from modules.personal_chat.agent.repository import (
+    AgentRunRepository,
+    quantize_cost,
+)
+from modules.personal_chat.agent.run_manager import (
+    AgentRunManager,
+    BufferedRunEvent,
+    RunHandle,
+    agent_run_manager,
+)
+from modules.personal_chat.agent.schema import (
+    AgentRunListResponse,
+    AgentRunResponse,
+    AgentStepListResponse,
+    AgentStepResponse,
+    CancelRunResponse,
+    ChatTurnResponse,
+    RegenerateMessageRequest,
+    SendChatMessageRequest,
+)
+from modules.personal_chat.chat.model import (
+    ConversationStatus,
+    MessageRole,
+    MessageStatus,
+)
+from modules.personal_chat.chat.repository import ChatRepository
+from modules.personal_chat.chat.schema import MessageCitationItem
+from modules.personal_chat.chat.service import (
+    ChatService,
+    get_personal_memory_service,
+)
+from modules.router.personal_chat.query_router import QueryRouter
+from modules.router.personal_chat.schema import RouterDispatchRequest
+from modules.system.authentication.auth_repository import AuthenticationRepository
+from modules.system.rbac.rbac_repository import RBACRepository
+from modules.system.rbac.rbac_service import RBACService
+from modules.system.session.session_repo import UserSessionRepository
+from shares.route_enums import PipelineRoute
+from utils.maintain_cache_key import MaintainCacheKeyUtils
+from utils.pagination import decode_keyset_cursor, encode_keyset_cursor
+from utils.schema_response import SchemaResponseDetails
+from utils.tokenizer import count_tokens
+
+_SENSITIVE_KEYS: frozenset[str] = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "bearer_token",
+        "oauth_tokens",
+        "encrypted_credentials",
+        "password",
+        "secret",
+        "authorization",
+        "access_token",
+        "refresh_token",
+    }
+)
+
+# Conservative default per-1M-token USD rates (strictly Decimal)
+_DEFAULT_PROMPT_RATE_PER_1M = Decimal("0.150000")
+_DEFAULT_COMPLETION_RATE_PER_1M = Decimal("0.600000")
+_ONE_MILLION = Decimal("1000000")
+
+
+def estimate_cost_usd(
+    *,
+    prompt_tokens: int,
+    completion_tokens: int,
+    prompt_rate_per_1m: Decimal = _DEFAULT_PROMPT_RATE_PER_1M,
+    completion_rate_per_1m: Decimal = _DEFAULT_COMPLETION_RATE_PER_1M,
+) -> Decimal:
+    """Compute exact Decimal USD cost (quantized to 6 decimal places, never float)."""
+    p_cost = (Decimal(max(0, prompt_tokens)) * prompt_rate_per_1m) / _ONE_MILLION
+    c_cost = (
+        Decimal(max(0, completion_tokens)) * completion_rate_per_1m
+    ) / _ONE_MILLION
+    return quantize_cost(p_cost + c_cost)
+
+
+def sanitize_step_payload(payload: Any, *, max_str_len: int = 1000) -> Any:
+    """Strip secret keys and truncate oversized strings before saving to `agent.agent_steps`."""
+    if isinstance(payload, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in payload.items():
+            key_lower = str(k).lower()
+            if key_lower in _SENSITIVE_KEYS:
+                cleaned[str(k)] = "[REDACTED]"
+            else:
+                cleaned[str(k)] = sanitize_step_payload(v, max_str_len=max_str_len)
+        return cleaned
+    if isinstance(payload, list):
+        return [sanitize_step_payload(item, max_str_len=max_str_len) for item in payload[:25]]
+    if isinstance(payload, str) and len(payload) > max_str_len:
+        return payload[:max_str_len] + "...[truncated]"
+    return payload
+
+
+def _map_step_type(raw_step: str) -> StepType:
+    lowered = (raw_step or "").lower()
+    if "retriev" in lowered or "subquer" in lowered or "discover" in lowered:
+        return StepType.RAG_RETRIEVE
+    if "tool" in lowered or "hil" in lowered:
+        return StepType.TOOL_CALL
+    if "doc" in lowered:
+        return StepType.DOCUMENT_EDIT
+    if "validat" in lowered:
+        return StepType.VALIDATION
+    return StepType.SUBAGENT
+
+
+def _run_to_response(run: AgentRun) -> AgentRunResponse:
+    return AgentRunResponse(
+        id=run.id,
+        conversation_id=run.conversation_id,
+        owner_user_id=run.owner_user_id,
+        trigger_message_id=run.trigger_message_id,
+        response_message_id=run.response_message_id,
+        route=run.route,
+        status=run.status,
+        router_reason=run.router_reason,
+        plan_json=run.plan_json,
+        model_name=run.model_name,
+        prompt_tokens=run.prompt_tokens,
+        completion_tokens=run.completion_tokens,
+        estimated_cost_usd=quantize_cost(Decimal(str(run.estimated_cost_usd or 0))),
+        latency_ms=run.latency_ms,
+        error_message=run.error_message,
+        started_at=run.started_at,
+        completed_at=run.completed_at,
+        created_at=run.created_at,
+    )
+
+
+def _step_to_response(step: AgentStep) -> AgentStepResponse:
+    return AgentStepResponse(
+        id=step.id,
+        run_id=step.run_id,
+        step_index=step.step_index,
+        step_type=step.step_type,
+        mcp_tool_id=step.mcp_tool_id,
+        tool_name=step.tool_name,
+        status=step.status,
+        input_payload=dict(step.input_payload or {}),
+        output_payload=dict(step.output_payload) if step.output_payload else None,
+        error_message=step.error_message,
+        latency_ms=step.latency_ms,
+        started_at=step.started_at,
+        completed_at=step.completed_at,
+    )
+
+
+def get_query_router() -> QueryRouter:
+    """DI provider for the compiled QueryRouter orchestrator."""
+    return QueryRouter(memory_service=get_personal_memory_service())
+
+
+def get_agent_run_manager() -> AgentRunManager:
+    """DI provider returning the process-wide AgentRunManager singleton."""
+    return agent_run_manager
+
+
+class ChatOrchestratorService:
+    """Detached background chat turn orchestrator with short-lived DB sessions & SSE event bus.
+
+    Key architectural guarantees:
+    1. NEVER holds a request-scoped DB session open across LLM streaming or background execution.
+       Every DB interaction opens a short-lived `postgres_session()` transaction and closes it.
+    2. Spawns the AI turn inside `AgentRunManager` (`asyncio.create_task`), decoupled from HTTP
+       client lifetime—switching tabs, closing the browser, or sending a request in another chat
+       NEVER interrupts an in-progress thought, tool call, or response generation.
+    3. Re-attachable via `GET /runs/{run_id}/stream?after_seq=N`; cancellable ONLY via explicit
+       `POST /runs/{run_id}/cancel` or graceful server shutdown.
+    """
+
+    def __init__(
+        self,
+        *,
+        query_router: QueryRouter,
+        memory_service: PersonalMemoryService,
+        run_manager: AgentRunManager,
+        session_factory_provider: Callable[[], Any] = postgres_session,
+        mcp_tools_resolver: Callable[[UUID, Any], Any] | None = None,
+    ) -> None:
+        self.query_router = query_router
+        self.memory_service = memory_service
+        self.run_manager = run_manager
+        self._session_factory_provider = session_factory_provider
+        self._mcp_tools_resolver = mcp_tools_resolver
+
+    def _require_session_factory(self) -> Any:
+        factory = self._session_factory_provider()
+        if factory is None:
+            raise RuntimeError(
+                "PostgreSQL session factory is not initialized. Call init_postgres_client() first."
+            )
+        return factory
+
+    async def _resolve_user_mcp_tools(
+        self,
+        *,
+        db: Any,
+        owner_user_id: UUID,
+    ) -> tuple[list[Any] | None, set[str] | None, set[str]]:
+        """Resolve live post-RBAC MCP tools for `owner_user_id` inside the pre-run short DB tx."""
+        if self._mcp_tools_resolver is not None:
+            resolved = await self._mcp_tools_resolver(owner_user_id, db)
+            if resolved is None:
+                return None, None, set()
+            return (
+                list(resolved.tools) if resolved.tools else None,
+                set(resolved.allowed_tool_names) if resolved.tools else None,
+                set(resolved.approval_required_tools),
+            )
+
+        try:
+            cache_utils = MaintainCacheKeyUtils()
+            rbac_svc = RBACService(
+                rbac_repo=RBACRepository(db=db),
+                auth_repo=AuthenticationRepository(db=db),
+                session_repo=UserSessionRepository(db=db),
+                cache_utils=cache_utils,
+            )
+            mcp_svc = MCPRegistryService(
+                repo=MCPRegistryRepository(db=db),
+                rbac_service=rbac_svc,
+            )
+            resolved = await mcp_svc.resolve_user_tools(user_id=owner_user_id)
+            if not resolved.tools:
+                return None, None, set()
+            return (
+                list(resolved.tools),
+                set(resolved.allowed_tool_names),
+                set(resolved.approval_required_tools),
+            )
+        except Exception as exc:
+            logger.warning(
+                "Falling back to built-in FastMCP tools for user={} ({}: {}).",
+                owner_user_id,
+                type(exc).__name__,
+                exc,
+            )
+            return None, None, set()
+
+    # ------------------------------------------------------------------
+    # Pre-Run Setup (Short-Lived DB Transaction) + Spawn Detached Worker
+    # ------------------------------------------------------------------
+
+    async def start_message_turn(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+        payload: SendChatMessageRequest,
+    ) -> tuple[RunHandle, UUID, UUID, UUID]:
+        """Run pre-stream DB setup, spawn detached background worker, and return `(handle, run_id, user_msg_id, assistant_msg_id)`."""
+        session_factory = self._require_session_factory()
+
+        async with session_factory() as db:
+            chat_repo = ChatRepository(db=db)
+            agent_repo = AgentRunRepository(db=db)
+            chat_svc = ChatService(
+                repo=chat_repo,
+                memory_service=self.memory_service,
+                s3_service=None,
+            )
+
+            conv = await chat_repo.get_conversation_by_id(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+            )
+            if conv is None:
+                raise NotFoundException(
+                    message="Conversation not found.",
+                    error_code="CONVERSATION_NOT_FOUND",
+                )
+            if conv.status == ConversationStatus.WAITING_HIL:
+                raise ConflictException(
+                    message="Conversation is awaiting Human-in-the-Loop approval before accepting new messages.",
+                    error_code="CONVERSATION_WAITING_HIL",
+                )
+
+            parent_id = (
+                payload.parent_message_id
+                if payload.parent_message_id is not None
+                else conv.active_leaf_message_id
+            )
+            if payload.parent_message_id is not None:
+                parent_msg = await agent_repo.get_message_by_id(
+                    owner_user_id=owner_user_id,
+                    conversation_id=conversation_id,
+                    message_id=payload.parent_message_id,
+                )
+                if parent_msg is None:
+                    raise NotFoundException(
+                        message="Referenced parent_message_id not found in this conversation.",
+                        error_code="PARENT_MESSAGE_NOT_FOUND",
+                    )
+
+            effective_ctx = await chat_svc.resolve_effective_context(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+            )
+            has_pending_hil = await agent_repo.has_pending_hil(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+            )
+            resolved_tools, allowed_tool_names, hil_tools = (
+                await self._resolve_user_mcp_tools(
+                    db=db,
+                    owner_user_id=owner_user_id,
+                )
+            )
+
+            turn_index = await agent_repo.get_next_turn_index(
+                conversation_id=conversation_id
+            )
+            prompt_tokens_est = count_tokens(payload.content)
+            model_name = effective_ctx.effective_model or settings.MAIN_LLM_MODEL_NAME
+
+            try:
+                user_msg = await agent_repo.create_message(
+                    conversation_id=conversation_id,
+                    owner_user_id=owner_user_id,
+                    parent_message_id=parent_id,
+                    turn_index=turn_index,
+                    role=MessageRole.USER,
+                    content=payload.content,
+                    status=MessageStatus.COMPLETED,
+                    token_count=prompt_tokens_est,
+                )
+                assistant_msg = await agent_repo.create_message(
+                    conversation_id=conversation_id,
+                    owner_user_id=owner_user_id,
+                    parent_message_id=user_msg.id,
+                    turn_index=turn_index,
+                    role=MessageRole.ASSISTANT,
+                    content="",
+                    status=MessageStatus.STREAMING,
+                    model_name=model_name,
+                )
+                run = await agent_repo.create_run(
+                    conversation_id=conversation_id,
+                    owner_user_id=owner_user_id,
+                    trigger_message_id=user_msg.id,
+                    response_message_id=assistant_msg.id,
+                    route=PipelineRoute.SINGLE_STEP,
+                    model_name=model_name,
+                    status=RunStatus.RUNNING,
+                )
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+            run_id = run.id
+            user_msg_id = user_msg.id
+            assistant_msg_id = assistant_msg.id
+
+        # Spawn detached background task (DB session above is ALREADY closed!)
+        dispatch_req = RouterDispatchRequest(
+            query=payload.content,
+            user_id=owner_user_id,
+            thread_id=str(conversation_id),
+            has_pending_hil=has_pending_hil,
+            custom_instructions=effective_ctx.custom_instructions,
+            document_ids=effective_ctx.pinned_document_ids or None,
+            allowed_tool_names=allowed_tool_names,
+            resolved_tools=resolved_tools,
+            approval_required_tools=hil_tools,
+            max_tool_calls=payload.max_tool_calls,
+            max_steps=payload.max_steps,
+        )
+
+        handle = self.run_manager.start_run(
+            run_id=run_id,
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+            worker_factory=lambda h: self._execute_detached_run(
+                handle=h,
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+                run_id=run_id,
+                user_message_id=user_msg_id,
+                assistant_message_id=assistant_msg_id,
+                turn_index=turn_index,
+                model_name=model_name,
+                dispatch_req=dispatch_req,
+                prompt_tokens_est=prompt_tokens_est,
+            ),
+        )
+        return handle, run_id, user_msg_id, assistant_msg_id
+
+    async def start_regenerate_turn(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+        message_id: UUID,
+        payload: RegenerateMessageRequest,
+    ) -> tuple[RunHandle, UUID, UUID, UUID]:
+        """Branch a new assistant sibling under the original user prompt and spawn a detached run."""
+        session_factory = self._require_session_factory()
+
+        async with session_factory() as db:
+            chat_repo = ChatRepository(db=db)
+            agent_repo = AgentRunRepository(db=db)
+            chat_svc = ChatService(
+                repo=chat_repo,
+                memory_service=self.memory_service,
+                s3_service=None,
+            )
+
+            conv = await chat_repo.get_conversation_by_id(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+            )
+            if conv is None:
+                raise NotFoundException(
+                    message="Conversation not found.",
+                    error_code="CONVERSATION_NOT_FOUND",
+                )
+            if conv.status == ConversationStatus.WAITING_HIL:
+                raise ConflictException(
+                    message="Conversation is awaiting Human-in-the-Loop approval.",
+                    error_code="CONVERSATION_WAITING_HIL",
+                )
+
+            target_msg = await agent_repo.get_message_by_id(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+                message_id=message_id,
+            )
+            if target_msg is None:
+                raise NotFoundException(
+                    message="Message not found in this conversation.",
+                    error_code="MESSAGE_NOT_FOUND",
+                )
+
+            if target_msg.role == MessageRole.ASSISTANT and target_msg.parent_message_id:
+                user_msg = await agent_repo.get_message_by_id(
+                    owner_user_id=owner_user_id,
+                    conversation_id=conversation_id,
+                    message_id=target_msg.parent_message_id,
+                )
+                if user_msg is None:
+                    raise NotFoundException(
+                        message="Triggering user message not found for regeneration.",
+                        error_code="PARENT_MESSAGE_NOT_FOUND",
+                    )
+            else:
+                user_msg = target_msg
+
+            effective_ctx = await chat_svc.resolve_effective_context(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+            )
+            resolved_tools, allowed_tool_names, hil_tools = (
+                await self._resolve_user_mcp_tools(
+                    db=db,
+                    owner_user_id=owner_user_id,
+                )
+            )
+            model_name = effective_ctx.effective_model or settings.MAIN_LLM_MODEL_NAME
+            prompt_tokens_est = user_msg.token_count or count_tokens(user_msg.content)
+
+            try:
+                assistant_msg = await agent_repo.create_message(
+                    conversation_id=conversation_id,
+                    owner_user_id=owner_user_id,
+                    parent_message_id=user_msg.id,
+                    turn_index=user_msg.turn_index,
+                    role=MessageRole.ASSISTANT,
+                    content="",
+                    status=MessageStatus.STREAMING,
+                    model_name=model_name,
+                )
+                run = await agent_repo.create_run(
+                    conversation_id=conversation_id,
+                    owner_user_id=owner_user_id,
+                    trigger_message_id=user_msg.id,
+                    response_message_id=assistant_msg.id,
+                    route=PipelineRoute.SINGLE_STEP,
+                    model_name=model_name,
+                    status=RunStatus.RUNNING,
+                )
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+            run_id = run.id
+            user_msg_id = user_msg.id
+            assistant_msg_id = assistant_msg.id
+            user_query = user_msg.content
+            turn_index = user_msg.turn_index
+
+        dispatch_req = RouterDispatchRequest(
+            query=user_query,
+            user_id=owner_user_id,
+            thread_id=str(conversation_id),
+            has_pending_hil=False,
+            custom_instructions=effective_ctx.custom_instructions,
+            document_ids=effective_ctx.pinned_document_ids or None,
+            allowed_tool_names=allowed_tool_names,
+            resolved_tools=resolved_tools,
+            approval_required_tools=hil_tools,
+            max_tool_calls=payload.max_tool_calls,
+            max_steps=payload.max_steps,
+        )
+
+        handle = self.run_manager.start_run(
+            run_id=run_id,
+            owner_user_id=owner_user_id,
+            conversation_id=conversation_id,
+            worker_factory=lambda h: self._execute_detached_run(
+                handle=h,
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+                run_id=run_id,
+                user_message_id=user_msg_id,
+                assistant_message_id=assistant_msg_id,
+                turn_index=turn_index,
+                model_name=model_name,
+                dispatch_req=dispatch_req,
+                prompt_tokens_est=prompt_tokens_est,
+                increment_turn_count=False,
+            ),
+        )
+        return handle, run_id, user_msg_id, assistant_msg_id
+
+    # ------------------------------------------------------------------
+    # Detached Background Worker (Survives HTTP Disconnect / Tab Switch)
+    # ------------------------------------------------------------------
+
+    async def _persist_step_isolated(
+        self,
+        *,
+        run_id: UUID,
+        step_index: int,
+        step_data: dict[str, Any],
+    ) -> None:
+        session_factory = self._require_session_factory()
+        step_name = str(step_data.get("step") or step_data.get("task_type") or "subtask")
+        step_type = _map_step_type(step_name)
+        failed = step_data.get("success") is False or bool(step_data.get("error"))
+        status = StepStatus.FAILED if failed else StepStatus.SUCCEEDED
+        latency_raw = step_data.get("latency_ms")
+        latency_ms = int(latency_raw) if isinstance(latency_raw, (int, float)) and latency_raw >= 0 else None
+
+        try:
+            async with session_factory() as db:
+                repo = AgentRunRepository(db=db)
+                await repo.create_step(
+                    run_id=run_id,
+                    step_index=step_index,
+                    step_type=step_type,
+                    status=status,
+                    tool_name=(
+                        str(step_data["tool_name"])
+                        if step_data.get("tool_name")
+                        else None
+                    ),
+                    input_payload=sanitize_step_payload(
+                        {"step": step_name, "arguments": step_data.get("arguments")}
+                    ),
+                    output_payload=sanitize_step_payload(step_data),
+                    error_message=(
+                        str(step_data["error"])[:500]
+                        if step_data.get("error")
+                        else None
+                    ),
+                    latency_ms=latency_ms,
+                )
+                await db.commit()
+        except Exception as exc:
+            logger.warning(
+                "Incremental step logging failed for run={} step={} ({}: {}).",
+                run_id,
+                step_index,
+                type(exc).__name__,
+                exc,
+            )
+
+    def _schedule_background_memory_write(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+        user_message_id: UUID,
+        assistant_message_id: UUID,
+        turn_index: int,
+        user_query: str,
+        assistant_answer: str,
+    ) -> None:
+        """Fire isolated background memory write with its own short-lived DB session."""
+        if not assistant_answer.strip():
+            return
+
+        async def _write_job() -> None:
+            try:
+                await self.memory_service.record_turn(
+                    MemoryWriteRequest(
+                        user_id=owner_user_id,
+                        conversation_id=conversation_id,
+                        turn_index=turn_index,
+                        user_message_id=user_message_id,
+                        assistant_message_id=assistant_message_id,
+                        user_query=user_query,
+                        assistant_answer=assistant_answer,
+                    )
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Background memory write failed for conv={} turn={} ({}: {}).",
+                    conversation_id,
+                    turn_index,
+                    type(exc).__name__,
+                    exc,
+                )
+
+        asyncio.create_task(_write_job(), name=f"memory-write-{conversation_id}-{turn_index}")
+
+    async def _execute_detached_run(
+        self,
+        *,
+        handle: RunHandle,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+        run_id: UUID,
+        user_message_id: UUID,
+        assistant_message_id: UUID,
+        turn_index: int,
+        model_name: str,
+        dispatch_req: RouterDispatchRequest,
+        prompt_tokens_est: int,
+        increment_turn_count: bool = True,
+    ) -> ChatTurnResponse | None:
+        start_ts = time.perf_counter()
+        selected_route = PipelineRoute.SINGLE_STEP
+        router_reason: str | None = None
+        answer_tokens: list[str] = []
+        raw_citations: list[dict[str, Any]] = []
+        done_payload: dict[str, Any] = {}
+        pending_hil_payload: dict[str, Any] | None = None
+        step_counter = 0
+
+        await handle.publish(
+            event="run_started",
+            route=None,
+            data={
+                "run_id": str(run_id),
+                "conversation_id": str(conversation_id),
+                "user_message_id": str(user_message_id),
+                "assistant_message_id": str(assistant_message_id),
+            },
+        )
+
+        try:
+            async for router_event in self.query_router.stream(dispatch_req):
+                ev_name = router_event.event
+                ev_route = router_event.route
+                ev_data = dict(router_event.data or {})
+
+                if ev_name == "route_selected":
+                    selected_route = ev_route
+                    router_reason = ev_data.get("reason")
+                elif ev_name == "token":
+                    delta = str(ev_data.get("delta") or "")
+                    if delta:
+                        answer_tokens.append(delta)
+                elif ev_name == "citations":
+                    cits = ev_data.get("citations")
+                    if isinstance(cits, list):
+                        raw_citations = [c for c in cits if isinstance(c, dict)]
+                elif ev_name == "step_completed":
+                    step_counter += 1
+                    await self._persist_step_isolated(
+                        run_id=run_id,
+                        step_index=step_counter,
+                        step_data=ev_data,
+                    )
+                elif ev_name == "hil_required":
+                    pending_hil_payload = ev_data
+                elif ev_name == "done":
+                    done_payload = ev_data
+
+                await handle.publish(
+                    event=ev_name,
+                    route=ev_route.value if ev_route is not None else None,
+                    data=ev_data,
+                )
+
+            final_answer = (
+                str(done_payload.get("model_answer") or "").strip()
+                or "".join(answer_tokens).strip()
+            )
+            final_model = str(done_payload.get("model_name") or model_name)
+            completion_tokens_est = count_tokens(final_answer)
+            cost_usd = estimate_cost_usd(
+                prompt_tokens=prompt_tokens_est,
+                completion_tokens=completion_tokens_est,
+            )
+            total_latency_ms = int((time.perf_counter() - start_ts) * 1000)
+
+            is_waiting_hil = (
+                pending_hil_payload is not None
+                or done_payload.get("status") == "waiting_hil"
+            )
+            final_run_status = (
+                RunStatus.WAITING_HIL if is_waiting_hil else RunStatus.COMPLETED
+            )
+            final_conv_status = (
+                ConversationStatus.WAITING_HIL
+                if is_waiting_hil
+                else ConversationStatus.ACTIVE
+            )
+
+            # Post-stream finalization in a fresh short-lived DB transaction
+            session_factory = self._require_session_factory()
+            async with session_factory() as db:
+                agent_repo = AgentRunRepository(db=db)
+                await agent_repo.update_message(
+                    message_id=assistant_message_id,
+                    updates={
+                        "content": final_answer,
+                        "status": MessageStatus.COMPLETED,
+                        "model_name": final_model,
+                        "token_count": completion_tokens_est,
+                        "metadata_json": {
+                            "route": selected_route.value,
+                            "run_id": str(run_id),
+                        },
+                    },
+                )
+                persisted_cits = (
+                    await agent_repo.bulk_create_citations(
+                        message_id=assistant_message_id,
+                        citations=raw_citations,
+                    )
+                    if raw_citations
+                    else []
+                )
+                await agent_repo.update_run(
+                    run_id=run_id,
+                    updates={
+                        "route": selected_route,
+                        "status": final_run_status,
+                        "router_reason": router_reason,
+                        "plan_json": done_payload.get("plan"),
+                        "checkpoint_state": pending_hil_payload
+                        or done_payload.get("pending_hil"),
+                        "model_name": final_model,
+                        "prompt_tokens": prompt_tokens_est,
+                        "completion_tokens": completion_tokens_est,
+                        "estimated_cost_usd": cost_usd,
+                        "latency_ms": total_latency_ms,
+                        "completed_at": datetime.now(timezone.utc),
+                    },
+                )
+                await agent_repo.update_conversation_after_turn(
+                    conversation_id=conversation_id,
+                    active_leaf_message_id=assistant_message_id,
+                    status=final_conv_status,
+                    increment_turn_count=increment_turn_count,
+                )
+                await agent_repo.release_document_locks_for_run(run_id=run_id)
+                hydrated_run = await agent_repo.get_run_by_id(
+                    owner_user_id=owner_user_id,
+                    run_id=run_id,
+                )
+                await db.commit()
+
+            # Background Topic Bucket memory write (isolated task, non-blocking)
+            if not is_waiting_hil:
+                self._schedule_background_memory_write(
+                    owner_user_id=owner_user_id,
+                    conversation_id=conversation_id,
+                    user_message_id=user_message_id,
+                    assistant_message_id=assistant_message_id,
+                    turn_index=turn_index,
+                    user_query=dispatch_req.query,
+                    assistant_answer=final_answer,
+                )
+
+            cit_items = [
+                MessageCitationItem(
+                    id=c.id,
+                    citation_index=c.citation_index,
+                    citation_type=c.citation_type,
+                    document_id=c.document_id,
+                    chunk_asset_id=c.chunk_asset_id,
+                    tabular_table_id=c.tabular_table_id,
+                    qdrant_chunk_id=c.qdrant_chunk_id,
+                    page_number=c.page_number,
+                    relevance_score=c.relevance_score,
+                    excerpt=c.excerpt,
+                )
+                for c in persisted_cits
+            ]
+            run_resp = (
+                _run_to_response(hydrated_run)
+                if hydrated_run is not None
+                else AgentRunResponse(
+                    id=run_id,
+                    conversation_id=conversation_id,
+                    owner_user_id=owner_user_id,
+                    trigger_message_id=user_message_id,
+                    response_message_id=assistant_message_id,
+                    route=selected_route,
+                    status=final_run_status,
+                    router_reason=router_reason,
+                    model_name=final_model,
+                    prompt_tokens=prompt_tokens_est,
+                    completion_tokens=completion_tokens_est,
+                    estimated_cost_usd=cost_usd,
+                    latency_ms=total_latency_ms,
+                    started_at=datetime.now(timezone.utc),
+                    completed_at=datetime.now(timezone.utc),
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            turn_response = ChatTurnResponse(
+                conversation_id=conversation_id,
+                user_message_id=user_message_id,
+                assistant_message_id=assistant_message_id,
+                run=run_resp,
+                answer=final_answer,
+                citations=cit_items,
+                response_details=SchemaResponseDetails(
+                    status=True,
+                    description="Chat turn completed successfully.",
+                    count=1,
+                ),
+            )
+            await handle.mark_finished(turn_response)
+            return turn_response
+
+        except asyncio.CancelledError:
+            logger.info("Detached agent run={} explicitly cancelled.", run_id)
+            partial_answer = "".join(answer_tokens).strip()
+            await self._finalize_terminated_run(
+                run_id=run_id,
+                assistant_message_id=assistant_message_id,
+                partial_answer=partial_answer,
+                msg_status=MessageStatus.CANCELLED,
+                run_status=RunStatus.CANCELLED,
+                error_message="Cancelled by user.",
+                start_ts=start_ts,
+            )
+            await handle.publish(
+                event="error",
+                route=selected_route.value,
+                data={"code": "RUN_CANCELLED", "message": "Generation cancelled by user."},
+            )
+            await handle.mark_finished(None)
+            raise
+
+        except Exception as exc:
+            logger.exception(
+                "Detached agent run={} failed ({}: {}).",
+                run_id,
+                type(exc).__name__,
+                exc,
+            )
+            partial_answer = "".join(answer_tokens).strip()
+            await self._finalize_terminated_run(
+                run_id=run_id,
+                assistant_message_id=assistant_message_id,
+                partial_answer=partial_answer,
+                msg_status=MessageStatus.FAILED,
+                run_status=RunStatus.FAILED,
+                error_message=f"{type(exc).__name__}: {exc}"[:1000],
+                start_ts=start_ts,
+            )
+            await handle.publish(
+                event="error",
+                route=selected_route.value,
+                data={"code": "RUN_FAILED", "message": f"Chat execution failed: {type(exc).__name__}"},
+            )
+            await handle.mark_finished(None)
+            return None
+
+    async def _finalize_terminated_run(
+        self,
+        *,
+        run_id: UUID,
+        assistant_message_id: UUID,
+        partial_answer: str,
+        msg_status: MessageStatus,
+        run_status: RunStatus,
+        error_message: str,
+        start_ts: float,
+    ) -> None:
+        """Short-lived cleanup transaction marking cancelled/failed and releasing doc locks."""
+        try:
+            session_factory = self._require_session_factory()
+            async with session_factory() as db:
+                repo = AgentRunRepository(db=db)
+                await repo.update_message(
+                    message_id=assistant_message_id,
+                    updates={
+                        "content": partial_answer,
+                        "status": msg_status,
+                    },
+                )
+                await repo.update_run(
+                    run_id=run_id,
+                    updates={
+                        "status": run_status,
+                        "error_message": error_message,
+                        "latency_ms": int((time.perf_counter() - start_ts) * 1000),
+                        "completed_at": datetime.now(timezone.utc),
+                    },
+                )
+                await repo.release_document_locks_for_run(run_id=run_id)
+                await db.commit()
+        except Exception as exc:
+            logger.warning(
+                "Cleanup DB tx failed for terminated run={} ({}: {}).",
+                run_id,
+                type(exc).__name__,
+                exc,
+            )
+
+    # ------------------------------------------------------------------
+    # SSE Re-Attach, Explicit Cancel & Keyset Run History Queries
+    # ------------------------------------------------------------------
+
+    async def stream_run_sse(
+        self,
+        *,
+        owner_user_id: UUID,
+        run_id: UUID,
+        after_seq: int = 0,
+    ) -> AsyncIterator[str]:
+        """Stream SSE frames for an active or recently finished run (safe to disconnect & re-attach)."""
+        handle = self.run_manager.get_handle(
+            run_id=run_id,
+            owner_user_id=owner_user_id,
+        )
+        if handle is not None:
+            async for buffered in handle.subscribe(after_seq=after_seq):
+                yield buffered.to_sse()
+            return
+
+        # Verify ownership in Postgres before attempting Redis replay
+        session_factory = self._require_session_factory()
+        async with session_factory() as db:
+            run = await AgentRunRepository(db=db).get_run_by_id(
+                owner_user_id=owner_user_id,
+                run_id=run_id,
+            )
+            if run is None:
+                raise NotFoundException(
+                    message="Agent run not found.",
+                    error_code="AGENT_RUN_NOT_FOUND",
+                )
+
+        replayed: list[BufferedRunEvent] = await self.run_manager.subscribe_redis_replay(
+            run_id=run_id,
+            after_seq=after_seq,
+        )
+        for ev in replayed:
+            yield ev.to_sse()
+
+    async def cancel_run(
+        self,
+        *,
+        owner_user_id: UUID,
+        run_id: UUID,
+    ) -> CancelRunResponse:
+        session_factory = self._require_session_factory()
+        async with session_factory() as db:
+            run = await AgentRunRepository(db=db).get_run_by_id(
+                owner_user_id=owner_user_id,
+                run_id=run_id,
+            )
+            if run is None:
+                raise NotFoundException(
+                    message="Agent run not found.",
+                    error_code="AGENT_RUN_NOT_FOUND",
+                )
+            current_status = run.status
+
+        cancelled = await self.run_manager.cancel_run(
+            run_id=run_id,
+            owner_user_id=owner_user_id,
+        )
+        if cancelled:
+            current_status = RunStatus.CANCELLED
+        return CancelRunResponse(
+            run_id=run_id,
+            status=current_status,
+            cancelled=cancelled,
+            response_details=SchemaResponseDetails(
+                status=True,
+                description=(
+                    "Agent run cancelled successfully."
+                    if cancelled
+                    else f"Agent run is already in terminal state '{current_status.value}'."
+                ),
+                count=1,
+            ),
+        )
+
+    async def list_runs(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> AgentRunListResponse:
+        cursor_ts, cursor_id = (
+            decode_keyset_cursor(cursor) if cursor else (None, None)
+        )
+        session_factory = self._require_session_factory()
+        async with session_factory() as db:
+            conv = await ChatRepository(db=db).get_conversation_by_id(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+            )
+            if conv is None:
+                raise NotFoundException(
+                    message="Conversation not found.",
+                    error_code="CONVERSATION_NOT_FOUND",
+                )
+            rows, has_more = await AgentRunRepository(db=db).list_runs_by_conversation(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+                limit=limit,
+                cursor_ts=cursor_ts,
+                cursor_id=cursor_id,
+            )
+
+        items = [_run_to_response(r) for r in rows]
+        next_cursor = (
+            encode_keyset_cursor(rows[-1].created_at, rows[-1].id)
+            if (has_more and rows)
+            else None
+        )
+        return AgentRunListResponse(
+            conversation_id=conversation_id,
+            runs=items,
+            next_cursor=next_cursor,
+            has_more=has_more,
+            response_details=SchemaResponseDetails(
+                status=True,
+                description="Agent runs retrieved successfully.",
+                count=len(items),
+            ),
+        )
+
+    async def list_steps(
+        self,
+        *,
+        owner_user_id: UUID,
+        run_id: UUID,
+    ) -> AgentStepListResponse:
+        session_factory = self._require_session_factory()
+        async with session_factory() as db:
+            repo = AgentRunRepository(db=db)
+            run = await repo.get_run_by_id(
+                owner_user_id=owner_user_id,
+                run_id=run_id,
+            )
+            if run is None:
+                raise NotFoundException(
+                    message="Agent run not found.",
+                    error_code="AGENT_RUN_NOT_FOUND",
+                )
+            rows = await repo.list_steps_by_run(
+                owner_user_id=owner_user_id,
+                run_id=run_id,
+            )
+        items = [_step_to_response(r) for r in rows]
+        return AgentStepListResponse(
+            run_id=run_id,
+            steps=items,
+            response_details=SchemaResponseDetails(
+                status=True,
+                description="Agent run steps retrieved successfully.",
+                count=len(items),
+            ),
+        )
+
+
+def get_chat_orchestrator_service(
+    query_router: QueryRouter = Depends(get_query_router),
+    memory_service: PersonalMemoryService = Depends(get_personal_memory_service),
+    run_manager: AgentRunManager = Depends(get_agent_run_manager),
+) -> ChatOrchestratorService:
+    """FastAPI DI factory for ChatOrchestratorService (keeps OpenAPI schema clean)."""
+    return ChatOrchestratorService(
+        query_router=query_router,
+        memory_service=memory_service,
+        run_manager=run_manager,
+    )
+
+
+__all__ = [
+    "ChatOrchestratorService",
+    "estimate_cost_usd",
+    "sanitize_step_payload",
+    "get_query_router",
+    "get_agent_run_manager",
+    "get_chat_orchestrator_service",
+]

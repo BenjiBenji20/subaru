@@ -62,6 +62,8 @@ from modules.mcp_server.resources.registry.repository import MCPRegistryReposito
 from modules.mcp_server.resources.registry.router import router as mcp_registry_router
 from modules.mcp_server.resources.registry.service import MCPRegistryService
 from modules.mcp_server.server import mcp_http_app
+from modules.personal_chat.agent.router import router as personal_chat_agent_router
+from modules.personal_chat.agent.run_manager import agent_run_manager
 from modules.personal_chat.chat.router import router as personal_chat_router
 from modules.personal_chat.documents.router import (
     router as personal_chat_documents_router,
@@ -193,6 +195,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             yield
     finally:
         logger.info(f" Shutting down {settings.APP_NAME} clients...")
+        try:
+            await agent_run_manager.shutdown()
+            logger.info(" Shutdown -> Detached agent runs drained cleanly.")
+        except Exception:
+            logger.exception(" Error shutting down detached agent runs.")
         for name, closer in (
             ("S3", close_s3_connection),
             ("Qdrant", close_qdrant_connection),
@@ -238,6 +245,7 @@ app.include_router(audit_trail_router)
 app.include_router(ingestion_router)
 app.include_router(personal_chat_folders_router)
 app.include_router(personal_chat_router)
+app.include_router(personal_chat_agent_router)
 app.include_router(personal_chat_documents_router)
 app.include_router(mcp_registry_router)
 app.mount("/mcp", mcp_http_app)

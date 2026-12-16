@@ -1,0 +1,136 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from pydantic import Field, field_validator
+
+from base.schema import BaseSchema
+from modules.personal_chat.agent.model import RunStatus, StepStatus, StepType
+from modules.personal_chat.chat.schema import MessageCitationItem
+from shares.route_enums import PipelineRoute
+from utils.schema_response import SchemaResponseDetails
+
+
+class SendChatMessageRequest(BaseSchema):
+    """Request payload to send a new user message and trigger a detached AI turn."""
+
+    content: str = Field(min_length=1, max_length=100_000)
+    parent_message_id: UUID | None = Field(
+        default=None,
+        description="Optional parent message UUID for editing/branching mid-thread (defaults to active_leaf_message_id).",
+    )
+    stream: bool = Field(
+        default=True,
+        description="True for live SSE `text/event-stream`; False to await completion and return JSON.",
+    )
+    max_tool_calls: int = Field(default=3, ge=0, le=5)
+    max_steps: int = Field(default=6, ge=1, le=10)
+
+    @field_validator("content")
+    @classmethod
+    def clean_content(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("content must not be blank.")
+        return cleaned
+
+
+class RegenerateMessageRequest(BaseSchema):
+    """Request payload to regenerate an assistant reply as a new sibling branch."""
+
+    stream: bool = Field(default=True)
+    max_tool_calls: int = Field(default=3, ge=0, le=5)
+    max_steps: int = Field(default=6, ge=1, le=10)
+
+
+class AgentStepResponse(BaseSchema):
+    """Serialized audit trace for one discrete RAG, tool, subagent, or doc step."""
+
+    id: UUID
+    run_id: UUID
+    step_index: int
+    step_type: StepType
+    mcp_tool_id: UUID | None = None
+    tool_name: str | None = None
+    status: StepStatus
+    input_payload: dict[str, Any] = Field(default_factory=dict)
+    output_payload: dict[str, Any] | None = None
+    error_message: str | None = None
+    latency_ms: int | None = None
+    started_at: datetime
+    completed_at: datetime | None = None
+
+
+class AgentRunResponse(BaseSchema):
+    """Audit summary, latency, token usage, and exact Decimal cost for an AI run."""
+
+    id: UUID
+    conversation_id: UUID
+    owner_user_id: UUID
+    trigger_message_id: UUID
+    response_message_id: UUID | None = None
+    route: PipelineRoute
+    status: RunStatus
+    router_reason: str | None = None
+    plan_json: dict[str, Any] | None = None
+    model_name: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    estimated_cost_usd: Decimal = Field(default=Decimal("0.000000"))
+    latency_ms: int | None = None
+    error_message: str | None = None
+    started_at: datetime
+    completed_at: datetime | None = None
+    created_at: datetime
+
+
+class AgentRunListResponse(BaseSchema):
+    """Keyset-paginated list of agent runs for a conversation."""
+
+    conversation_id: UUID
+    runs: list[AgentRunResponse] = Field(default_factory=list)
+    next_cursor: str | None = None
+    has_more: bool = False
+    response_details: SchemaResponseDetails
+
+
+class AgentStepListResponse(BaseSchema):
+    """Ordered list of execution steps for a single agent run."""
+
+    run_id: UUID
+    steps: list[AgentStepResponse] = Field(default_factory=list)
+    response_details: SchemaResponseDetails
+
+
+class ChatTurnResponse(BaseSchema):
+    """Synchronous JSON response returned when `stream=false`."""
+
+    conversation_id: UUID
+    user_message_id: UUID
+    assistant_message_id: UUID
+    run: AgentRunResponse
+    answer: str
+    citations: list[MessageCitationItem] = Field(default_factory=list)
+    response_details: SchemaResponseDetails
+
+
+class CancelRunResponse(BaseSchema):
+    """Response after requesting explicit cancellation of an in-flight background agent run."""
+
+    run_id: UUID
+    status: RunStatus
+    cancelled: bool
+    response_details: SchemaResponseDetails
+
+
+__all__ = [
+    "SendChatMessageRequest",
+    "RegenerateMessageRequest",
+    "AgentStepResponse",
+    "AgentRunResponse",
+    "AgentRunListResponse",
+    "AgentStepListResponse",
+    "ChatTurnResponse",
+    "CancelRunResponse",
+]

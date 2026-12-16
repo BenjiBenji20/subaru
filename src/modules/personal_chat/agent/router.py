@@ -1,0 +1,213 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import StreamingResponse
+from loguru import logger
+
+from dependencies.current_user import require_user_profile_and_get_id
+from dependencies.rate_limit import rate_limit_by_user
+from exceptions.app_exception import InternalServerException
+from modules.personal_chat.agent.orchestrator import (
+    ChatOrchestratorService,
+    get_chat_orchestrator_service,
+)
+from modules.personal_chat.agent.schema import (
+    AgentRunListResponse,
+    AgentStepListResponse,
+    CancelRunResponse,
+    ChatTurnResponse,
+    RegenerateMessageRequest,
+    SendChatMessageRequest,
+)
+
+router = APIRouter(
+    prefix="/api/private/chat",
+    tags=["Personal Chat: Orchestration, SSE Streaming & Runs"],
+)
+
+_SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
+
+
+@router.post(
+    "/conversations/{conversation_id}/messages",
+    summary="Send a chat message and stream (SSE) or await (JSON) a detached AI turn",
+    status_code=status.HTTP_200_OK,
+    response_model=ChatTurnResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=30, window_sec=60))],
+)
+async def send_chat_message(
+    conversation_id: UUID,
+    payload: SendChatMessageRequest,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    orchestrator: ChatOrchestratorService = Depends(get_chat_orchestrator_service),
+):
+    logger.info(
+        "User {} sending chat message in conv={} (stream={}).",
+        user_id,
+        conversation_id,
+        payload.stream,
+    )
+    handle, run_id, _user_msg_id, _assistant_msg_id = (
+        await orchestrator.start_message_turn(
+            owner_user_id=user_id,
+            conversation_id=conversation_id,
+            payload=payload,
+        )
+    )
+
+    if payload.stream:
+        async def _event_gen():
+            async for buffered in handle.subscribe(after_seq=0):
+                yield buffered.to_sse()
+
+        return StreamingResponse(
+            _event_gen(),
+            media_type="text/event-stream",
+            headers={**_SSE_HEADERS, "X-Agent-Run-Id": str(run_id)},
+        )
+
+    result = await orchestrator.run_manager.await_completion(
+        run_id=run_id,
+        owner_user_id=user_id,
+    )
+    if result is None:
+        raise InternalServerException(
+            message="Chat orchestration failed before completing.",
+            error_code="CHAT_TURN_FAILED",
+        )
+    return result
+
+
+@router.post(
+    "/conversations/{conversation_id}/messages/{message_id}/regenerate",
+    summary="Regenerate an assistant reply as a new sibling branch via detached background run",
+    status_code=status.HTTP_200_OK,
+    response_model=ChatTurnResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=20, window_sec=60))],
+)
+async def regenerate_chat_message(
+    conversation_id: UUID,
+    message_id: UUID,
+    payload: RegenerateMessageRequest,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    orchestrator: ChatOrchestratorService = Depends(get_chat_orchestrator_service),
+):
+    handle, run_id, _user_msg_id, _assistant_msg_id = (
+        await orchestrator.start_regenerate_turn(
+            owner_user_id=user_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            payload=payload,
+        )
+    )
+
+    if payload.stream:
+        async def _event_gen():
+            async for buffered in handle.subscribe(after_seq=0):
+                yield buffered.to_sse()
+
+        return StreamingResponse(
+            _event_gen(),
+            media_type="text/event-stream",
+            headers={**_SSE_HEADERS, "X-Agent-Run-Id": str(run_id)},
+        )
+
+    result = await orchestrator.run_manager.await_completion(
+        run_id=run_id,
+        owner_user_id=user_id,
+    )
+    if result is None:
+        raise InternalServerException(
+            message="Chat regeneration failed before completing.",
+            error_code="CHAT_TURN_FAILED",
+        )
+    return result
+
+
+@router.get(
+    "/runs/{run_id}/stream",
+    summary="Re-attach to an active or recently finished detached agent run SSE stream",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit_by_user(max_requests=60, window_sec=60))],
+)
+async def reattach_run_stream(
+    run_id: UUID,
+    after_seq: int = Query(default=0, ge=0),
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    orchestrator: ChatOrchestratorService = Depends(get_chat_orchestrator_service),
+) -> StreamingResponse:
+    async def _gen():
+        async for frame in orchestrator.stream_run_sse(
+            owner_user_id=user_id,
+            run_id=run_id,
+            after_seq=after_seq,
+        ):
+            yield frame
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={**_SSE_HEADERS, "X-Agent-Run-Id": str(run_id)},
+    )
+
+
+@router.post(
+    "/runs/{run_id}/cancel",
+    summary="Explicitly cancel an in-flight background agent run",
+    status_code=status.HTTP_200_OK,
+    response_model=CancelRunResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=30, window_sec=60))],
+)
+async def cancel_agent_run(
+    run_id: UUID,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    orchestrator: ChatOrchestratorService = Depends(get_chat_orchestrator_service),
+) -> CancelRunResponse:
+    return await orchestrator.cancel_run(
+        owner_user_id=user_id,
+        run_id=run_id,
+    )
+
+
+@router.get(
+    "/conversations/{conversation_id}/runs",
+    summary="List keyset-paginated AI runs for a conversation (audit, tokens & Decimal cost)",
+    status_code=status.HTTP_200_OK,
+    response_model=AgentRunListResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=60, window_sec=60))],
+)
+async def list_conversation_runs(
+    conversation_id: UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    cursor: str | None = Query(default=None),
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    orchestrator: ChatOrchestratorService = Depends(get_chat_orchestrator_service),
+) -> AgentRunListResponse:
+    return await orchestrator.list_runs(
+        owner_user_id=user_id,
+        conversation_id=conversation_id,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@router.get(
+    "/runs/{run_id}/steps",
+    summary="List discrete execution steps for an AI agent run",
+    status_code=status.HTTP_200_OK,
+    response_model=AgentStepListResponse,
+    dependencies=[Depends(rate_limit_by_user(max_requests=60, window_sec=60))],
+)
+async def list_agent_run_steps(
+    run_id: UUID,
+    user_id: UUID = Depends(require_user_profile_and_get_id),
+    orchestrator: ChatOrchestratorService = Depends(get_chat_orchestrator_service),
+) -> AgentStepListResponse:
+    return await orchestrator.list_steps(
+        owner_user_id=user_id,
+        run_id=run_id,
+    )

@@ -99,6 +99,7 @@ def _make_repo_mock():
         create_conversation=AsyncMock(),
         update_conversation=AsyncMock(),
         delete_conversation=AsyncMock(),
+        list_active_branch_messages_page=AsyncMock(return_value=([], {}, False)),
         list_conversation_messages_with_citations=AsyncMock(return_value=[]),
         copy_on_fork=AsyncMock(),
     )
@@ -239,7 +240,16 @@ async def test_list_messages_returns_active_branch_siblings_and_hydrated_citatio
     repo.get_conversation_by_id.return_value = _make_conv(
         user_id, conv_id=conv_id, active_leaf=a2.id, turn_count=2
     )
-    repo.list_conversation_messages_with_citations.return_value = [u1, a1_v1, a1_v2, u2, a2]
+    repo.list_active_branch_messages_page.return_value = (
+        [u1, a1_v2, u2, a2],
+        {
+            None: [u1.id],
+            u1.id: [a1_v1.id, a1_v2.id],
+            a1_v2.id: [u2.id],
+            u2.id: [a2.id],
+        },
+        True,
+    )
     mock_s3 = SimpleNamespace(
         generate_download_url=AsyncMock(return_value="https://s3.example/chart1.png?sig=1")
     )
@@ -248,6 +258,8 @@ async def test_list_messages_returns_active_branch_siblings_and_hydrated_citatio
     res = await service.list_messages(owner_user_id=user_id, conversation_id=conv_id)
 
     assert [m.id for m in res.messages] == [u1.id, a1_v2.id, u2.id, a2.id]
+    assert res.has_more is True
+    assert res.next_cursor is not None
     # a1_v2 is branch 2 of 2 sharing parent u1
     a1_item = res.messages[1]
     assert a1_item.branch_index == 2

@@ -1,9 +1,9 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Sequence
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import delete, nulls_last, select
+from sqlalchemy import delete, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -71,9 +71,11 @@ class ChatRepository:
         owner_user_id: UUID,
         folder_id: UUID | None = None,
         status: ConversationStatus | None = None,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> list[Conversation]:
+        limit: int = 20,
+        cursor_ts: datetime | None = None,
+        cursor_id: UUID | None = None,
+    ) -> tuple[list[Conversation], bool]:
+        """Keyset-paginated conversation list backed by `ix_chat_conv_owner_activity_id_desc`."""
         stmt = select(Conversation).where(
             Conversation.owner_user_id == owner_user_id
         )
@@ -85,16 +87,19 @@ class ChatRepository:
             # Exclude archived conversations by default unless explicitly requested
             stmt = stmt.where(Conversation.status != ConversationStatus.ARCHIVED)
 
-        stmt = (
-            stmt.order_by(
-                nulls_last(Conversation.last_message_at.desc()),
-                Conversation.created_at.desc(),
+        if cursor_ts is not None and cursor_id is not None:
+            stmt = stmt.where(
+                tuple_(Conversation.last_message_at, Conversation.id)
+                < tuple_(cursor_ts, cursor_id)
             )
-            .limit(limit)
-            .offset(offset)
-        )
-        result = await self.db.execute(stmt)
-        return list(result.scalars().all())
+
+        stmt = stmt.order_by(
+            Conversation.last_message_at.desc(),
+            Conversation.id.desc(),
+        ).limit(limit + 1)
+        rows = list((await self.db.execute(stmt)).scalars().all())
+        has_more = len(rows) > limit
+        return rows[:limit], has_more
 
     async def create_conversation(
         self,
@@ -105,12 +110,14 @@ class ChatRepository:
         custom_instructions: str | None = None,
         model_override: str | None = None,
     ) -> Conversation:
+        now = datetime.now(timezone.utc)
         conversation = Conversation(
             owner_user_id=owner_user_id,
             folder_id=folder_id,
             title=title,
             custom_instructions=custom_instructions,
             model_override=model_override,
+            last_message_at=now,
         )
         self.db.add(conversation)
         await self.db.flush()
@@ -135,6 +142,133 @@ class ChatRepository:
     # ------------------------------------------------------------------
     # Message Tree, Citations & Copy-on-Fork
     # ------------------------------------------------------------------
+
+    async def list_active_branch_messages_page(
+        self,
+        *,
+        owner_user_id: UUID,
+        conversation_id: UUID,
+        active_leaf_message_id: UUID | None,
+        limit: int = 30,
+        before_cursor_ts: datetime | None = None,
+        before_cursor_id: UUID | None = None,
+    ) -> tuple[list[Message], dict[UUID | None, list[UUID]], bool]:
+        """Fetch one keyset-paginated window of the active branch (oldest -> newest) + sibling map.
+
+        Uses:
+        - Bounded `WITH RECURSIVE` ancestor walk stopping at `limit + 1` rows when an active leaf
+          exists (never scans the entire thread).
+        - Composite B-tree `ix_chat_msg_conv_created_id_desc (conversation_id, created_at DESC, id DESC)`
+          for chronological keyset seek when no leaf is set or filtering strictly before cursor.
+        - Targeted sibling lookup via `ix_chat_msg_conv_parent (conversation_id, parent_message_id)`
+          strictly for the `parent_message_id`s present on this page.
+        """
+        page_ids: list[UUID] = []
+        has_more = False
+
+        if active_leaf_message_id is not None:
+            # Determine starting node for the upward ancestor walk
+            start_id = active_leaf_message_id
+            skip_start = False
+            if before_cursor_id is not None:
+                start_id = before_cursor_id
+                skip_start = True
+
+            base_q = select(
+                Message.id,
+                Message.parent_message_id,
+                literal(0).label("depth"),
+            ).where(
+                Message.id == start_id,
+                Message.conversation_id == conversation_id,
+                Message.owner_user_id == owner_user_id,
+            )
+            cte = base_q.cte(name="active_branch_walk", recursive=True)
+            max_depth = limit + (2 if skip_start else 1)
+            recursive_q = select(
+                Message.id,
+                Message.parent_message_id,
+                (cte.c.depth + 1).label("depth"),
+            ).where(
+                Message.id == cte.c.parent_message_id,
+                Message.conversation_id == conversation_id,
+                Message.owner_user_id == owner_user_id,
+                cte.c.depth < max_depth,
+            )
+            cte = cte.union_all(recursive_q)
+            walk_stmt = select(cte.c.id, cte.c.depth).order_by(cte.c.depth.asc())
+            walk_rows = list((await self.db.execute(walk_stmt)).all())
+            if skip_start and walk_rows:
+                walk_rows = walk_rows[1:]
+            has_more = len(walk_rows) > limit
+            # Reverse depth order so returned messages flow chronologically (oldest -> newest)
+            page_ids = [row[0] for row in reversed(walk_rows[:limit])]
+        else:
+            keyset_stmt = select(Message.id).where(
+                Message.owner_user_id == owner_user_id,
+                Message.conversation_id == conversation_id,
+            )
+            if before_cursor_ts is not None and before_cursor_id is not None:
+                keyset_stmt = keyset_stmt.where(
+                    tuple_(Message.created_at, Message.id)
+                    < tuple_(before_cursor_ts, before_cursor_id)
+                )
+            keyset_stmt = keyset_stmt.order_by(
+                Message.created_at.desc(),
+                Message.id.desc(),
+            ).limit(limit + 1)
+            raw_ids = list((await self.db.execute(keyset_stmt)).scalars().all())
+            has_more = len(raw_ids) > limit
+            page_ids = list(reversed(raw_ids[:limit]))
+
+        if not page_ids:
+            return [], {}, False
+
+        msg_stmt = (
+            select(Message)
+            .options(
+                selectinload(Message.citations).selectinload(MessageCitation.document),
+                selectinload(Message.citations).selectinload(MessageCitation.chunk_asset),
+                selectinload(Message.citations).selectinload(MessageCitation.tabular_table),
+            )
+            .where(Message.id.in_(page_ids))
+        )
+        msgs_by_id = {
+            m.id: m for m in (await self.db.execute(msg_stmt)).scalars().all()
+        }
+        ordered_msgs = [msgs_by_id[mid] for mid in page_ids if mid in msgs_by_id]
+
+        # Targeted sibling lookup ONLY for parent_message_ids on this page
+        parent_ids = {m.parent_message_id for m in ordered_msgs}
+        non_null_parents = [pid for pid in parent_ids if pid is not None]
+        include_root = None in parent_ids
+
+        sibling_map: dict[UUID | None, list[UUID]] = {}
+        if non_null_parents:
+            sib_stmt = (
+                select(Message.parent_message_id, Message.id)
+                .where(
+                    Message.conversation_id == conversation_id,
+                    Message.parent_message_id.in_(non_null_parents),
+                )
+                .order_by(Message.created_at.asc(), Message.id.asc())
+            )
+            for p_id, m_id in (await self.db.execute(sib_stmt)).all():
+                sibling_map.setdefault(p_id, []).append(m_id)
+        if include_root:
+            root_stmt = (
+                select(Message.id)
+                .where(
+                    Message.conversation_id == conversation_id,
+                    Message.parent_message_id.is_(None),
+                )
+                .order_by(Message.created_at.asc(), Message.id.asc())
+            )
+            sibling_map[None] = list(
+                (await self.db.execute(root_stmt)).scalars().all()
+            )
+
+        return ordered_msgs, sibling_map, has_more
 
     async def list_conversation_messages_with_citations(
         self,

@@ -125,9 +125,17 @@ class ConversationDetailResponse(BaseSchema):
 
 
 class ConversationListResponse(BaseSchema):
-    """Paginated list of personal chat conversations."""
+    """Keyset-paginated list of personal chat conversations."""
 
     conversations: list[ConversationResponse] = Field(default_factory=list)
+    next_cursor: str | None = Field(
+        default=None,
+        description="Opaque keyset cursor for fetching the next older page of conversations.",
+    )
+    has_more: bool = Field(
+        default=False,
+        description="True when additional older conversations exist beyond this page.",
+    )
     response_details: SchemaResponseDetails
 
 
@@ -192,11 +200,19 @@ class BranchMessageItem(BaseSchema):
 
 
 class ConversationMessagesResponse(BaseSchema):
-    """Active-branch linear transcript (`root -> active_leaf_message_id`) with branch metadata."""
+    """Keyset-paginated active-branch transcript (`root -> active_leaf_message_id`) with branch metadata."""
 
     conversation_id: UUID
     active_leaf_message_id: UUID | None = None
     messages: list[BranchMessageItem] = Field(default_factory=list)
+    next_cursor: str | None = Field(
+        default=None,
+        description="Opaque keyset cursor (`before_cursor`) to load older messages in this branch.",
+    )
+    has_more: bool = Field(
+        default=False,
+        description="True when older messages exist before the oldest message on this page.",
+    )
     response_details: SchemaResponseDetails
 
 

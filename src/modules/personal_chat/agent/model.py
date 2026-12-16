@@ -121,6 +121,12 @@ class AgentRun(Base, TimestampMixin):
         CheckConstraint("estimated_cost_usd >= 0", name="estimated_cost_usd_non_negative"),
         CheckConstraint("latency_ms IS NULL OR latency_ms >= 0", name="latency_ms_non_negative"),
         Index("ix_agent_runs_conv_status", "conversation_id", "status"),
+        Index(
+            "ix_agent_runs_conv_created_id_desc",
+            "conversation_id",
+            desc("created_at"),
+            desc("id"),
+        ),
         Index("ix_agent_runs_owner_created", "owner_user_id", desc("created_at")),
         Index("ix_agent_runs_trigger_msg", "trigger_message_id"),
         Index("ix_agent_runs_resp_msg", "response_message_id"),

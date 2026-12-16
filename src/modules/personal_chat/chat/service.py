@@ -42,6 +42,7 @@ from modules.personal_chat.chat.schema import (
 )
 from modules.rag.ingestion_pipeline.model import Document
 from utils.maintain_cache_key import MaintainCacheKeyUtils
+from utils.pagination import decode_keyset_cursor, encode_keyset_cursor
 from utils.schema_response import SchemaResponseDetails
 
 
@@ -207,19 +208,31 @@ class ChatService:
         owner_user_id: UUID,
         folder_id: UUID | None = None,
         status: ConversationStatus | None = None,
-        limit: int = 50,
-        offset: int = 0,
+        limit: int = 20,
+        cursor: str | None = None,
     ) -> ConversationListResponse:
-        rows = await self.repo.list_conversations(
+        cursor_ts, cursor_id = (
+            decode_keyset_cursor(cursor) if cursor else (None, None)
+        )
+        rows, has_more = await self.repo.list_conversations(
             owner_user_id=owner_user_id,
             folder_id=folder_id,
             status=status,
             limit=limit,
-            offset=offset,
+            cursor_ts=cursor_ts,
+            cursor_id=cursor_id,
         )
         items = [_conversation_to_response(row) for row in rows]
+        next_cursor: str | None = None
+        if has_more and rows:
+            last = rows[-1]
+            anchor_ts = last.last_message_at or last.created_at
+            next_cursor = encode_keyset_cursor(anchor_ts, last.id)
+
         return ConversationListResponse(
             conversations=items,
+            next_cursor=next_cursor,
+            has_more=has_more,
             response_details=SchemaResponseDetails(
                 status=True,
                 description="Conversations retrieved successfully.",
@@ -477,6 +490,8 @@ class ChatService:
         *,
         owner_user_id: UUID,
         conversation_id: UUID,
+        limit: int = 30,
+        before_cursor: str | None = None,
         hydrate_images: bool = True,
     ) -> ConversationMessagesResponse:
         conv = await self.repo.get_conversation_by_id(
@@ -489,22 +504,73 @@ class ChatService:
                 error_code="CONVERSATION_NOT_FOUND",
             )
 
-        all_messages = await self.repo.list_conversation_messages_with_citations(
-            owner_user_id=owner_user_id,
-            conversation_id=conversation_id,
+        cursor_ts, cursor_id = (
+            decode_keyset_cursor(before_cursor) if before_cursor else (None, None)
         )
-        branch_items = await self._build_branch_message_items(
-            all_messages,
-            conv.active_leaf_message_id,
-            hydrate_images=hydrate_images,
+        page_msgs, sibling_map, has_more = (
+            await self.repo.list_active_branch_messages_page(
+                owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
+                active_leaf_message_id=conv.active_leaf_message_id,
+                limit=limit,
+                before_cursor_ts=cursor_ts,
+                before_cursor_id=cursor_id,
+            )
         )
+
+        hydrated_citations_per_msg = await asyncio.gather(
+            *(
+                self._hydrate_citations(
+                    list(msg.citations or []),
+                    hydrate_images=hydrate_images,
+                )
+                for msg in page_msgs
+            )
+        )
+
+        branch_items: list[BranchMessageItem] = []
+        for msg, cits in zip(page_msgs, hydrated_citations_per_msg):
+            siblings = sibling_map.get(msg.parent_message_id, [msg.id])
+            try:
+                branch_index = siblings.index(msg.id) + 1
+            except ValueError:
+                branch_index = 1
+            branch_items.append(
+                BranchMessageItem(
+                    id=msg.id,
+                    conversation_id=msg.conversation_id,
+                    parent_message_id=msg.parent_message_id,
+                    turn_index=msg.turn_index,
+                    role=msg.role,
+                    content=msg.content,
+                    status=msg.status,
+                    model_name=msg.model_name,
+                    token_count=msg.token_count,
+                    metadata_json=dict(msg.metadata_json or {}),
+                    citations=cits,
+                    branch_index=branch_index,
+                    branch_count=max(1, len(siblings)),
+                    sibling_ids=siblings,
+                    created_at=msg.created_at,
+                )
+            )
+
         resolved_leaf = (
-            branch_items[-1].id if branch_items else conv.active_leaf_message_id
+            conv.active_leaf_message_id
+            if conv.active_leaf_message_id is not None
+            else (branch_items[-1].id if branch_items else None)
         )
+        next_cursor: str | None = None
+        if has_more and page_msgs:
+            oldest = page_msgs[0]
+            next_cursor = encode_keyset_cursor(oldest.created_at, oldest.id)
+
         return ConversationMessagesResponse(
             conversation_id=conv.id,
             active_leaf_message_id=resolved_leaf,
             messages=branch_items,
+            next_cursor=next_cursor,
+            has_more=has_more,
             response_details=SchemaResponseDetails(
                 status=True,
                 description="Active branch messages retrieved successfully.",

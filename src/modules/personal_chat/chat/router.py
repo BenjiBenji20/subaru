@@ -52,7 +52,7 @@ async def create_conversation(
 
 @router.get(
     "",
-    summary="List personal chat conversations ordered by recent activity",
+    summary="List personal chat conversations using keyset cursor pagination",
     status_code=status.HTTP_200_OK,
     response_model=ConversationListResponse,
     dependencies=[Depends(rate_limit_by_user(max_requests=60, window_sec=60))],
@@ -60,8 +60,8 @@ async def create_conversation(
 async def list_conversations(
     folder_id: UUID | None = Query(default=None),
     conv_status: ConversationStatus | None = Query(default=None, alias="status"),
-    limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    cursor: str | None = Query(default=None),
     user_id: UUID = Depends(require_user_profile_and_get_id),
     service: ChatService = Depends(),
 ) -> ConversationListResponse:
@@ -70,7 +70,7 @@ async def list_conversations(
         folder_id=folder_id,
         status=conv_status,
         limit=limit,
-        offset=offset,
+        cursor=cursor,
     )
 
 
@@ -138,13 +138,15 @@ async def delete_conversation(
 
 @router.get(
     "/{conversation_id}/messages",
-    summary="Get active-branch messages with sibling branch info and hydrated citations",
+    summary="Get keyset-paginated active-branch messages with sibling branch info and citations",
     status_code=status.HTTP_200_OK,
     response_model=ConversationMessagesResponse,
     dependencies=[Depends(rate_limit_by_user(max_requests=60, window_sec=60))],
 )
 async def list_conversation_messages(
     conversation_id: UUID,
+    limit: int = Query(default=30, ge=1, le=100),
+    before_cursor: str | None = Query(default=None),
     hydrate_images: bool = Query(default=True),
     user_id: UUID = Depends(require_user_profile_and_get_id),
     service: ChatService = Depends(),
@@ -152,6 +154,8 @@ async def list_conversation_messages(
     return await service.list_messages(
         owner_user_id=user_id,
         conversation_id=conversation_id,
+        limit=limit,
+        before_cursor=before_cursor,
         hydrate_images=hydrate_images,
     )
 
