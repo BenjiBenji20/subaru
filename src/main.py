@@ -59,6 +59,8 @@ from modules.system.session import session_model  # noqa: F401
 
 # import routers & MCP server
 from modules.mcp_server.server import mcp_http_app
+from modules.personal_chat.chat.router import router as personal_chat_router
+from modules.personal_chat.folders.router import router as personal_chat_folders_router
 from modules.rag.ingestion_pipeline.router import router as ingestion_router
 from modules.system.audit_trail.audit_trail_router import router as audit_trail_router
 from modules.system.authentication.auth_router import router as auth_router
@@ -218,6 +220,8 @@ app.include_router(session_router)
 app.include_router(rbac_router)
 app.include_router(audit_trail_router)
 app.include_router(ingestion_router)
+app.include_router(personal_chat_folders_router)
+app.include_router(personal_chat_router)
 app.mount("/mcp", mcp_http_app)
 
 
