@@ -59,7 +59,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
 asyncio_default_fixture_loop_scope = "function"
@@ -67,6 +67,7 @@ asyncio_default_test_loop_scope = "function"
 
 [tool.hatch.build.targets.wheel]
 packages = [
+    "evals",
     "src/base",
     "src/clients",
     "src/core",
