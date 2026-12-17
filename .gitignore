@@ -1,3 +1,4 @@
+evals/results/rag_pipeline/
 notebook_tests/
 .AGENTS.DEVELOPMENT.PLAN/
 *.duckdb
