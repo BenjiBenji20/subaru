@@ -537,11 +537,16 @@ def capture_environment_metadata(
         embedding_model = os.getenv("EMBEDDING_MODEL_NAME")
         sparse_model = os.getenv("SPARSE_MODEL_NAME")
 
-    resolved_judge_model = judge_model if judge_model is not None else os.getenv("EVAL_JUDGE_MODEL")
+    from evals.framework.llm_judge import detect_same_model_family, load_dotenv_file
+
+    dotenv_vals = load_dotenv_file()
+    resolved_judge_model = (
+        judge_model
+        if judge_model is not None
+        else (os.getenv("EVAL_JUDGE_MODEL") or dotenv_vals.get("EVAL_JUDGE_MODEL"))
+    )
     resolved_same_family = judge_same_family_as_sut
     if resolved_same_family is None:
-        from evals.framework.llm_judge import detect_same_model_family
-
         resolved_same_family = detect_same_model_family(chat_model, resolved_judge_model)
 
     return EnvironmentMetadata(

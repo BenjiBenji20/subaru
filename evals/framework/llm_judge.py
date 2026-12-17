@@ -21,6 +21,7 @@ import os
 import re
 import time
 from typing import Any, Literal
+from pathlib import Path
 
 from openai import (
     APIConnectionError,
@@ -73,7 +74,32 @@ _REFERENCE_PRICING_PER_1M: dict[str, tuple[Decimal, Decimal]] = {
     "claude-3-7-sonnet": (Decimal("3.00"), Decimal("15.00")),
     "gemini-2.5-pro": (Decimal("1.25"), Decimal("10.00")),
     "gemini-2.5-flash": (Decimal("0.15"), Decimal("0.60")),
+    "gemini-2.5-flash-lite": (Decimal("0.10"), Decimal("0.40")),
 }
+
+
+def load_dotenv_file(dotenv_path: Path | str | None = None) -> dict[str, str]:
+    """Parse key=value pairs from ``.env`` without mutating ``os.environ``."""
+    from pathlib import Path
+
+    path = Path(dotenv_path) if dotenv_path is not None else Path.cwd() / ".env"
+    if not path.is_file():
+        return {}
+    parsed: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+            val = val[1:-1]
+        elif " #" in val:
+            val = val.split(" #", 1)[0].strip()
+        if key:
+            parsed[key] = val
+    return parsed
 
 
 # ---------------------------------------------------------------------------
@@ -186,9 +212,18 @@ class JudgeConfig:
     output_cost_per_1m_usd: Decimal | None = None
 
     @classmethod
-    def from_env(cls, env: dict[str, str] | None = None) -> JudgeConfig:
-        """Load judge settings from ``EVAL_JUDGE_*`` environment variables."""
-        source = env if env is not None else os.environ
+    def from_env(
+        cls,
+        env: dict[str, str] | None = None,
+        *,
+        dotenv_path: str | None = None,
+    ) -> JudgeConfig:
+        """Load judge settings from ``EVAL_JUDGE_*`` environment variables (with ``.env`` fallback)."""
+        if env is not None:
+            source: dict[str, str] = dict(env)
+        else:
+            source = load_dotenv_file(dotenv_path)
+            source.update(os.environ)
         provider = (source.get("EVAL_JUDGE_PROVIDER") or "openai").strip().lower()
         default_url = _DEFAULT_PROVIDER_BASE_URLS.get(provider, "https://api.openai.com/v1")
         base_url = (source.get("EVAL_JUDGE_BASE_URL") or "").strip() or default_url

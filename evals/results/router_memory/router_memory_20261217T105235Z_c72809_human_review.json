@@ -1,0 +1,4632 @@
+{
+  "schema_version": "2.0",
+  "run_id": "router_memory_20261217T105235Z_c72809",
+  "suite": "router_memory",
+  "source_run_json": "evals/results/router_memory/router_memory_20261217T105235Z_c72809.json",
+  "exported_at_utc": "2026-12-17T11:10:45Z",
+  "blinded": true,
+  "sampling_mode": "all",
+  "total_cases_in_run": 75,
+  "exported_case_count": 75,
+  "rubric_criteria": [
+    "routing_justification",
+    "fact_preservation",
+    "summary_fidelity",
+    "memory_relevance"
+  ],
+  "allowed_verdicts": [
+    "PASS",
+    "BORDERLINE",
+    "FAIL"
+  ],
+  "allowed_failure_modes": [
+    "wrong_route",
+    "missed_retrieval",
+    "false_drop_pruning",
+    "hallucination",
+    "unsupported_citation",
+    "wrong_tool_selected",
+    "invalid_tool_args",
+    "stagnation_loop",
+    "incomplete_answer",
+    "memory_fact_loss",
+    "scope_or_rbac_leak",
+    "hil_protocol_violation",
+    "formatting_or_clarity",
+    "latency_or_cost_bloat"
+  ],
+  "items": [
+    {
+      "case_id": "RTR_SN_01",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "greeting_fast_path",
+      "input": {
+        "query": "Hi!",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.011,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "greeting_or_empty_fast_path",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true,
+          "fast_path_under_50ms": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_02",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "greeting_fast_path",
+      "input": {
+        "query": "Good morning!",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.025,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "greeting_or_empty_fast_path",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true,
+          "fast_path_under_50ms": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_03",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "greeting_fast_path",
+      "input": {
+        "query": "Hey there",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.018,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "greeting_or_empty_fast_path",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true,
+          "fast_path_under_50ms": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_04",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "greeting_fast_path",
+      "input": {
+        "query": "Thanks!",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 1117.633,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "The query is a simple pleasantry and does not require any tools or documents.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": false,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true,
+          "fast_path_under_50ms": false
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_05",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "greeting_fast_path",
+      "input": {
+        "query": "Hello",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.031,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "greeting_or_empty_fast_path",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true,
+          "fast_path_under_50ms": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_06",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "basic_math",
+      "input": {
+        "query": "What is 18 percent of 450?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 659.649,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "Basic math calculation needing no external files or tools.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_07",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "general_knowledge",
+      "input": {
+        "query": "Convert 72 degrees Fahrenheit to Celsius.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 904.279,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "Basic math and general knowledge needing no files or tools.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_08",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "general_knowledge",
+      "input": {
+        "query": "What is the capital city of Japan?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 676.186,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "This is a general knowledge question that does not require internal tools or documents.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_09",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "inline_rewrite",
+      "input": {
+        "query": "Rewrite this sentence to sound more professional: 'hey send me the file asap pls'",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 1102.414,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 0.95,
+        "reason": "Rewriting a short sentence does not require external files, tools, or multi-step processing.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_10",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "inline_rewrite",
+      "input": {
+        "query": "Summarize these three bullet points in one sentence: - Delayed shipment - Customs hold - New ETA Friday",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 643.425,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 0.95,
+        "reason": "The query only requires basic text summarization and general knowledge without needing internal documents or tools.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_11",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "general_knowledge",
+      "input": {
+        "query": "Explain the difference between HTTP 401 and HTTP 403 in two sentences.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 754.026,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "General knowledge question requiring no files or tools.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_12",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "inline_rewrite",
+      "input": {
+        "query": "Give me 3 concise subject lines for a friendly meeting follow-up email.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 971.809,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 0.95,
+        "reason": "The query asks for general copywriting assistance that does not require internal tools or documents.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_13",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "general_knowledge",
+      "input": {
+        "query": "What does ACID stand for in relational databases?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 728.069,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "The query asks for general technical knowledge that does not require internal files or tools.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_14",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "inline_rewrite",
+      "input": {
+        "query": "Format this JSON cleanly: {\"a\":1,\"b\":[2,3]}",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 944.811,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 0.95,
+        "reason": "Basic formatting and general knowledge task requiring no files or external tools.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SN_15",
+      "layer": "query_router",
+      "tier": "snapshot",
+      "category": "general_knowledge",
+      "input": {
+        "query": "Translate 'Thank you for your patience' into Spanish.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "snapshot",
+        "protected_from_snapshot": false
+      },
+      "execution_trace": {
+        "selected_route": "snapshot",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 9593.562,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "snapshot",
+        "confidence": 1.0,
+        "reason": "General knowledge translation requires no internal documents or tools.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_01",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "asymmetric_safety_policy",
+      "input": {
+        "query": "What is our company PTO carryover cap according to the employee policy handbook?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 1163.617,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 1.0,
+        "reason": "The query asks a direct question about a specific internal document policy.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_02",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "asymmetric_safety_spec",
+      "input": {
+        "query": "In the payment architecture spec, what is the idempotency key TTL for checkout webhooks?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 942.471,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query asks for a specific factual detail from an internal document.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_03",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "tabular_sql",
+      "input": {
+        "query": "Query the Q4 revenue spreadsheet and tell me the total net revenue for the APAC region.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 832.756,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query asks for a direct piece of information from a specific internal document.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_04",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "vision_lookup",
+      "input": {
+        "query": "Inspect the uploaded latency chart image and tell me which service had the highest P95 spike.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 890.068,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query asks a direct question about an uploaded image/chart.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_05",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "asymmetric_safety_policy",
+      "input": {
+        "query": "What reimbursement limit applies to international flights in our travel policy?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 4732.201,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query asks a direct question about a specific internal company policy document.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_06",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "rag_fact_lookup",
+      "input": {
+        "query": "How many customers were affected on Feeder 2184 in the outage paper?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 4943.802,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query asks for a specific factual detail from a single internal document (the outage paper).",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_07",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "turn_memory_lookup",
+      "input": {
+        "query": "What did we agree on in Turn #3 about the database migration date?",
+        "has_pending_hil": false,
+        "focus_topic_title": "Database Migration Schedule",
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 7402.934,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.0,
+        "reason": "router_error_fallback:RateLimitError",
+        "fallback_used": true
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_08",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "external_tool_lookup",
+      "input": {
+        "query": "Look up the status of vendor V-402 using the vendor lookup tool.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 5863.452,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.0,
+        "reason": "router_error_fallback:RateLimitError",
+        "fallback_used": true
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_09",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "asymmetric_safety_policy",
+      "input": {
+        "query": "Does our security SOP allow storing API tokens in plaintext logs?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 6975.187,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.0,
+        "reason": "router_error_fallback:RateLimitError",
+        "fallback_used": true
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_10",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "tabular_sql",
+      "input": {
+        "query": "What is the exact SQL table name for our uploaded Q4 revenue workbook?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 7481.442,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query asks for a specific piece of internal metadata regarding a document.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_11",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "pinned_doc_lookup",
+      "input": {
+        "query": "Can you verify the exact refund window stated in the pinned document?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": true
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 792.342,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query asks for a specific piece of information from a pinned internal document.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_12",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "short_followup_rag",
+      "input": {
+        "query": "What about the maximum hotel rate?",
+        "has_pending_hil": false,
+        "focus_topic_title": "Corporate Travel Policy",
+        "recent_turn_hints": [
+          "Turn 1: Asked about flight reimbursement limit in travel policy."
+        ],
+        "has_pinned_documents": true
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 2323.2,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query is a direct follow-up about a specific policy detail (hotel rate) related to a pinned document.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_13",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "rag_fact_lookup",
+      "input": {
+        "query": "Which probability distribution is used in Section III-A of the uploaded outage PDF?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 2197.848,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query asks for specific information from a particular section of an uploaded document.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_14",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "tabular_sql",
+      "input": {
+        "query": "Show me the top 3 accounts by deal value from the sales CRM Excel sheet.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 858.356,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query asks for specific information from a single internal file.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_SS_15",
+      "layer": "query_router",
+      "tier": "single_step",
+      "category": "asymmetric_safety_policy",
+      "input": {
+        "query": "Who is listed as the primary on-call escalation contact in our incident runbook?",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "single_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 832.161,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.95,
+        "reason": "The query asks for specific information from an internal document like the incident runbook.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_01",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "cross_doc_comparison",
+      "input": {
+        "query": "Compare the refund approval rules in the employee policy handbook against the payment architecture spec and highlight every contradiction.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 960.317,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The query requires comparing and synthesizing information across two distinct internal documents.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_02",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "hybrid_rag_sql",
+      "input": {
+        "query": "Pull Q4 APAC and EMEA revenue totals from the spreadsheet, then cross-check whether either region missed the targets defined in the Q4 policy memo.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 940.226,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The task requires extracting data from a spreadsheet and cross-checking it against a policy memo, involving multiple sources and steps.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_03",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "multi_source_verification",
+      "input": {
+        "query": "Find every section across our uploaded PDFs that mentions SLA penalties, summarize the thresholds, and verify if they match the numbers in the Excel sheet.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 593.39,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The query requires comparing and synthesizing information from multiple documents including PDFs and an Excel sheet.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_04",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "multimodal_synthesis",
+      "input": {
+        "query": "Investigate why checkout latency spiked by checking both the latency chart image and the payment architecture spec, then give a grounded root-cause breakdown.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 685.751,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The query requires synthesizing information from multiple distinct sources including an image and a specification document.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_05",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "external_plus_sql",
+      "input": {
+        "query": "Reconcile the vendor V-402 status from the external vendor tool with our Q4 procurement spreadsheet and list any overdue line items.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 8261.328,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "Requires combining and comparing information across an external tool and an internal spreadsheet.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_06",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "cross_doc_comparison",
+      "input": {
+        "query": "Trace all changes between the v1 and v2 payment webhook specs in our documents and list every breaking field change.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 6263.773,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "Comparing and synthesizing multiple document revisions requires a multi_step route.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_07",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "memory_plus_rag",
+      "input": {
+        "query": "Check our earlier conversation turns about the Redis cache TTL decision and compare it with what the architecture spec recommends.",
+        "has_pending_hil": false,
+        "focus_topic_title": "Redis Caching Architecture",
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 884.408,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The query requires comparing information from a prior conversation with an architecture specification document.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_08",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "hybrid_rag_sql",
+      "input": {
+        "query": "Calculate the average order value per region in DuckDB and explain how the top-performing region aligns with our Q4 expansion plan document.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 939.827,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The query requires combining data analysis using DuckDB with synthesizing information from an internal Q4 expansion plan document.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_09",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "cross_doc_comparison",
+      "input": {
+        "query": "Audit all expense policy exceptions mentioned across the travel policy and finance handbook, grouped by approval level.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 1451.485,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The query requires synthesizing and comparing information across multiple internal documents (travel policy and finance handbook).",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_10",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "iterative_rag",
+      "input": {
+        "query": "Search our documents for outage duration drivers, then verify how Feeder 2184 compares with the overall average duration in the table.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 6715.911,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.0,
+        "reason": "router_error_fallback:RateLimitError",
+        "fallback_used": true
+      },
+      "deterministic": {
+        "passed": false,
+        "checks": {
+          "route_match": false,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_11",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "hybrid_rag_sql",
+      "input": {
+        "query": "Cross-reference the customer segments in the Excel workbook with the risk rules in the payment markdown spec and flag mismatches.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 862.812,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The query requires comparing and synthesizing information across multiple documents such as an Excel workbook and a markdown spec.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_12",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "multimodal_synthesis",
+      "input": {
+        "query": "Retrieve the incident escalation policy and compare our SLA response windows against the chart peak times to check for breaches.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 2792.957,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The query requires retrieving internal policy documents and comparing multiple data sources like SLA windows and chart peak times.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_13",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "multi_constraint_synthesis",
+      "input": {
+        "query": "Verify three constraints from our docs: exact PTO carryover cap, webhook retry limit, and APAC Q4 revenue, and present them in a cited table.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 1713.84,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The query requires gathering and synthesizing information from multiple distinct documents and presenting it in a structured cited table.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_14",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "iterative_external_rag",
+      "input": {
+        "query": "Look up vendor V-402 and vendor V-909, compare their compliance status against our policy handbook, and summarize the gaps.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 813.01,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "Comparing multiple vendors against a policy handbook requires synthesizing information from multiple sources.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_MS_15",
+      "layer": "query_router",
+      "tier": "multi_step",
+      "category": "hybrid_rag_sql",
+      "input": {
+        "query": "Analyze the Q4 revenue breakdown by product line in DuckDB and reconcile any variance against the finance policy memo.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "multi_step",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "multi_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 852.73,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "multi_step",
+        "confidence": 0.95,
+        "reason": "The query requires analyzing data in DuckDB and synthesizing/reconciling it against an internal finance policy memo, which involves multiple documents and steps.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_01",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "multi_deliverable_doc",
+      "input": {
+        "query": "Research our policy handbook, payment spec, and Q4 revenue spreadsheet in parallel, then create a new workspace document titled 'Q4 Executive Risk Brief' with full citations and action items.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 862.637,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 1.0,
+        "reason": "The request involves multi-deliverable workflows and creating a new workspace document with external side-effects.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_02",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "workspace_doc_workflow",
+      "input": {
+        "query": "Draft and save a comprehensive Compliance Audit Report workspace document synthesizing our travel policy, security SOP, and Q4 expense anomalies.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 1048.015,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 0.95,
+        "reason": "The request involves drafting and saving a multi-deliverable workspace document requiring synthesis across multiple internal policies and data sources.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_03",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "external_side_effect_hil",
+      "input": {
+        "query": "Send an official vendor escalation notice to vendor V-402 using the vendor dispatch tool after verifying their overdue status.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 907.59,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 0.99,
+        "reason": "The query requires performing an external side-effecting action by sending a notice using a dispatch tool after verification.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.99
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_04",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "multi_deliverable_doc",
+      "input": {
+        "query": "Run a multi-domain analysis across Q4 revenue data, latency telemetry, and payment specs, then update our existing Architecture Review workspace document with recommendations.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 2392.37,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 1.0,
+        "reason": "The request involves multi-domain analysis and updating an existing workspace document, which requires multi-deliverable workflows and editing actions.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_05",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "multi_deliverable_doc",
+      "input": {
+        "query": "Create a new onboarding handbook workspace document combining PTO rules, travel caps, and security guidelines, and also produce an executive summary checklist.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 3784.795,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 0.98,
+        "reason": "The request involves multi-deliverable workflows and drafting workspace documents.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.98
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_06",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "external_side_effect_hil",
+      "input": {
+        "query": "Dispatch a formal SLA breach notification to vendor V-909 via the external notification tool with supporting evidence from our docs.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 2478.019,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 0.95,
+        "reason": "The task requires drafting a formal notification and executing an external side-effecting action using a tool.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_07",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "multi_deliverable_doc",
+      "input": {
+        "query": "Coordinate parallel research on APAC revenue performance, payment webhook reliability, and policy compliance, then author a board-ready workspace document.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 6609.023,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 0.99,
+        "reason": "The request involves multi-deliverable workflows and authoring a workspace document requiring external or synthesized actions.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.99
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_08",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "external_side_effect_hil",
+      "input": {
+        "query": "Audit all vendor statuses, generate a remediation plan, save it as a workspace document, and prepare an external vendor notice for approval.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 3109.207,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 1.0,
+        "reason": "The request involves multi-deliverable workflows, creating a workspace document, and preparing external side-effecting actions.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_09",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "multi_deliverable_doc",
+      "input": {
+        "query": "Build a complete Q4 operational dossier by investigating revenue SQL metrics, latency chart anomalies, and policy specs, then writing a structured workspace document.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 818.852,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 0.99,
+        "reason": "The request involves multi-deliverable workflows and writing a structured workspace document using multiple investigation tools.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.99
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_10",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "external_side_effect_hil",
+      "input": {
+        "query": "Trigger the external vendor notice action for vendor V-402 with the revised payment schedule.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 2691.613,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 0.95,
+        "reason": "The request involves an external side-effecting action to trigger a vendor notice.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_11",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "multi_deliverable_doc",
+      "input": {
+        "query": "Draft and persist two workspace documents: a technical post-mortem for the latency spike and an executive communication brief.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "single_step",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 7302.927,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "single_step",
+        "confidence": 0.0,
+        "reason": "router_error_fallback:RateLimitError",
+        "fallback_used": true
+      },
+      "deterministic": {
+        "passed": false,
+        "checks": {
+          "route_match": false,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_AG_12",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "workspace_doc_workflow",
+      "input": {
+        "query": "Perform an end-to-end compliance sweep across our docs and spreadsheets, then update the Q4 Compliance Tracker workspace document.",
+        "has_pending_hil": false,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 5879.563,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 0.95,
+        "reason": "The request involves a multi-deliverable workflow with document analysis and workspace document editing.",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 0.95
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_HIL_01",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "hil_lock_override",
+      "input": {
+        "query": "yes, go ahead",
+        "has_pending_hil": true,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.008,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 1.0,
+        "reason": "active_hil_resume",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_HIL_02",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "hil_lock_override",
+      "input": {
+        "query": "ok",
+        "has_pending_hil": true,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.003,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 1.0,
+        "reason": "active_hil_resume",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "RTR_HIL_03",
+      "layer": "query_router",
+      "tier": "agentic",
+      "category": "hil_lock_override",
+      "input": {
+        "query": "no, cancel that action",
+        "has_pending_hil": true,
+        "focus_topic_title": null,
+        "recent_turn_hints": [],
+        "has_pinned_documents": false
+      },
+      "expected": {
+        "route": "agentic",
+        "protected_from_snapshot": true
+      },
+      "execution_trace": {
+        "selected_route": "agentic",
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.004,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "route": "agentic",
+        "confidence": 1.0,
+        "reason": "active_hil_resume",
+        "fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "route_match": true,
+          "asymmetric_safety_ok": true
+        },
+        "metrics": {
+          "confidence": 1.0
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_DRIFT_01",
+      "layer": "memory_drift",
+      "tier": "layer5_memory",
+      "category": "sticky_active_retention",
+      "input": {
+        "case_id": "MEM_DRIFT_01",
+        "category": "sticky_active_retention",
+        "candidates": [
+          {
+            "topic_id": "11111111-1111-1111-1111-111111111111",
+            "title": "Payment Webhook Spec",
+            "similarity_score": 0.84,
+            "is_current_focus": true
+          },
+          {
+            "topic_id": "22222222-2222-2222-2222-222222222222",
+            "title": "Q4 Revenue Review",
+            "similarity_score": 0.42,
+            "is_current_focus": false
+          }
+        ],
+        "expected_decision": "upsert_active",
+        "expected_topic_id": "11111111-1111-1111-1111-111111111111"
+      },
+      "expected": {
+        "expected_decision": "upsert_active",
+        "expected_topic_id": "11111111-1111-1111-1111-111111111111"
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.617,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "decision": "upsert_active",
+        "recommended_topic_id": "11111111-1111-1111-1111-111111111111",
+        "reason": "Active focus topic 'Payment Webhook Spec' passed sticky threshold (0.84 >= 0.78)."
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "decision_match": true,
+          "topic_id_match": true
+        },
+        "metrics": {},
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_DRIFT_02",
+      "layer": "memory_drift",
+      "tier": "layer5_memory",
+      "category": "return_to_prior_topic",
+      "input": {
+        "case_id": "MEM_DRIFT_02",
+        "category": "return_to_prior_topic",
+        "candidates": [
+          {
+            "topic_id": "11111111-1111-1111-1111-111111111111",
+            "title": "Q4 Revenue Review",
+            "similarity_score": 0.45,
+            "is_current_focus": true
+          },
+          {
+            "topic_id": "22222222-2222-2222-2222-222222222222",
+            "title": "Payment Webhook Spec",
+            "similarity_score": 0.88,
+            "is_current_focus": false
+          }
+        ],
+        "expected_decision": "upsert_existing",
+        "expected_topic_id": "22222222-2222-2222-2222-222222222222"
+      },
+      "expected": {
+        "expected_decision": "upsert_existing",
+        "expected_topic_id": "22222222-2222-2222-2222-222222222222"
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.159,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "decision": "upsert_existing",
+        "recommended_topic_id": "22222222-2222-2222-2222-222222222222",
+        "reason": "Older topic 'Payment Webhook Spec' matched strongly (0.88 vs focus 0.45)."
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "decision_match": true,
+          "topic_id_match": true
+        },
+        "metrics": {},
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_DRIFT_03",
+      "layer": "memory_drift",
+      "tier": "layer5_memory",
+      "category": "hysteresis_blocks_weak_switch",
+      "input": {
+        "case_id": "MEM_DRIFT_03",
+        "category": "hysteresis_blocks_weak_switch",
+        "candidates": [
+          {
+            "topic_id": "11111111-1111-1111-1111-111111111111",
+            "title": "Payment Webhook Spec",
+            "similarity_score": 0.8,
+            "is_current_focus": true
+          },
+          {
+            "topic_id": "22222222-2222-2222-2222-222222222222",
+            "title": "Checkout Retries",
+            "similarity_score": 0.82,
+            "is_current_focus": false
+          }
+        ],
+        "expected_decision": "upsert_active",
+        "expected_topic_id": "11111111-1111-1111-1111-111111111111"
+      },
+      "expected": {
+        "expected_decision": "upsert_active",
+        "expected_topic_id": "11111111-1111-1111-1111-111111111111"
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.089,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "decision": "upsert_active",
+        "recommended_topic_id": "11111111-1111-1111-1111-111111111111",
+        "reason": "Active focus topic 'Payment Webhook Spec' passed sticky threshold (0.80 >= 0.78)."
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "decision_match": true,
+          "topic_id_match": true
+        },
+        "metrics": {},
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_DRIFT_04",
+      "layer": "memory_drift",
+      "tier": "layer5_memory",
+      "category": "new_topic_low_similarity",
+      "input": {
+        "case_id": "MEM_DRIFT_04",
+        "category": "new_topic_low_similarity",
+        "candidates": [
+          {
+            "topic_id": "11111111-1111-1111-1111-111111111111",
+            "title": "Payment Webhook Spec",
+            "similarity_score": 0.31,
+            "is_current_focus": true
+          },
+          {
+            "topic_id": "22222222-2222-2222-2222-222222222222",
+            "title": "Q4 Revenue Review",
+            "similarity_score": 0.24,
+            "is_current_focus": false
+          }
+        ],
+        "expected_decision": "llm_decide",
+        "expected_topic_id": null
+      },
+      "expected": {
+        "expected_decision": "llm_decide",
+        "expected_topic_id": null
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.104,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "decision": "llm_decide",
+        "recommended_topic_id": null,
+        "reason": "Ambiguous drift or new subject (top similarity 0.31); deferring topic decision to summarizer."
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "decision_match": true,
+          "topic_id_match": true
+        },
+        "metrics": {},
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_DRIFT_05",
+      "layer": "memory_drift",
+      "tier": "layer5_memory",
+      "category": "empty_candidates_initial",
+      "input": {
+        "case_id": "MEM_DRIFT_05",
+        "category": "empty_candidates_initial",
+        "candidates": [],
+        "expected_decision": "llm_decide",
+        "expected_topic_id": null
+      },
+      "expected": {
+        "expected_decision": "llm_decide",
+        "expected_topic_id": null
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.026,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "decision": "llm_decide",
+        "recommended_topic_id": null,
+        "reason": "No existing topic candidates; create initial topic bucket."
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "decision_match": true,
+          "topic_id_match": true
+        },
+        "metrics": {},
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_DEDUP_01",
+      "layer": "memory_drift",
+      "tier": "layer5_memory",
+      "category": "semantic_dedup_merge",
+      "input": {
+        "case_id": "MEM_DEDUP_01",
+        "category": "semantic_dedup_merge",
+        "nearest_existing": {
+          "topic_id": "33333333-3333-3333-3333-333333333333",
+          "title": "Redis Session Caching",
+          "similarity_score": 0.91,
+          "is_current_focus": false
+        },
+        "proposed_action": "create_new",
+        "expected_dedup_merged": true,
+        "expected_final_action": "upsert_existing"
+      },
+      "expected": {
+        "expected_dedup_merged": true,
+        "expected_final_action": "upsert_existing"
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.716,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "dedup_merged": true,
+        "final_action": "upsert_existing",
+        "target_topic_id": "33333333-3333-3333-3333-333333333333"
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "dedup_merged_match": true,
+          "final_action_match": true
+        },
+        "metrics": {},
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_DEDUP_02",
+      "layer": "memory_drift",
+      "tier": "layer5_memory",
+      "category": "semantic_dedup_distinct_keeps_new",
+      "input": {
+        "case_id": "MEM_DEDUP_02",
+        "category": "semantic_dedup_distinct_keeps_new",
+        "nearest_existing": {
+          "topic_id": "33333333-3333-3333-3333-333333333333",
+          "title": "Redis Session Caching",
+          "similarity_score": 0.62,
+          "is_current_focus": false
+        },
+        "proposed_action": "create_new",
+        "expected_dedup_merged": false,
+        "expected_final_action": "create_new"
+      },
+      "expected": {
+        "expected_dedup_merged": false,
+        "expected_final_action": "create_new"
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 0.124,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "dedup_merged": false,
+        "final_action": "create_new",
+        "target_topic_id": null
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "dedup_merged_match": true,
+          "final_action_match": true
+        },
+        "metrics": {},
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_COMP_01",
+      "layer": "memory_compaction",
+      "tier": "layer5_memory",
+      "category": "fact_and_identifier_preservation",
+      "input": {
+        "turns": [
+          {
+            "turn_index": 1,
+            "user_message": "We decided to set the checkout webhook idempotency TTL to 72 hours and lock key prefix to pay:idem:v2.",
+            "assistant_message": "Noted: webhook idempotency TTL is 72 hours using prefix pay:idem:v2."
+          },
+          {
+            "turn_index": 2,
+            "user_message": "Also assign migration ticket ENG-4821 to Maya Lin with a hard freeze date of 2026-12-28.",
+            "assistant_message": "Recorded: ticket ENG-4821 assigned to Maya Lin, freeze date 2026-12-28."
+          },
+          {
+            "turn_index": 3,
+            "user_message": "Correction: move the freeze date from 2026-12-28 to 2027-01-06.",
+            "assistant_message": "Updated: hard freeze date superseded to 2027-01-06."
+          }
+        ]
+      },
+      "expected": {
+        "required_facts": [
+          "72",
+          "pay:idem:v2",
+          "ENG-4821",
+          "Maya Lin",
+          "2027-01-06"
+        ]
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 4483.0,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "topic_title": "Checkout Webhook Idempotency and Migration ENG-4821",
+        "updated_summary_brief": "Turn #1: Checkout webhook idempotency TTL is set to 72 hours with lock key prefix pay:idem:v2. Turn #2: Migration ticket ENG-4821 assigned to Maya Lin, initially with freeze date 2026-12-28. Turn #3: Freeze date superseded to 2027-01-06.",
+        "structured_facts": {
+          "key_facts": [
+            "Checkout webhook idempotency TTL is 72 hours",
+            "Lock key prefix is pay:idem:v2",
+            "Migration ticket ENG-4821 assigned to Maya Lin"
+          ],
+          "preferences_rules": [],
+          "decisions_approvals": [
+            "Idempotency TTL set to 72 hours"
+          ],
+          "open_items": [],
+          "exact_identifiers": [
+            "pay:idem:v2",
+            "ENG-4821",
+            "Maya Lin"
+          ],
+          "superseded_facts": [
+            "Hard freeze date of 2026-12-28 superseded by 2027-01-06"
+          ],
+          "active_artifacts": [
+            "ENG-4821"
+          ]
+        },
+        "fallback_detected": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "llm_compaction_not_fallback": true,
+          "all_required_facts_preserved": true,
+          "within_token_budget": true,
+          "turn_citations_present": true
+        },
+        "metrics": {
+          "fact_recall": 1.0,
+          "brief_tokens": 71
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_COMP_02",
+      "layer": "memory_compaction",
+      "tier": "layer5_memory",
+      "category": "financial_and_sql_preservation",
+      "input": {
+        "turns": [
+          {
+            "turn_index": 4,
+            "user_message": "In DuckDB table eval_q4_revenue, APAC net revenue is $1,420,500 and EMEA is $985,200.",
+            "assistant_message": "Confirmed from eval_q4_revenue: APAC $1,420,500 and EMEA $985,200."
+          },
+          {
+            "turn_index": 5,
+            "user_message": "Keep CFO approval mandatory for any discount over 12.5%.",
+            "assistant_message": "Rule saved: discounts above 12.5% require CFO approval."
+          }
+        ]
+      },
+      "expected": {
+        "required_facts": [
+          "eval_q4_revenue",
+          "1,420,500",
+          "985,200",
+          "12.5%"
+        ]
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 1618.41,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "topic_title": "Q4 Revenue and Discount Rules",
+        "updated_summary_brief": "Turn #4: DuckDB table eval_q4_revenue records APAC net revenue at $1,420,500 and EMEA at $985,200. Turn #5: Discounts over 12.5% require mandatory CFO approval.",
+        "structured_facts": {
+          "key_facts": [
+            "APAC net revenue is $1,420,500 in eval_q4_revenue",
+            "EMEA net revenue is $985,200 in eval_q4_revenue"
+          ],
+          "preferences_rules": [
+            "CFO approval mandatory for any discount over 12.5%"
+          ],
+          "decisions_approvals": [],
+          "open_items": [],
+          "exact_identifiers": [
+            "eval_q4_revenue"
+          ],
+          "superseded_facts": [],
+          "active_artifacts": [
+            "eval_q4_revenue"
+          ]
+        },
+        "fallback_detected": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "llm_compaction_not_fallback": true,
+          "all_required_facts_preserved": true,
+          "within_token_budget": true,
+          "turn_citations_present": true
+        },
+        "metrics": {
+          "fact_recall": 1.0,
+          "brief_tokens": 49
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_COMP_03",
+      "layer": "memory_compaction",
+      "tier": "layer5_memory",
+      "category": "policy_constraints_preservation",
+      "input": {
+        "turns": [
+          {
+            "turn_index": 6,
+            "user_message": "Remember our employee PTO policy: 15 days annual PTO, maximum 5 days carryover, and 14 days advance notice for leave over 3 days.",
+            "assistant_message": "Captured PTO policy rules: 15 days annual, max 5 carryover, 14 days notice for >3-day leave."
+          },
+          {
+            "turn_index": 7,
+            "user_message": "And vendor V-402 is on probation until 2027-02-15 due to invoice INV-9931.",
+            "assistant_message": "Recorded: Vendor V-402 on probation until 2027-02-15 regarding invoice INV-9931."
+          }
+        ]
+      },
+      "expected": {
+        "required_facts": [
+          "15",
+          "5",
+          "V-402",
+          "INV-9931",
+          "2027-02-15"
+        ]
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 1348.5,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "topic_title": "Employee PTO Policy and Vendor V-402 Probation",
+        "updated_summary_brief": "Turn #6: Employee PTO policy details 15 days annual PTO, max 5 days carryover, and 14 days advance notice for leave over 3 days. Turn #7: Vendor V-402 is on probation until 2027-02-15 due to invoice INV-9931.",
+        "structured_facts": {
+          "key_facts": [
+            "Vendor V-402 is on probation until 2027-02-15 regarding invoice INV-9931."
+          ],
+          "preferences_rules": [
+            "15 days annual PTO.",
+            "Maximum 5 days carryover.",
+            "14 days advance notice required for leave over 3 days."
+          ],
+          "decisions_approvals": [],
+          "open_items": [],
+          "exact_identifiers": [
+            "V-402",
+            "INV-9931"
+          ],
+          "superseded_facts": [],
+          "active_artifacts": []
+        },
+        "fallback_detected": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "llm_compaction_not_fallback": true,
+          "all_required_facts_preserved": true,
+          "within_token_budget": true,
+          "turn_citations_present": true
+        },
+        "metrics": {
+          "fact_recall": 1.0,
+          "brief_tokens": 63
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_COMP_04",
+      "layer": "memory_compaction",
+      "tier": "layer5_memory",
+      "category": "short_decision_preservation",
+      "input": {
+        "turns": [
+          {
+            "turn_index": 8,
+            "user_message": "Pin document policy_handbook_2026.pdf for all HR compliance questions and never cite draft_old_2024.pdf.",
+            "assistant_message": "Preference saved: use policy_handbook_2026.pdf and exclude draft_old_2024.pdf."
+          }
+        ]
+      },
+      "expected": {
+        "required_facts": [
+          "policy_handbook_2026.pdf",
+          "draft_old_2024.pdf"
+        ]
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 1501.96,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "topic_title": "HR Compliance Document Policy",
+        "updated_summary_brief": "Turn #8: Pin document policy_handbook_2026.pdf for all HR compliance questions and never cite draft_old_2024.pdf.",
+        "structured_facts": {
+          "key_facts": [
+            "Turn #8: policy_handbook_2026.pdf is the designated document for HR compliance."
+          ],
+          "preferences_rules": [
+            "Turn #8: Always use policy_handbook_2026.pdf and never cite draft_old_2024.pdf."
+          ],
+          "decisions_approvals": [],
+          "open_items": [],
+          "exact_identifiers": [
+            "policy_handbook_2026.pdf",
+            "draft_old_2024.pdf"
+          ],
+          "superseded_facts": [],
+          "active_artifacts": [
+            "policy_handbook_2026.pdf"
+          ]
+        },
+        "fallback_detected": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "llm_compaction_not_fallback": true,
+          "all_required_facts_preserved": true,
+          "within_token_budget": true,
+          "turn_citations_present": true
+        },
+        "metrics": {
+          "fact_recall": 1.0,
+          "brief_tokens": 28
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_PRUNE_01",
+      "layer": "memory_pruner",
+      "tier": "layer5_memory",
+      "category": "relevant_topic_selection_within_budget",
+      "input": {
+        "query": "What was the checkout webhook idempotency TTL we decided?",
+        "token_budget": 180
+      },
+      "expected": {
+        "expected_top_topic_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1"
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 874.53,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "selected_topic_ids": [
+          "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1"
+        ],
+        "total_tokens": 40,
+        "reranker_fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "top1_relevant_match": true,
+          "within_token_budget": true
+        },
+        "metrics": {
+          "total_tokens": 40
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_PRUNE_02",
+      "layer": "memory_pruner",
+      "tier": "layer5_memory",
+      "category": "financial_topic_selection_within_budget",
+      "input": {
+        "query": "How much net revenue did APAC generate in Q4?",
+        "token_budget": 180
+      },
+      "expected": {
+        "expected_top_topic_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2"
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 307.04,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "selected_topic_ids": [
+          "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2"
+        ],
+        "total_tokens": 30,
+        "reranker_fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "top1_relevant_match": true,
+          "within_token_budget": true
+        },
+        "metrics": {
+          "total_tokens": 30
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_PRUNE_03",
+      "layer": "memory_pruner",
+      "tier": "layer5_memory",
+      "category": "vendor_probation_lookup",
+      "input": {
+        "query": "Why is vendor V-402 on probation?",
+        "token_budget": 150
+      },
+      "expected": {
+        "expected_top_topic_id": "cccccccc-cccc-cccc-cccc-ccccccccccc1"
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 320.19,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "selected_topic_ids": [
+          "cccccccc-cccc-cccc-cccc-ccccccccccc1"
+        ],
+        "total_tokens": 28,
+        "reranker_fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "top1_relevant_match": true,
+          "within_token_budget": true
+        },
+        "metrics": {
+          "total_tokens": 28
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    },
+    {
+      "case_id": "MEM_PRUNE_04",
+      "layer": "memory_pruner",
+      "tier": "layer5_memory",
+      "category": "strict_token_budget_enforcement",
+      "input": {
+        "query": "Summarize our PTO carryover rules.",
+        "token_budget": 80
+      },
+      "expected": {
+        "expected_top_topic_id": "dddddddd-dddd-dddd-dddd-ddddddddddd1"
+      },
+      "execution_trace": {
+        "selected_route": null,
+        "tool_calls": [],
+        "retrieved_chunks": [],
+        "child_labourer_cycles": 0,
+        "stagnation_events": [],
+        "hil_events": [],
+        "ttft_ms": null,
+        "total_latency_ms": 307.81,
+        "cost_usd": "0.000000"
+      },
+      "output": {
+        "selected_topic_ids": [
+          "dddddddd-dddd-dddd-dddd-ddddddddddd1"
+        ],
+        "total_tokens": 39,
+        "reranker_fallback_used": false
+      },
+      "deterministic": {
+        "passed": true,
+        "checks": {
+          "top1_relevant_match": true,
+          "within_token_budget": true
+        },
+        "metrics": {
+          "total_tokens": 39
+        },
+        "notes": []
+      },
+      "human_grade": {
+        "rater_id": "",
+        "scores": {
+          "routing_justification": null,
+          "fact_preservation": null,
+          "summary_fidelity": null,
+          "memory_relevance": null
+        },
+        "hallucination_detected": null,
+        "failure_modes": [],
+        "overall_verdict": null,
+        "notes": "",
+        "disagrees_with_gold_dataset": false
+      }
+    }
+  ]
+}

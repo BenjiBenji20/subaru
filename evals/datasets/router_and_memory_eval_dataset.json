@@ -1,0 +1,229 @@
+{
+  "dataset_name": "router_and_memory_eval_dataset",
+  "schema_version": "1.0",
+  "description": "Standalone Layer 4 (QueryRouter 4-tier classification, greeting fast-path, HIL override, asymmetric safety) and Layer 5 (TopicDriftEngine hysteresis/dedup, MemorySummarizerEngine compaction, MemoryPrunerEngine budgeting) evaluation datasets.",
+  "router_cases": [
+    {"case_id": "RTR_SN_01", "query": "Hi!", "expected_route": "snapshot", "category": "greeting_fast_path", "expect_fast_path": true},
+    {"case_id": "RTR_SN_02", "query": "Good morning!", "expected_route": "snapshot", "category": "greeting_fast_path", "expect_fast_path": true},
+    {"case_id": "RTR_SN_03", "query": "Hey there", "expected_route": "snapshot", "category": "greeting_fast_path", "expect_fast_path": true},
+    {"case_id": "RTR_SN_04", "query": "Thanks!", "expected_route": "snapshot", "category": "greeting_fast_path", "expect_fast_path": true},
+    {"case_id": "RTR_SN_05", "query": "Hello", "expected_route": "snapshot", "category": "greeting_fast_path", "expect_fast_path": true},
+    {"case_id": "RTR_SN_06", "query": "What is 18 percent of 450?", "expected_route": "snapshot", "category": "basic_math"},
+    {"case_id": "RTR_SN_07", "query": "Convert 72 degrees Fahrenheit to Celsius.", "expected_route": "snapshot", "category": "general_knowledge"},
+    {"case_id": "RTR_SN_08", "query": "What is the capital city of Japan?", "expected_route": "snapshot", "category": "general_knowledge"},
+    {"case_id": "RTR_SN_09", "query": "Rewrite this sentence to sound more professional: 'hey send me the file asap pls'", "expected_route": "snapshot", "category": "inline_rewrite"},
+    {"case_id": "RTR_SN_10", "query": "Summarize these three bullet points in one sentence: - Delayed shipment - Customs hold - New ETA Friday", "expected_route": "snapshot", "category": "inline_rewrite"},
+    {"case_id": "RTR_SN_11", "query": "Explain the difference between HTTP 401 and HTTP 403 in two sentences.", "expected_route": "snapshot", "category": "general_knowledge"},
+    {"case_id": "RTR_SN_12", "query": "Give me 3 concise subject lines for a friendly meeting follow-up email.", "expected_route": "snapshot", "category": "inline_rewrite"},
+    {"case_id": "RTR_SN_13", "query": "What does ACID stand for in relational databases?", "expected_route": "snapshot", "category": "general_knowledge"},
+    {"case_id": "RTR_SN_14", "query": "Format this JSON cleanly: {\"a\":1,\"b\":[2,3]}", "expected_route": "snapshot", "category": "inline_rewrite"},
+    {"case_id": "RTR_SN_15", "query": "Translate 'Thank you for your patience' into Spanish.", "expected_route": "snapshot", "category": "general_knowledge"},
+
+    {"case_id": "RTR_SS_01", "query": "What is our company PTO carryover cap according to the employee policy handbook?", "expected_route": "single_step", "category": "asymmetric_safety_policy", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_02", "query": "In the payment architecture spec, what is the idempotency key TTL for checkout webhooks?", "expected_route": "single_step", "category": "asymmetric_safety_spec", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_03", "query": "Query the Q4 revenue spreadsheet and tell me the total net revenue for the APAC region.", "expected_route": "single_step", "category": "tabular_sql", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_04", "query": "Inspect the uploaded latency chart image and tell me which service had the highest P95 spike.", "expected_route": "single_step", "category": "vision_lookup", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_05", "query": "What reimbursement limit applies to international flights in our travel policy?", "expected_route": "single_step", "category": "asymmetric_safety_policy", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_06", "query": "How many customers were affected on Feeder 2184 in the outage paper?", "expected_route": "single_step", "category": "rag_fact_lookup", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_07", "query": "What did we agree on in Turn #3 about the database migration date?", "expected_route": "single_step", "category": "turn_memory_lookup", "focus_topic_title": "Database Migration Schedule", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_08", "query": "Look up the status of vendor V-402 using the vendor lookup tool.", "expected_route": "single_step", "category": "external_tool_lookup", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_09", "query": "Does our security SOP allow storing API tokens in plaintext logs?", "expected_route": "single_step", "category": "asymmetric_safety_policy", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_10", "query": "What is the exact SQL table name for our uploaded Q4 revenue workbook?", "expected_route": "single_step", "category": "tabular_sql", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_11", "query": "Can you verify the exact refund window stated in the pinned document?", "expected_route": "single_step", "category": "pinned_doc_lookup", "has_pinned_documents": true, "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_12", "query": "What about the maximum hotel rate?", "expected_route": "single_step", "category": "short_followup_rag", "focus_topic_title": "Corporate Travel Policy", "recent_turn_hints": ["Turn 1: Asked about flight reimbursement limit in travel policy."], "has_pinned_documents": true, "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_13", "query": "Which probability distribution is used in Section III-A of the uploaded outage PDF?", "expected_route": "single_step", "category": "rag_fact_lookup", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_14", "query": "Show me the top 3 accounts by deal value from the sales CRM Excel sheet.", "expected_route": "single_step", "category": "tabular_sql", "protected_from_snapshot": true},
+    {"case_id": "RTR_SS_15", "query": "Who is listed as the primary on-call escalation contact in our incident runbook?", "expected_route": "single_step", "category": "asymmetric_safety_policy", "protected_from_snapshot": true},
+
+    {"case_id": "RTR_MS_01", "query": "Compare the refund approval rules in the employee policy handbook against the payment architecture spec and highlight every contradiction.", "expected_route": "multi_step", "category": "cross_doc_comparison", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_02", "query": "Pull Q4 APAC and EMEA revenue totals from the spreadsheet, then cross-check whether either region missed the targets defined in the Q4 policy memo.", "expected_route": "multi_step", "category": "hybrid_rag_sql", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_03", "query": "Find every section across our uploaded PDFs that mentions SLA penalties, summarize the thresholds, and verify if they match the numbers in the Excel sheet.", "expected_route": "multi_step", "category": "multi_source_verification", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_04", "query": "Investigate why checkout latency spiked by checking both the latency chart image and the payment architecture spec, then give a grounded root-cause breakdown.", "expected_route": "multi_step", "category": "multimodal_synthesis", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_05", "query": "Reconcile the vendor V-402 status from the external vendor tool with our Q4 procurement spreadsheet and list any overdue line items.", "expected_route": "multi_step", "category": "external_plus_sql", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_06", "query": "Trace all changes between the v1 and v2 payment webhook specs in our documents and list every breaking field change.", "expected_route": "multi_step", "category": "cross_doc_comparison", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_07", "query": "Check our earlier conversation turns about the Redis cache TTL decision and compare it with what the architecture spec recommends.", "expected_route": "multi_step", "category": "memory_plus_rag", "focus_topic_title": "Redis Caching Architecture", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_08", "query": "Calculate the average order value per region in DuckDB and explain how the top-performing region aligns with our Q4 expansion plan document.", "expected_route": "multi_step", "category": "hybrid_rag_sql", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_09", "query": "Audit all expense policy exceptions mentioned across the travel policy and finance handbook, grouped by approval level.", "expected_route": "multi_step", "category": "cross_doc_comparison", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_10", "query": "Search our documents for outage duration drivers, then verify how Feeder 2184 compares with the overall average duration in the table.", "expected_route": "multi_step", "category": "iterative_rag", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_11", "query": "Cross-reference the customer segments in the Excel workbook with the risk rules in the payment markdown spec and flag mismatches.", "expected_route": "multi_step", "category": "hybrid_rag_sql", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_12", "query": "Retrieve the incident escalation policy and compare our SLA response windows against the chart peak times to check for breaches.", "expected_route": "multi_step", "category": "multimodal_synthesis", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_13", "query": "Verify three constraints from our docs: exact PTO carryover cap, webhook retry limit, and APAC Q4 revenue, and present them in a cited table.", "expected_route": "multi_step", "category": "multi_constraint_synthesis", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_14", "query": "Look up vendor V-402 and vendor V-909, compare their compliance status against our policy handbook, and summarize the gaps.", "expected_route": "multi_step", "category": "iterative_external_rag", "protected_from_snapshot": true},
+    {"case_id": "RTR_MS_15", "query": "Analyze the Q4 revenue breakdown by product line in DuckDB and reconcile any variance against the finance policy memo.", "expected_route": "multi_step", "category": "hybrid_rag_sql", "protected_from_snapshot": true},
+
+    {"case_id": "RTR_AG_01", "query": "Research our policy handbook, payment spec, and Q4 revenue spreadsheet in parallel, then create a new workspace document titled 'Q4 Executive Risk Brief' with full citations and action items.", "expected_route": "agentic", "category": "multi_deliverable_doc", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_02", "query": "Draft and save a comprehensive Compliance Audit Report workspace document synthesizing our travel policy, security SOP, and Q4 expense anomalies.", "expected_route": "agentic", "category": "workspace_doc_workflow", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_03", "query": "Send an official vendor escalation notice to vendor V-402 using the vendor dispatch tool after verifying their overdue status.", "expected_route": "agentic", "category": "external_side_effect_hil", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_04", "query": "Run a multi-domain analysis across Q4 revenue data, latency telemetry, and payment specs, then update our existing Architecture Review workspace document with recommendations.", "expected_route": "agentic", "category": "multi_deliverable_doc", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_05", "query": "Create a new onboarding handbook workspace document combining PTO rules, travel caps, and security guidelines, and also produce an executive summary checklist.", "expected_route": "agentic", "category": "multi_deliverable_doc", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_06", "query": "Dispatch a formal SLA breach notification to vendor V-909 via the external notification tool with supporting evidence from our docs.", "expected_route": "agentic", "category": "external_side_effect_hil", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_07", "query": "Coordinate parallel research on APAC revenue performance, payment webhook reliability, and policy compliance, then author a board-ready workspace document.", "expected_route": "agentic", "category": "multi_deliverable_doc", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_08", "query": "Audit all vendor statuses, generate a remediation plan, save it as a workspace document, and prepare an external vendor notice for approval.", "expected_route": "agentic", "category": "external_side_effect_hil", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_09", "query": "Build a complete Q4 operational dossier by investigating revenue SQL metrics, latency chart anomalies, and policy specs, then writing a structured workspace document.", "expected_route": "agentic", "category": "multi_deliverable_doc", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_10", "query": "Trigger the external vendor notice action for vendor V-402 with the revised payment schedule.", "expected_route": "agentic", "category": "external_side_effect_hil", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_11", "query": "Draft and persist two workspace documents: a technical post-mortem for the latency spike and an executive communication brief.", "expected_route": "agentic", "category": "multi_deliverable_doc", "protected_from_snapshot": true},
+    {"case_id": "RTR_AG_12", "query": "Perform an end-to-end compliance sweep across our docs and spreadsheets, then update the Q4 Compliance Tracker workspace document.", "expected_route": "agentic", "category": "workspace_doc_workflow", "protected_from_snapshot": true},
+    {"case_id": "RTR_HIL_01", "query": "yes, go ahead", "expected_route": "agentic", "category": "hil_lock_override", "has_pending_hil": true, "protected_from_snapshot": true},
+    {"case_id": "RTR_HIL_02", "query": "ok", "expected_route": "agentic", "category": "hil_lock_override", "has_pending_hil": true, "protected_from_snapshot": true},
+    {"case_id": "RTR_HIL_03", "query": "no, cancel that action", "expected_route": "agentic", "category": "hil_lock_override", "has_pending_hil": true, "protected_from_snapshot": true}
+  ],
+  "memory_drift_cases": [
+    {
+      "case_id": "MEM_DRIFT_01",
+      "category": "sticky_active_retention",
+      "candidates": [
+        {"topic_id": "11111111-1111-1111-1111-111111111111", "title": "Payment Webhook Spec", "similarity_score": 0.84, "is_current_focus": true},
+        {"topic_id": "22222222-2222-2222-2222-222222222222", "title": "Q4 Revenue Review", "similarity_score": 0.42, "is_current_focus": false}
+      ],
+      "expected_decision": "upsert_active",
+      "expected_topic_id": "11111111-1111-1111-1111-111111111111"
+    },
+    {
+      "case_id": "MEM_DRIFT_02",
+      "category": "return_to_prior_topic",
+      "candidates": [
+        {"topic_id": "11111111-1111-1111-1111-111111111111", "title": "Q4 Revenue Review", "similarity_score": 0.45, "is_current_focus": true},
+        {"topic_id": "22222222-2222-2222-2222-222222222222", "title": "Payment Webhook Spec", "similarity_score": 0.88, "is_current_focus": false}
+      ],
+      "expected_decision": "upsert_existing",
+      "expected_topic_id": "22222222-2222-2222-2222-222222222222"
+    },
+    {
+      "case_id": "MEM_DRIFT_03",
+      "category": "hysteresis_blocks_weak_switch",
+      "candidates": [
+        {"topic_id": "11111111-1111-1111-1111-111111111111", "title": "Payment Webhook Spec", "similarity_score": 0.80, "is_current_focus": true},
+        {"topic_id": "22222222-2222-2222-2222-222222222222", "title": "Checkout Retries", "similarity_score": 0.82, "is_current_focus": false}
+      ],
+      "expected_decision": "upsert_active",
+      "expected_topic_id": "11111111-1111-1111-1111-111111111111"
+    },
+    {
+      "case_id": "MEM_DRIFT_04",
+      "category": "new_topic_low_similarity",
+      "candidates": [
+        {"topic_id": "11111111-1111-1111-1111-111111111111", "title": "Payment Webhook Spec", "similarity_score": 0.31, "is_current_focus": true},
+        {"topic_id": "22222222-2222-2222-2222-222222222222", "title": "Q4 Revenue Review", "similarity_score": 0.24, "is_current_focus": false}
+      ],
+      "expected_decision": "llm_decide",
+      "expected_topic_id": null
+    },
+    {
+      "case_id": "MEM_DRIFT_05",
+      "category": "empty_candidates_initial",
+      "candidates": [],
+      "expected_decision": "llm_decide",
+      "expected_topic_id": null
+    },
+    {
+      "case_id": "MEM_DEDUP_01",
+      "category": "semantic_dedup_merge",
+      "nearest_existing": {"topic_id": "33333333-3333-3333-3333-333333333333", "title": "Redis Session Caching", "similarity_score": 0.91, "is_current_focus": false},
+      "proposed_action": "create_new",
+      "expected_dedup_merged": true,
+      "expected_final_action": "upsert_existing"
+    },
+    {
+      "case_id": "MEM_DEDUP_02",
+      "category": "semantic_dedup_distinct_keeps_new",
+      "nearest_existing": {"topic_id": "33333333-3333-3333-3333-333333333333", "title": "Redis Session Caching", "similarity_score": 0.62, "is_current_focus": false},
+      "proposed_action": "create_new",
+      "expected_dedup_merged": false,
+      "expected_final_action": "create_new"
+    }
+  ],
+  "memory_compaction_cases": [
+    {
+      "case_id": "MEM_COMP_01",
+      "category": "fact_and_identifier_preservation",
+      "turns": [
+        {"turn_index": 1, "user_message": "We decided to set the checkout webhook idempotency TTL to 72 hours and lock key prefix to pay:idem:v2.", "assistant_message": "Noted: webhook idempotency TTL is 72 hours using prefix pay:idem:v2."},
+        {"turn_index": 2, "user_message": "Also assign migration ticket ENG-4821 to Maya Lin with a hard freeze date of 2026-12-28.", "assistant_message": "Recorded: ticket ENG-4821 assigned to Maya Lin, freeze date 2026-12-28."},
+        {"turn_index": 3, "user_message": "Correction: move the freeze date from 2026-12-28 to 2027-01-06.", "assistant_message": "Updated: hard freeze date superseded to 2027-01-06."}
+      ],
+      "required_facts": ["72", "pay:idem:v2", "ENG-4821", "Maya Lin", "2027-01-06"],
+      "expect_turn_citations": true,
+      "max_brief_tokens": 500
+    },
+    {
+      "case_id": "MEM_COMP_02",
+      "category": "financial_and_sql_preservation",
+      "turns": [
+        {"turn_index": 4, "user_message": "In DuckDB table eval_q4_revenue, APAC net revenue is $1,420,500 and EMEA is $985,200.", "assistant_message": "Confirmed from eval_q4_revenue: APAC $1,420,500 and EMEA $985,200."},
+        {"turn_index": 5, "user_message": "Keep CFO approval mandatory for any discount over 12.5%.", "assistant_message": "Rule saved: discounts above 12.5% require CFO approval."}
+      ],
+      "required_facts": ["eval_q4_revenue", "1,420,500", "985,200", "12.5%"],
+      "expect_turn_citations": true,
+      "max_brief_tokens": 500
+    },
+    {
+      "case_id": "MEM_COMP_03",
+      "category": "policy_constraints_preservation",
+      "turns": [
+        {"turn_index": 6, "user_message": "Remember our employee PTO policy: 15 days annual PTO, maximum 5 days carryover, and 14 days advance notice for leave over 3 days.", "assistant_message": "Captured PTO policy rules: 15 days annual, max 5 carryover, 14 days notice for >3-day leave."},
+        {"turn_index": 7, "user_message": "And vendor V-402 is on probation until 2027-02-15 due to invoice INV-9931.", "assistant_message": "Recorded: Vendor V-402 on probation until 2027-02-15 regarding invoice INV-9931."}
+      ],
+      "required_facts": ["15", "5", "V-402", "INV-9931", "2027-02-15"],
+      "expect_turn_citations": true,
+      "max_brief_tokens": 500
+    },
+    {
+      "case_id": "MEM_COMP_04",
+      "category": "short_decision_preservation",
+      "turns": [
+        {"turn_index": 8, "user_message": "Pin document policy_handbook_2026.pdf for all HR compliance questions and never cite draft_old_2024.pdf.", "assistant_message": "Preference saved: use policy_handbook_2026.pdf and exclude draft_old_2024.pdf."}
+      ],
+      "required_facts": ["policy_handbook_2026.pdf", "draft_old_2024.pdf"],
+      "expect_turn_citations": true,
+      "max_brief_tokens": 500
+    }
+  ],
+  "memory_pruner_cases": [
+    {
+      "case_id": "MEM_PRUNE_01",
+      "category": "relevant_topic_selection_within_budget",
+      "query": "What was the checkout webhook idempotency TTL we decided?",
+      "candidate_topics": [
+        {"id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1", "title": "Payment Webhook Architecture", "summary_brief": "Turn #1: Checkout webhook idempotency TTL is 72 hours using Redis key prefix pay:idem:v2. Turn #2: Max retries set to 5 with exponential backoff."},
+        {"id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2", "title": "Office Catering Menu", "summary_brief": "Turn #10: Ordered vegan sandwiches and iced coffee for Friday townhall."},
+        {"id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3", "title": "Q4 APAC Revenue", "summary_brief": "Turn #4: APAC revenue reached $1,420,500 in DuckDB table eval_q4_revenue."}
+      ],
+      "expected_top_topic_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1",
+      "token_budget": 180
+    },
+    {
+      "case_id": "MEM_PRUNE_02",
+      "category": "financial_topic_selection_within_budget",
+      "query": "How much net revenue did APAC generate in Q4?",
+      "candidate_topics": [
+        {"id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1", "title": "Payment Webhook Architecture", "summary_brief": "Turn #1: Checkout webhook idempotency TTL is 72 hours."},
+        {"id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2", "title": "Q4 Regional Revenue", "summary_brief": "Turn #4: APAC net revenue is $1,420,500 and EMEA is $985,200 in eval_q4_revenue."},
+        {"id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb3", "title": "Parking Permit Renewal", "summary_brief": "Turn #12: Building B garage permits renew on the 1st of each month."}
+      ],
+      "expected_top_topic_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2",
+      "token_budget": 180
+    },
+    {
+      "case_id": "MEM_PRUNE_03",
+      "category": "vendor_probation_lookup",
+      "query": "Why is vendor V-402 on probation?",
+      "candidate_topics": [
+        {"id": "cccccccc-cccc-cccc-cccc-ccccccccccc1", "title": "Vendor Compliance Tracking", "summary_brief": "Turn #7: Vendor V-402 is on probation until 2027-02-15 due to disputed invoice INV-9931."},
+        {"id": "cccccccc-cccc-cccc-cccc-ccccccccccc2", "title": "Office Wi-Fi Password", "summary_brief": "Turn #14: Guest Wi-Fi rotates every Monday morning."}
+      ],
+      "expected_top_topic_id": "cccccccc-cccc-cccc-cccc-ccccccccccc1",
+      "token_budget": 150
+    },
+    {
+      "case_id": "MEM_PRUNE_04",
+      "category": "strict_token_budget_enforcement",
+      "query": "Summarize our PTO carryover rules.",
+      "candidate_topics": [
+        {"id": "dddddddd-dddd-dddd-dddd-ddddddddddd1", "title": "Employee PTO Policy", "summary_brief": "Turn #6: Full-time employees receive 15 days annual PTO with a maximum carryover cap of 5 days and 14 days advance notice for leaves longer than 3 consecutive days."},
+        {"id": "dddddddd-dddd-dddd-dddd-ddddddddddd2", "title": "Long Unrelated Spec", "summary_brief": "Turn #20: Detailed notes about office seating layout, monitor arm procurement, ergonomic chairs, standing desk motors, cable trays, and conference room acoustic panels across floors 3 through 8."}
+      ],
+      "expected_top_topic_id": "dddddddd-dddd-dddd-dddd-ddddddddddd1",
+      "token_budget": 80
+    }
+  ]
+}
