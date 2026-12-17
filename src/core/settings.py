@@ -44,6 +44,10 @@ OptionalRedisCertReqs = Annotated[
     Literal["required", "optional", "none"] | None,
     BeforeValidator(_empty_str_to_none),
 ]
+OptionalReasoningEffort = Annotated[
+    Literal["none", "minimal", "low", "medium", "high"] | None,
+    BeforeValidator(_empty_str_to_none),
+]
 VerifySSL = Annotated[bool | str, BeforeValidator(_parse_verify_ssl)]
 
 _VALID_ASYNCPG_SSL_MODES: frozenset[str] = frozenset(
@@ -241,6 +245,9 @@ class Settings(BaseSettings):
     LLM_API_KEY: OptionalSecretStr = None
     LLM_AUTH_REQUIRED: bool | None = None
     MAIN_LLM_MODEL_NAME: str = "gpt-4o-mini"
+    ROUTER_LLM_MODEL_NAME: OptionalStr = None
+    LLM_REASONING_EFFORT: OptionalReasoningEffort = None
+    LLM_STRUCTURED_MAX_TOKENS_CAP: int = 4096
 
     VLM_PROVIDER_URL: OptionalStr = None
     VLM_API_KEY: OptionalSecretStr = None
@@ -372,6 +379,11 @@ class Settings(BaseSettings):
             return None
         value = field.get_secret_value().strip()
         return value if value else None
+
+    @property
+    def resolved_router_model_name(self) -> str:
+        """Return dedicated ROUTER_LLM_MODEL_NAME when configured, else MAIN_LLM_MODEL_NAME."""
+        return (self.ROUTER_LLM_MODEL_NAME or "").strip() or self.MAIN_LLM_MODEL_NAME
 
     @property
     def resolved_vlm_provider_url(self) -> str:

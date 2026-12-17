@@ -24,7 +24,7 @@ from openai import (
 from pydantic import BaseModel, ConfigDict, Field
 
 from clients.langgraph_checkpointer import get_langgraph_checkpointer
-from clients.openai_client import get_llm_client
+from clients.openai_client import get_llm_client, parse_structured_completion
 from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
 from modules.mcp_server.dispatcher import MultiServerMCPClient
@@ -333,47 +333,27 @@ class AgenticRouter:
         payload: dict[str, Any],
         wire_cls: type[BaseModel],
         fallback_keys_hint: str,
-        max_tokens: int = 900,
+        max_tokens: int = 1600,
     ) -> Any:
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False, default=str)},
         ]
-        try:
-            parsed_comp = await self.client.chat.completions.parse(
-                model=self.model_name,
-                temperature=0.0,
-                max_tokens=max_tokens,
-                timeout=self.timeout,
-                messages=messages,
-                response_format=wire_cls,
-            )
-            parsed = parsed_comp.choices[0].message.parsed
-            if parsed is not None:
-                return parsed
-            return _parse_wire_json(
-                parsed_comp.choices[0].message.content or "",
-                wire_cls,
-            )
-        except BadRequestError:
-            comp = await self.client.chat.completions.create(
-                model=self.model_name,
-                temperature=0.0,
-                max_tokens=max_tokens,
-                timeout=self.timeout,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": f"{system_prompt}\nReturn ONLY JSON matching keys: {fallback_keys_hint}.",
-                    },
-                    {
-                        "role": "user",
-                        "content": json.dumps(payload, ensure_ascii=False, default=str),
-                    },
-                ],
-                response_format={"type": "json_object"},
-            )
-            return _parse_wire_json(comp.choices[0].message.content or "", wire_cls)
+        parsed, raw = await parse_structured_completion(
+            self.client,
+            model=self.model_name,
+            messages=messages,
+            response_format=wire_cls,
+            fallback_system_instruction=(
+                f"{system_prompt}\nReturn ONLY JSON matching keys: {fallback_keys_hint}."
+            ),
+            temperature=0.0,
+            max_tokens=max_tokens,
+            timeout=self.timeout,
+        )
+        if parsed is not None:
+            return parsed
+        return _parse_wire_json(raw, wire_cls)
 
     async def _synthesis_stream(
         self,
@@ -733,7 +713,7 @@ class AgenticRouter:
                 payload=payload,
                 wire_cls=_SupervisorVerifyWire,
                 fallback_keys_hint="passed, feedback, corrective_instruction",
-                max_tokens=350,
+                max_tokens=1024,
             )
 
             writer(

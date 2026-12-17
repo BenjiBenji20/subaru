@@ -209,3 +209,118 @@ class TestOpenAIClientConfig:
             assert client.api_key == "vlm-key"
         finally:
             await client.close()
+
+
+class TestStructuredCompletionRecovery:
+    """Model-agnostic structured output recovery (reasoning models + json_object fallback)."""
+
+    def test_optional_reasoning_kwargs_and_resolved_router_model(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "LLM_REASONING_EFFORT", None)
+        assert openai_module.optional_reasoning_kwargs() == {}
+
+        monkeypatch.setattr(settings, "LLM_REASONING_EFFORT", "low")
+        assert openai_module.optional_reasoning_kwargs() == {"reasoning_effort": "low"}
+        assert openai_module.optional_reasoning_kwargs("none") == {"reasoning_effort": "none"}
+
+        monkeypatch.setattr(settings, "MAIN_LLM_MODEL_NAME", "main-model")
+        monkeypatch.setattr(settings, "ROUTER_LLM_MODEL_NAME", None)
+        assert settings.resolved_router_model_name == "main-model"
+
+        monkeypatch.setattr(settings, "ROUTER_LLM_MODEL_NAME", "fast-router-model")
+        assert settings.resolved_router_model_name == "fast-router-model"
+
+    @pytest.mark.asyncio
+    async def test_parse_structured_recovers_from_length_finish_reason_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock
+        from openai import LengthFinishReasonError
+        from pydantic import BaseModel
+
+        class _SampleWire(BaseModel):
+            answer: str
+
+        monkeypatch.setattr(settings, "LLM_REASONING_EFFORT", None)
+        monkeypatch.setattr(settings, "LLM_STRUCTURED_MAX_TOKENS_CAP", 4096)
+
+        truncated_completion = MagicMock()
+        parsed_ok = _SampleWire(answer="ok")
+        ok_resp = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(parsed=parsed_ok, content='{"answer":"ok"}'))]
+        )
+
+        mock_client = MagicMock()
+        mock_client.chat.completions.parse = AsyncMock(
+            side_effect=[
+                LengthFinishReasonError(completion=truncated_completion),
+                ok_resp,
+            ]
+        )
+
+        parsed, _ = await openai_module.parse_structured_completion(
+            mock_client,
+            model="any-reasoning-model",
+            messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}],
+            response_format=_SampleWire,
+            fallback_system_instruction="sys json",
+            max_tokens=512,
+        )
+        assert parsed == parsed_ok
+        assert mock_client.chat.completions.parse.await_count == 2
+        first_call = mock_client.chat.completions.parse.await_args_list[0].kwargs
+        second_call = mock_client.chat.completions.parse.await_args_list[1].kwargs
+        assert first_call["max_tokens"] == 512
+        assert second_call["max_tokens"] == 2048
+        assert "reasoning_effort" not in first_call
+
+    @pytest.mark.asyncio
+    async def test_parse_structured_strips_rejected_reasoning_effort_and_falls_back_to_json_object(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock
+        import httpx
+        from openai import BadRequestError
+        from pydantic import BaseModel
+
+        class _SampleWire(BaseModel):
+            answer: str
+
+        monkeypatch.setattr(settings, "LLM_REASONING_EFFORT", "none")
+        req = httpx.Request("POST", "https://example.test/v1/chat/completions")
+        bad_req = BadRequestError(
+            "unsupported param",
+            response=httpx.Response(400, request=req),
+            body={"error": "unsupported"},
+        )
+
+        mock_client = MagicMock()
+        mock_client.chat.completions.parse = AsyncMock(side_effect=[bad_req, bad_req])
+        mock_client.chat.completions.create = AsyncMock(
+            return_value=SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        finish_reason="stop",
+                        message=SimpleNamespace(content='{"answer":"fallback-ok"}'),
+                    )
+                ]
+            )
+        )
+
+        parsed, raw = await openai_module.parse_structured_completion(
+            mock_client,
+            model="local-llama",
+            messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}],
+            response_format=_SampleWire,
+            fallback_system_instruction="sys json",
+            max_tokens=1024,
+        )
+        assert parsed is None
+        assert raw == '{"answer":"fallback-ok"}'
+        # First tried with reasoning_effort, retried parse without it, then fell back to json_object
+        assert mock_client.chat.completions.parse.await_args_list[0].kwargs["reasoning_effort"] == "none"
+        assert "reasoning_effort" not in mock_client.chat.completions.parse.await_args_list[1].kwargs
+        assert mock_client.chat.completions.create.await_count == 1

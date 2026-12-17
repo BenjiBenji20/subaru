@@ -2,8 +2,10 @@ import json
 from uuid import UUID
 from loguru import logger
 from fastapi import Depends
+from fastapi.params import Depends as DependsParam
 import redis.asyncio as aioredis
 
+from clients.redis_client import redis_client
 from database.cache_session import get_async_cache
 from core.settings import settings
 
@@ -22,7 +24,22 @@ end
 class MaintainCacheKeyUtils:
     
     def __init__(self, async_cache: aioredis.Redis = Depends(get_async_cache)):
-        self.async_cache = async_cache
+        # When instantiated directly outside FastAPI DI (e.g., background tasks or
+        # PersonalMemoryService), the default evaluates to a Depends marker instead
+        # of an actual Redis client. Unwrap it and lazily resolve redis_client().
+        self._async_cache: aioredis.Redis | None = (
+            None if isinstance(async_cache, DependsParam) else async_cache
+        )
+
+    @property
+    def async_cache(self) -> aioredis.Redis | None:
+        if self._async_cache is not None:
+            return self._async_cache
+        return redis_client()
+
+    @async_cache.setter
+    def async_cache(self, value: aioredis.Redis | None) -> None:
+        self._async_cache = None if isinstance(value, DependsParam) else value
 
     async def profile_completion_cache(self, user_id: str, is_profile_completed: bool):
         """

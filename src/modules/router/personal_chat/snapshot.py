@@ -18,7 +18,7 @@ from tenacity import (
     wait_random_exponential,
 )
 
-from clients.openai_client import get_llm_client
+from clients.openai_client import get_llm_client, optional_reasoning_kwargs
 from core.settings import settings
 from modules.model_memory.personal_chat.schema import MemoryTurnSummary
 from modules.router.personal_chat.schema import (
@@ -45,8 +45,8 @@ class SnapshotRouter:
         self,
         model_name: str | None = None,
         temperature: float = 0.3,
-        max_tokens: int = 200,
-        timeout: float = 15.0,
+        max_tokens: int = 1024,
+        timeout: float = 20.0,
         client: AsyncOpenAI | None = None,
     ):
         self.client = client if client is not None else get_llm_client()
@@ -85,6 +85,7 @@ class SnapshotRouter:
                 {"role": "system", "content": instruction},
                 {"role": "user", "content": query},
             ],
+            **optional_reasoning_kwargs(),
         )
 
     @retry(
@@ -116,6 +117,7 @@ class SnapshotRouter:
                 {"role": "system", "content": instruction},
                 {"role": "user", "content": query},
             ],
+            **optional_reasoning_kwargs(),
         )
 
     def _build_instruction(self, request: SnapshotRequest) -> str:

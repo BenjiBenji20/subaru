@@ -1,6 +1,9 @@
+from typing import Any
 from urllib.parse import urlparse
 
-from openai import AsyncOpenAI
+from loguru import logger
+from openai import AsyncOpenAI, BadRequestError, LengthFinishReasonError
+from pydantic import BaseModel
 
 from core.settings import settings
 
@@ -169,3 +172,136 @@ async def close_model_connection() -> None:
                 first_err = exc
     if first_err is not None:
         raise first_err
+
+
+def optional_reasoning_kwargs(reasoning_effort: str | None = None) -> dict[str, Any]:
+    """Return ``{"reasoning_effort": ...}`` only when explicitly configured, else ``{}``.
+
+    Omitting the parameter when unset keeps calls 100% compatible with non-reasoning
+    models and strict OpenAI-compatible servers (Ollama, llama.cpp, vLLM).
+    """
+    effort = reasoning_effort if reasoning_effort is not None else settings.LLM_REASONING_EFFORT
+    if not effort:
+        return {}
+    cleaned = str(effort).strip().lower()
+    return {"reasoning_effort": cleaned} if cleaned else {}
+
+
+def _expanded_token_ceiling(current_max_tokens: int) -> int:
+    cap = max(1024, int(settings.LLM_STRUCTURED_MAX_TOKENS_CAP))
+    return min(max(current_max_tokens * 3, 2048), cap)
+
+
+async def parse_structured_completion(
+    client: AsyncOpenAI,
+    *,
+    model: str,
+    messages: list[dict[str, Any]],
+    response_format: type[BaseModel],
+    fallback_system_instruction: str,
+    temperature: float = 0.0,
+    max_tokens: int = 1024,
+    timeout: float = 30.0,
+    reasoning_effort: str | None = None,
+) -> tuple[BaseModel | None, str]:
+    """Model-agnostic structured output call with automatic ``LengthFinishReasonError`` recovery.
+
+    Works identically across non-reasoning models (which stop at EOS immediately) and
+    reasoning/thinking models (which consume thinking tokens inside ``max_tokens``):
+    1. Calls ``client.chat.completions.parse(..., response_format=response_format)``.
+    2. If ``LengthFinishReasonError`` occurs (thinking budget exhausted before JSON finished),
+       automatically retries once with an expanded ``max_tokens`` ceiling.
+    3. If ``BadRequestError`` occurs (provider rejects ``reasoning_effort`` or strict
+       ``json_schema``), retries cleanly via ``json_object`` fallback (also expanding tokens
+       once if ``finish_reason == "length"`` with empty/truncated content).
+    """
+    extra_kwargs = optional_reasoning_kwargs(reasoning_effort)
+
+    async def _attempt_parse(token_limit: int, kwargs: dict[str, Any]) -> tuple[BaseModel | None, str]:
+        comp = await client.chat.completions.parse(
+            model=model,
+            temperature=temperature,
+            max_tokens=token_limit,
+            timeout=timeout,
+            messages=messages,  # type: ignore[arg-type]
+            response_format=response_format,
+            **kwargs,
+        )
+        msg = comp.choices[0].message if comp.choices else None
+        if msg is None:
+            return None, ""
+        return getattr(msg, "parsed", None), (getattr(msg, "content", None) or "")
+
+    async def _attempt_json_fallback(token_limit: int) -> tuple[BaseModel | None, str]:
+        fallback_messages = [
+            {"role": "system", "content": fallback_system_instruction},
+            *messages[1:],
+        ]
+        comp = await client.chat.completions.create(
+            model=model,
+            temperature=temperature,
+            max_tokens=token_limit,
+            timeout=timeout,
+            messages=fallback_messages,  # type: ignore[arg-type]
+            response_format={"type": "json_object"},
+        )
+        choice = comp.choices[0] if comp.choices else None
+        content = (choice.message.content or "") if choice and choice.message else ""
+        finish_reason = getattr(choice, "finish_reason", None) if choice else None
+        if finish_reason == "length" and token_limit < _expanded_token_ceiling(token_limit):
+            expanded = _expanded_token_ceiling(token_limit)
+            logger.info(
+                "Structured json_object output hit finish_reason='length' at max_tokens=%d; "
+                "retrying once with max_tokens=%d.",
+                token_limit,
+                expanded,
+            )
+            comp2 = await client.chat.completions.create(
+                model=model,
+                temperature=temperature,
+                max_tokens=expanded,
+                timeout=timeout,
+                messages=fallback_messages,  # type: ignore[arg-type]
+                response_format={"type": "json_object"},
+            )
+            content = (
+                (comp2.choices[0].message.content or "")
+                if comp2.choices and comp2.choices[0].message
+                else ""
+            )
+        return None, content
+
+    try:
+        return await _attempt_parse(max_tokens, extra_kwargs)
+    except LengthFinishReasonError:
+        expanded = _expanded_token_ceiling(max_tokens)
+        if expanded <= max_tokens:
+            raise
+        logger.info(
+            "Model '%s' hit LengthFinishReasonError at max_tokens=%d; "
+            "retrying structured parse with max_tokens=%d.",
+            model,
+            max_tokens,
+            expanded,
+        )
+        return await _attempt_parse(expanded, extra_kwargs)
+    except BadRequestError as exc:
+        if extra_kwargs:
+            logger.info(
+                "Provider rejected reasoning_effort (%s); retrying structured parse without it.",
+                exc,
+            )
+            try:
+                return await _attempt_parse(max_tokens, {})
+            except LengthFinishReasonError:
+                expanded = _expanded_token_ceiling(max_tokens)
+                if expanded <= max_tokens:
+                    raise
+                return await _attempt_parse(expanded, {})
+            except BadRequestError:
+                pass
+        logger.info(
+            "Provider rejected strict json_schema (%s); falling back to json_object.",
+            exc,
+        )
+        return await _attempt_json_fallback(max_tokens)

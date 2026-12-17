@@ -24,7 +24,7 @@ from openai import (
 from pydantic import BaseModel, ConfigDict, Field
 
 from clients.langgraph_checkpointer import get_langgraph_checkpointer
-from clients.openai_client import get_llm_client
+from clients.openai_client import get_llm_client, parse_structured_completion
 from core.settings import settings
 from modules.mcp_server.context import tool_request_scope
 from modules.mcp_server.dispatcher import MultiServerMCPClient
@@ -239,38 +239,23 @@ class MultiStepRouter:
             {"role": "system", "content": _SUBQUERY_SYSTEM_PROMPT},
             {"role": "user", "content": query},
         ]
-        try:
-            parsed_completion = await self.client.chat.completions.parse(
-                model=self.model_name,
-                temperature=0.0,
-                max_tokens=180,
-                timeout=12.0,
-                messages=messages,
-                response_format=_SubQueryPlanWire,
-            )
-            parsed = parsed_completion.choices[0].message.parsed
-            if parsed is not None:
-                return list(parsed.sub_queries)
-            raw = parsed_completion.choices[0].message.content or ""
-            return self._parse_subqueries_json(raw)
-        except BadRequestError:
-            fallback_prompt = (
-                f"{_SUBQUERY_SYSTEM_PROMPT}\n"
-                'Return ONLY JSON: {"sub_queries": ["..."]}.'
-            )
-            completion = await self.client.chat.completions.create(
-                model=self.model_name,
-                temperature=0.0,
-                max_tokens=180,
-                timeout=12.0,
-                messages=[
-                    {"role": "system", "content": fallback_prompt},
-                    {"role": "user", "content": query},
-                ],
-                response_format={"type": "json_object"},
-            )
-            raw = completion.choices[0].message.content or ""
-            return self._parse_subqueries_json(raw)
+        fallback_prompt = (
+            f"{_SUBQUERY_SYSTEM_PROMPT}\n"
+            'Return ONLY JSON: {"sub_queries": ["..."]}.'
+        )
+        parsed, raw = await parse_structured_completion(
+            self.client,
+            model=self.model_name,
+            messages=messages,
+            response_format=_SubQueryPlanWire,
+            fallback_system_instruction=fallback_prompt,
+            temperature=0.0,
+            max_tokens=1024,
+            timeout=20.0,
+        )
+        if parsed is not None:
+            return list(parsed.sub_queries)  # type: ignore[attr-defined]
+        return self._parse_subqueries_json(raw)
 
     @staticmethod
     def _parse_subqueries_json(raw: str) -> list[str]:

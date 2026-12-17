@@ -1,4 +1,3 @@
-evals/results/
 notebook_tests/
 .AGENTS.DEVELOPMENT.PLAN/
 *.duckdb

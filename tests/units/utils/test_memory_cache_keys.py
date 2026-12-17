@@ -121,3 +121,22 @@ async def test_memory_read_helpers_and_batch_turn_caching() -> None:
     assert pipe.set.call_count == 2
     for call in pipe.set.call_args_list:
         assert call.kwargs["ex"] == MEMORY_HOT_CACHE_TTL_SEC
+
+
+@pytest.mark.asyncio
+async def test_direct_instantiation_unwraps_fastapi_depends_and_uses_redis_singleton(
+    mock_redis_client,
+) -> None:
+    """Direct MaintainCacheKeyUtils() outside FastAPI DI must resolve redis_client(), not Depends."""
+    conv_id = uuid4()
+    utils = MaintainCacheKeyUtils()
+
+    assert utils.async_cache is mock_redis_client
+    acquired = await utils.acquire_memory_write_lock(conv_id, "tok-direct")
+    assert acquired is True
+    mock_redis_client.set.assert_awaited_once_with(
+        name=f"memory:lock:{conv_id}",
+        value="tok-direct",
+        nx=True,
+        ex=MEMORY_WRITE_LOCK_TTL_SEC,
+    )

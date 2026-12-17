@@ -27,7 +27,7 @@ from tenacity import (
     wait_random_exponential,
 )
 
-from clients.openai_client import get_llm_client
+from clients.openai_client import get_llm_client, parse_structured_completion
 from core.settings import settings
 from modules.model_memory.personal_chat.schema import (
     ConversationMemoryPort,
@@ -130,8 +130,8 @@ class QueryRouter:
         self,
         model_name: str | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 150,
-        timeout: float = 10.0,
+        max_tokens: int = 1024,
+        timeout: float = 20.0,
         min_snapshot_confidence: float = 0.70,
         client: AsyncOpenAI | None = None,
         snapshot_router: SnapshotRouter | None = None,
@@ -141,7 +141,7 @@ class QueryRouter:
         memory_service: ConversationMemoryPort | None = None,
         checkpointer: BaseCheckpointSaver | None = None,
     ):
-        self.model_name = model_name or settings.MAIN_LLM_MODEL_NAME
+        self.model_name = model_name or settings.resolved_router_model_name
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout
@@ -223,42 +223,23 @@ class QueryRouter:
             {"role": "user", "content": self._build_user_payload(request)},
         ]
 
-        try:
-            parsed_completion = await self.client.chat.completions.parse(
-                model=self.model_name,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-                timeout=self.timeout,
-                messages=messages,
-                response_format=_RoutingLLMResponse,
-            )
-            parsed = parsed_completion.choices[0].message.parsed
-            if parsed is not None:
-                return parsed
-            raw_content = parsed_completion.choices[0].message.content or ""
-            return self._parse_raw_json(raw_content)
-        except BadRequestError as exc:
-            logger.info(
-                "Router provider rejected strict json_schema (%s); falling back to json_object.",
-                exc,
-            )
-            fallback_instruction = (
-                f"{_ROUTER_SYSTEM_INSTRUCTION}\n"
-                'Return ONLY JSON with keys: "route", "confidence", "reason", "needs_clarification".'
-            )
-            completion = await self.client.chat.completions.create(
-                model=self.model_name,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-                timeout=self.timeout,
-                messages=[
-                    {"role": "system", "content": fallback_instruction},
-                    {"role": "user", "content": self._build_user_payload(request)},
-                ],
-                response_format={"type": "json_object"},
-            )
-            raw_content = completion.choices[0].message.content or ""
-            return self._parse_raw_json(raw_content)
+        fallback_instruction = (
+            f"{_ROUTER_SYSTEM_INSTRUCTION}\n"
+            'Return ONLY JSON with keys: "route", "confidence", "reason", "needs_clarification".'
+        )
+        parsed, raw_content = await parse_structured_completion(
+            self.client,
+            model=self.model_name,
+            messages=messages,
+            response_format=_RoutingLLMResponse,
+            fallback_system_instruction=fallback_instruction,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+            timeout=self.timeout,
+        )
+        if parsed is not None:
+            return parsed  # type: ignore[return-value]
+        return self._parse_raw_json(raw_content)
 
     @staticmethod
     def _parse_raw_json(raw_content: str) -> _RoutingLLMResponse:

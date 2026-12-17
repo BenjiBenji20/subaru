@@ -10,6 +10,7 @@ from openai import (
     AsyncOpenAI,
     BadRequestError,
     InternalServerError,
+    LengthFinishReasonError,
     RateLimitError,
 )
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,7 +21,7 @@ from tenacity import (
     wait_random_exponential,
 )
 
-from clients.openai_client import get_llm_client
+from clients.openai_client import get_llm_client, optional_reasoning_kwargs
 from core.settings import settings
 from modules.model_memory.personal_chat.schema import (
     SummarizerInput,
@@ -106,13 +107,13 @@ class MemorySummarizerEngine:
         self,
         model_name: str | None = None,
         temperature: float = 0.1,
-        max_tokens: int = 1100,
-        timeout: float = 30.0,
+        max_tokens: int = 2500,
+        timeout: float = 45.0,
         client: AsyncOpenAI | None = None,
     ) -> None:
         self.client = client if client is not None else get_llm_client()
         self.model_name = (
-            model_name if model_name is not None else settings.MAIN_LLM_MODEL_NAME
+            model_name if model_name is not None else settings.resolved_router_model_name
         )
         self.temperature = temperature
         self.max_tokens = max_tokens
@@ -131,17 +132,23 @@ class MemorySummarizerEngine:
         stop=stop_after_attempt(3),
         reraise=True,
     )
-    async def _parse_structured(self, user_prompt: str) -> Any:
+    async def _parse_structured(
+        self,
+        user_prompt: str,
+        *,
+        max_tokens_override: int | None = None,
+    ) -> Any:
         return await self.client.chat.completions.parse(
             model=self.model_name,
             temperature=self.temperature,
-            max_tokens=self.max_tokens,
+            max_tokens=max_tokens_override or self.max_tokens,
             timeout=self.timeout,
             response_format=_SummarizerLLMResponse,
             messages=[
                 {"role": "system", "content": _SYSTEM_INSTRUCTION},
                 {"role": "user", "content": user_prompt},
             ],
+            **optional_reasoning_kwargs(),
         )
 
     @retry(
@@ -192,9 +199,26 @@ class MemorySummarizerEngine:
             return self._build_fallback_output(input_data)
 
     async def _invoke_llm_for_dict(self, user_prompt: str) -> dict[str, Any]:
-        """Use native Structured Outputs (`parse`), falling back to `json_object` if provider rejects `json_schema`."""
+        """Use native Structured Outputs (`parse`), recovering from length truncation or schema rejection."""
         try:
-            completion = await self._parse_structured(user_prompt)
+            try:
+                completion = await self._parse_structured(user_prompt)
+            except LengthFinishReasonError:
+                expanded = min(
+                    max(self.max_tokens * 2, 3000),
+                    max(1024, int(settings.LLM_STRUCTURED_MAX_TOKENS_CAP)),
+                )
+                if expanded <= self.max_tokens:
+                    raise
+                logger.info(
+                    "Summarizer hit LengthFinishReasonError at max_tokens=%d; retrying with max_tokens=%d.",
+                    self.max_tokens,
+                    expanded,
+                )
+                completion = await self._parse_structured(
+                    user_prompt,
+                    max_tokens_override=expanded,
+                )
             message = completion.choices[0].message if completion.choices else None
             if message is None:
                 raise ValueError("LLM returned empty choices.")
