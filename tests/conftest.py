@@ -430,7 +430,7 @@ async def async_client(
     mock_postgres_session: AsyncSession,
     mock_redis_client: SimpleNamespace,
 ) -> AsyncGenerator[AsyncClient, None]:
-    """Async HTTP client fixture wired to P6's isolated Postgres and Redis fixtures."""
+    """Async HTTP client fixture wired to server's isolated Postgres and Redis fixtures."""
     from database.cache_session import get_async_cache
     from database.db_session import get_async_db
     from main import app
