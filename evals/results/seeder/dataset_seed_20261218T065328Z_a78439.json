@@ -1,0 +1,372 @@
+{
+  "run_id": "dataset_seed_20261218T065328Z_a78439",
+  "status": "in_progress",
+  "started_at_utc": "2026-12-18T06:53:28Z",
+  "updated_at_utc": "2026-12-18T07:17:49Z",
+  "git": {
+    "commit_sha": "5c4b2a2",
+    "branch": "main",
+    "is_dirty": true
+  },
+  "dataset_dir": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset",
+  "user_id": "01a25b31-b6ec-7739-9eb5-1fb9c882f66c",
+  "collection_name": "rem_user_01a25b31-b6ec-7739-9eb5-1fb9c882f66c",
+  "dry_run": false,
+  "upload_source_to_s3": true,
+  "counts": {
+    "succeeded": 8,
+    "skipped_duplicate": 0,
+    "failed": 1,
+    "pending_dry_run": 0,
+    "discovered_total": 30,
+    "selected_total": 30,
+    "skipped_discovery": 33,
+    "total_chunks_indexed": 429
+  },
+  "vlm_telemetry": {
+    "primary_model": "gemini-2.5-flash",
+    "fallback_model": "gemini-2.5-flash",
+    "using_eval_fallback": false,
+    "primary_calls": 34,
+    "fallback_calls": 0,
+    "primary_retries": 0,
+    "fallback_retries": 0,
+    "failover_triggered_at_utc": null,
+    "failover_triggered_file": null,
+    "failover_reason": null
+  },
+  "skipped_discovery_files": [
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\code\\AssetRenderer.tsx",
+      "reason": "unsupported_or_filtered_extension (.tsx)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\code\\auth_model.py",
+      "reason": "unsupported_or_filtered_extension (.py)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\code\\auth_repository.py",
+      "reason": "unsupported_or_filtered_extension (.py)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\code\\auth_router.py",
+      "reason": "unsupported_or_filtered_extension (.py)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\code\\auth_schema.py",
+      "reason": "unsupported_or_filtered_extension (.py)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\code\\auth_service.py",
+      "reason": "unsupported_or_filtered_extension (.py)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\code\\SanityVideoPlayer.tsx",
+      "reason": "unsupported_or_filtered_extension (.tsx)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\code\\SmartImage.tsx",
+      "reason": "unsupported_or_filtered_extension (.tsx)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\code\\VimeoPlayer.tsx",
+      "reason": "unsupported_or_filtered_extension (.tsx)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\code\\YouTubePlayer.tsx",
+      "reason": "unsupported_or_filtered_extension (.tsx)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\adaptive-tool-retrieval.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\API_ENDPOINTS.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\architecture-and-clients.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\chunking-pipeline.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\client-configuration.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\DEPENDENCIES.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\e2e_routes_analysis.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\embedding-pipeline.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\ERD.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\JWTVALIDATOR_README.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\mcp-tool-permission-registry.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\memory-topic-buckets.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\payment-&-admin-dashboard-system.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\query-router.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\resource-access-and-abac.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\retrieval-pipeline.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\router_memory_analysis.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\summarization_and_memory_injection.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\md\\turn-tracker-and-stagnation.md",
+      "reason": "unsupported_or_filtered_extension (.md)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\spreadsheet\\Amazon_Products.csv",
+      "reason": "unsupported_or_filtered_extension (.csv)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\spreadsheet\\Financial Sample.xlsx",
+      "reason": "unsupported_or_filtered_extension (.xlsx)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\spreadsheet\\Sales_dataset.xlsx",
+      "reason": "unsupported_or_filtered_extension (.xlsx)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\spreadsheet\\schema_aware_chunking_test_data.xlsx",
+      "reason": "unsupported_or_filtered_extension (.xlsx)"
+    }
+  ],
+  "results": [
+    {
+      "file": "pdfs/0707.1913v3.pdf",
+      "filename": "0707.1913v3.pdf",
+      "file_type": "pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 675751,
+      "content_hash": "f8fb7257ec9b714077560dd445f30230b229677b9d13c557c3132c5ba191bd71",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287ed-6a26-72c7-bee5-2c5a721673d8",
+      "chunks": {
+        "total": 47,
+        "text": 34,
+        "table": 3,
+        "image": 10,
+        "code": 0,
+        "embedded": 47
+      },
+      "duration_sec": 150.59,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "pdfs/0801.0253v1.pdf",
+      "filename": "0801.0253v1.pdf",
+      "file_type": "pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 327033,
+      "content_hash": "a7ed3a4a6e93c92090516bedfad73416c63650e7c549158fce7143d02584ffca",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287ef-b918-7f48-88f5-47ddeb0720e7",
+      "chunks": {
+        "total": 12,
+        "text": 10,
+        "table": 2,
+        "image": 0,
+        "code": 0,
+        "embedded": 12
+      },
+      "duration_sec": 54.02,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "pdfs/0808.0521v1.pdf",
+      "filename": "0808.0521v1.pdf",
+      "file_type": "pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 442252,
+      "content_hash": "fbd2ccc0fc5366ddb44e57c6ba5ccb189b550d7e2a9be51c7bc4b533ab206b0e",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287f0-9379-75ae-a1b8-9f08826f5012",
+      "chunks": {
+        "total": 74,
+        "text": 71,
+        "table": 3,
+        "image": 0,
+        "code": 0,
+        "embedded": 74
+      },
+      "duration_sec": 192.29,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "pdfs/1312.7832v12.pdf",
+      "filename": "1312.7832v12.pdf",
+      "file_type": "pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 453842,
+      "content_hash": "9b57c0acd8c0731d881a131018ad73c40c65e1207c14c9b477c81b30f9882aef",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287f3-89ba-7392-be18-fe736bcb0075",
+      "chunks": {
+        "total": 161,
+        "text": 152,
+        "table": 9,
+        "image": 0,
+        "code": 0,
+        "embedded": 161
+      },
+      "duration_sec": 296.12,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "pdfs/1403.2004v1.pdf",
+      "filename": "1403.2004v1.pdf",
+      "file_type": "pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 395716,
+      "content_hash": "af29124dd681ceb7366c56fa5e48fda4a0425859a2bace1f0276dac00d23c3a3",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287f8-16b7-71a8-b9d0-d0191acd059d",
+      "chunks": {
+        "total": 24,
+        "text": 16,
+        "table": 1,
+        "image": 7,
+        "code": 0,
+        "embedded": 24
+      },
+      "duration_sec": 147.17,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "pdfs/1501.06587v1.pdf",
+      "filename": "1501.06587v1.pdf",
+      "file_type": "pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 391963,
+      "content_hash": "f866982d77a1ccdaf556733b856ed54b3061fcbc2721ff256bd6a3bbcb1e4a57",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287fa-6086-7be9-b63c-75c1a7cf57b7",
+      "chunks": {
+        "total": 64,
+        "text": 57,
+        "table": 7,
+        "image": 0,
+        "code": 0,
+        "embedded": 64
+      },
+      "duration_sec": 205.94,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "pdfs/1605.04515v9.pdf",
+      "filename": "1605.04515v9.pdf",
+      "file_type": "pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 203639,
+      "content_hash": "f1bd0601d7e69bf5f88b66de3030b4d15035ee9eeebf56c064e380d9910f90f4",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287fd-839d-7e41-b10c-0f67179cd091",
+      "chunks": {
+        "total": 16,
+        "text": 16,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 16
+      },
+      "duration_sec": 34.29,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "pdfs/1606.08207v3.pdf",
+      "filename": "1606.08207v3.pdf",
+      "file_type": "pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 3980932,
+      "content_hash": "638220635ef00b2eea1371a623115e0cfe15fd522dfcafed25c0b857c5e66202",
+      "status": "failed",
+      "existing_document_id": null,
+      "document_id": "01a287fe-136d-7c53-8a75-7a0dc4424f86",
+      "chunks": {
+        "total": 0,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 0
+      },
+      "duration_sec": 265.52,
+      "vlm_mode": "primary",
+      "error": ""
+    },
+    {
+      "file": "pdfs/1606.08970v4.pdf",
+      "filename": "1606.08970v4.pdf",
+      "file_type": "pdf",
+      "mime_type": "application/pdf",
+      "size_bytes": 254454,
+      "content_hash": "60c0fffb44e38318cd60ef6a59fed0488b3752a1edb8b5b836a76a6d4507d5ca",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a28802-1bbb-74f0-84c1-deabcbdace6c",
+      "chunks": {
+        "total": 31,
+        "text": 31,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 31
+      },
+      "duration_sec": 100.43,
+      "vlm_mode": "primary",
+      "error": null
+    }
+  ]
+}

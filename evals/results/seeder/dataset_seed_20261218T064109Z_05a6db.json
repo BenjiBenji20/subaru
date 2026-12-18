@@ -1,0 +1,844 @@
+{
+  "run_id": "dataset_seed_20261218T064109Z_05a6db",
+  "status": "in_progress",
+  "started_at_utc": "2026-12-18T06:41:09Z",
+  "updated_at_utc": "2026-12-18T06:45:50Z",
+  "git": {
+    "commit_sha": "5c4b2a2",
+    "branch": "main",
+    "is_dirty": true
+  },
+  "dataset_dir": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset",
+  "user_id": "01a25b31-b6ec-7739-9eb5-1fb9c882f66c",
+  "collection_name": "rem_user_01a25b31-b6ec-7739-9eb5-1fb9c882f66c",
+  "dry_run": false,
+  "upload_source_to_s3": true,
+  "counts": {
+    "succeeded": 31,
+    "skipped_duplicate": 0,
+    "failed": 0,
+    "pending_dry_run": 0,
+    "discovered_total": 33,
+    "selected_total": 33,
+    "skipped_discovery": 30,
+    "total_chunks_indexed": 527
+  },
+  "vlm_telemetry": {
+    "primary_model": "gemini-2.5-flash",
+    "fallback_model": "gemini-2.5-flash",
+    "using_eval_fallback": false,
+    "primary_calls": 0,
+    "fallback_calls": 0,
+    "primary_retries": 0,
+    "fallback_retries": 0,
+    "failover_triggered_at_utc": null,
+    "failover_triggered_file": null,
+    "failover_reason": null
+  },
+  "skipped_discovery_files": [
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\0707.1913v3.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\0801.0253v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\0808.0521v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1312.7832v12.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1403.2004v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1501.06587v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1605.04515v9.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1606.08207v3.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1606.08970v4.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1607.06330v2.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1612.03551v3.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1701.08711v5.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1702.07324v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1703.08701v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1707.06151v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1707.08446v2.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1708.04326v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1708.09151v3.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1708.09157v7.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1711.00155v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1711.07404v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1711.08058v2.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1801.09637v2.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1802.09957v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1803.02238v2.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1803.10547v3.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1804.00804v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1804.00805v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1804.00806v1.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    },
+    {
+      "path": "C:\\Users\\imper\\Documents\\projects\\workspace\\dataset\\pdfs\\1804.01189v2.pdf",
+      "reason": "unsupported_or_filtered_extension (.pdf)"
+    }
+  ],
+  "results": [
+    {
+      "file": "code/AssetRenderer.tsx",
+      "filename": "AssetRenderer.tsx",
+      "file_type": "tsx",
+      "mime_type": "application/typescript",
+      "size_bytes": 1260,
+      "content_hash": "09fd2d87481b511740b77571814bbd228a1ab8762e57387bb8df8dec65d4aa7a",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e2-204f-762a-b388-7af5d1a3bfbf",
+      "chunks": {
+        "total": 1,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 1,
+        "embedded": 1
+      },
+      "duration_sec": 8.07,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "code/auth_model.py",
+      "filename": "auth_model.py",
+      "file_type": "py",
+      "mime_type": "text/x-python",
+      "size_bytes": 3416,
+      "content_hash": "51f2023e482f4c42b169593011b907c26ae5eb2e83cb376499acce47391ba60c",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e2-4212-739f-a0de-e7365d01e873",
+      "chunks": {
+        "total": 5,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 5,
+        "embedded": 5
+      },
+      "duration_sec": 3.34,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "code/auth_repository.py",
+      "filename": "auth_repository.py",
+      "file_type": "py",
+      "mime_type": "text/x-python",
+      "size_bytes": 4294,
+      "content_hash": "f9024b20d7f2cece52907559df76e0e23aea5c33d44f6c997b22632dce439b8e",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e2-5993-70e6-b1af-9ef28141e5d7",
+      "chunks": {
+        "total": 6,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 6,
+        "embedded": 6
+      },
+      "duration_sec": 4.82,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "code/auth_router.py",
+      "filename": "auth_router.py",
+      "file_type": "py",
+      "mime_type": "text/x-python",
+      "size_bytes": 7933,
+      "content_hash": "6be75a72e5895bc0267bb8afc6892db42f269a84d0080767766893363bcb04bf",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e2-6d59-7e8b-a625-c25e98bc4911",
+      "chunks": {
+        "total": 11,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 11,
+        "embedded": 11
+      },
+      "duration_sec": 7.4,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "code/auth_schema.py",
+      "filename": "auth_schema.py",
+      "file_type": "py",
+      "mime_type": "text/x-python",
+      "size_bytes": 3477,
+      "content_hash": "efc5c96db9d3fff061839ca921f09b38e53a769e2188c340d605cc590e990cea",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e2-9892-731d-a612-8c98acaaf0a4",
+      "chunks": {
+        "total": 3,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 3,
+        "embedded": 3
+      },
+      "duration_sec": 6.05,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "code/auth_service.py",
+      "filename": "auth_service.py",
+      "file_type": "py",
+      "mime_type": "text/x-python",
+      "size_bytes": 33088,
+      "content_hash": "191097dcad3430ff9b1b814c3d9accee2f728d0a786bb4e28869bf224077542b",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e2-abfc-795e-b475-3f0328575711",
+      "chunks": {
+        "total": 41,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 41,
+        "embedded": 41
+      },
+      "duration_sec": 9.47,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "code/SanityVideoPlayer.tsx",
+      "filename": "SanityVideoPlayer.tsx",
+      "file_type": "tsx",
+      "mime_type": "application/typescript",
+      "size_bytes": 1575,
+      "content_hash": "585ebd9c2a9be4ba8ef6ab621ed5f72ddb03c04e52dab730dd242b8bd2fa650f",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e2-d685-769a-979f-7a164676854a",
+      "chunks": {
+        "total": 2,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 2,
+        "embedded": 2
+      },
+      "duration_sec": 3.68,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "code/SmartImage.tsx",
+      "filename": "SmartImage.tsx",
+      "file_type": "tsx",
+      "mime_type": "application/typescript",
+      "size_bytes": 949,
+      "content_hash": "44cb7a078ae0e27e5223caf351d4ccc241434c6efb56875d61a4a618634e7837",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e2-edee-7342-adc3-3b8db821b163",
+      "chunks": {
+        "total": 1,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 1,
+        "embedded": 1
+      },
+      "duration_sec": 5.8,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "code/VimeoPlayer.tsx",
+      "filename": "VimeoPlayer.tsx",
+      "file_type": "tsx",
+      "mime_type": "application/typescript",
+      "size_bytes": 1625,
+      "content_hash": "630cd87bf215754f8353787a0a722717646a3228b0ec434f62fbc34bf5b031a3",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e3-06f3-7d90-bf87-c1822e23b633",
+      "chunks": {
+        "total": 2,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 2,
+        "embedded": 2
+      },
+      "duration_sec": 6.11,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "code/YouTubePlayer.tsx",
+      "filename": "YouTubePlayer.tsx",
+      "file_type": "tsx",
+      "mime_type": "application/typescript",
+      "size_bytes": 2268,
+      "content_hash": "1de226489ecd8512bdd17dc58f34f5d25ce831a410af86db3267f65b005371a8",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e3-23ad-7e7e-ad2a-73d85b9453e4",
+      "chunks": {
+        "total": 5,
+        "text": 0,
+        "table": 0,
+        "image": 0,
+        "code": 5,
+        "embedded": 5
+      },
+      "duration_sec": 7.26,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/adaptive-tool-retrieval.md",
+      "filename": "adaptive-tool-retrieval.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 8643,
+      "content_hash": "6ee1431c6865a2397a7cf77dcac8cb80aec40c4309be33aae527b120db7431d2",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e3-4597-7a64-9f1c-cf91e61b2ebe",
+      "chunks": {
+        "total": 9,
+        "text": 9,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 9
+      },
+      "duration_sec": 14.25,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/API_ENDPOINTS.md",
+      "filename": "API_ENDPOINTS.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 2998,
+      "content_hash": "8b3b883ff127c7e4df72e116b22d4c86bb30361de7be09ed49bb9a201e058f0f",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e3-8864-7e6d-9994-5b0df0e68f2f",
+      "chunks": {
+        "total": 5,
+        "text": 5,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 5
+      },
+      "duration_sec": 5.06,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/architecture-and-clients.md",
+      "filename": "architecture-and-clients.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 21798,
+      "content_hash": "ebd8e6f549ef6002135422aeedfc6e5c158282a09aec366f1d6f0a63a7dc14df",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e3-9bc7-77a3-aeea-39f30737bcbf",
+      "chunks": {
+        "total": 21,
+        "text": 21,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 21
+      },
+      "duration_sec": 7.49,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/chunking-pipeline.md",
+      "filename": "chunking-pipeline.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 7036,
+      "content_hash": "7455c1b5b5344235bac40d98cd311233af2b77e24ffb2aedfa2519abbad53e64",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e3-be82-70a6-a5f5-906ab4ddedfc",
+      "chunks": {
+        "total": 6,
+        "text": 6,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 6
+      },
+      "duration_sec": 8.22,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/client-configuration.md",
+      "filename": "client-configuration.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 22477,
+      "content_hash": "4d57ec5ba5e84e4ec35c704625116229e0aca7541f6e16180cfd2aa8507d4be1",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e3-e39a-7cc0-bc53-808e99636ea6",
+      "chunks": {
+        "total": 26,
+        "text": 26,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 26
+      },
+      "duration_sec": 23.85,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/DEPENDENCIES.md",
+      "filename": "DEPENDENCIES.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 21580,
+      "content_hash": "fdc0b6bba4e0bc67e111d021a72b11adaffb6b0225e26ab6f35ea42cd9ee2a3b",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e4-4716-77bd-8217-3132081e9b63",
+      "chunks": {
+        "total": 44,
+        "text": 44,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 44
+      },
+      "duration_sec": 7.57,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/e2e_routes_analysis.md",
+      "filename": "e2e_routes_analysis.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 11726,
+      "content_hash": "88c4aed454d1ce6faa5aec3a45977df4db48ebfe8c32858922c888027264f0a9",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e4-6917-741a-8f31-beabf261faa5",
+      "chunks": {
+        "total": 15,
+        "text": 15,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 15
+      },
+      "duration_sec": 6.51,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/embedding-pipeline.md",
+      "filename": "embedding-pipeline.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 5428,
+      "content_hash": "f141c021fb2c6789901ed7e53f614f204c2d81590b8688769b304dc854bdc88f",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e4-8795-7458-ad69-fb06b2c5e79e",
+      "chunks": {
+        "total": 5,
+        "text": 5,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 5
+      },
+      "duration_sec": 3.9,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/ERD.md",
+      "filename": "ERD.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 10654,
+      "content_hash": "2795a9cdc1e36ac73899815bb0ebdab85638d50a693f086f32a4edf533f538cf",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e4-9d8a-77e3-b1e5-6a6c1903603d",
+      "chunks": {
+        "total": 10,
+        "text": 10,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 10
+      },
+      "duration_sec": 4.6,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/JWTVALIDATOR_README.md",
+      "filename": "JWTVALIDATOR_README.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 11779,
+      "content_hash": "6f97a22c606fd9a9aafa47458d3dfc1bbdfe259ac628b1b2795e678d2d6fea7d",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e4-b315-7e21-aa47-b2b80aa33500",
+      "chunks": {
+        "total": 18,
+        "text": 18,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 18
+      },
+      "duration_sec": 6.86,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/mcp-tool-permission-registry.md",
+      "filename": "mcp-tool-permission-registry.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 8830,
+      "content_hash": "e47fa95369ea05fd6dbbbe8dfc11b61ea77e2c12d502b6d8c1bd387307169356",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e4-d6a1-72e5-81ca-dfc619278914",
+      "chunks": {
+        "total": 10,
+        "text": 10,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 10
+      },
+      "duration_sec": 7.74,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/memory-topic-buckets.md",
+      "filename": "memory-topic-buckets.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 8999,
+      "content_hash": "10e7f8431c449d6093620b383708ae60fc2ea44443ec199420ac4fa5d5553ab9",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e4-f68b-7748-8e45-c95971969542",
+      "chunks": {
+        "total": 9,
+        "text": 9,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 9
+      },
+      "duration_sec": 7.84,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/payment-&-admin-dashboard-system.md",
+      "filename": "payment-&-admin-dashboard-system.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 11150,
+      "content_hash": "3b635f03d79cadc9300328e46864b81218a8bb805fccbd1eb1c40aa5da830ff8",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e5-1b19-7c91-9e43-8aaca9bca81c",
+      "chunks": {
+        "total": 14,
+        "text": 14,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 14
+      },
+      "duration_sec": 5.96,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/query-router.md",
+      "filename": "query-router.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 7278,
+      "content_hash": "701d83c9a401f4c1885826e9d3a3a4941b15eb871f250cd20806aa5ad5e75ede",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e5-3706-7270-a424-97380f05b9c7",
+      "chunks": {
+        "total": 8,
+        "text": 8,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 8
+      },
+      "duration_sec": 5.13,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/resource-access-and-abac.md",
+      "filename": "resource-access-and-abac.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 9172,
+      "content_hash": "49e37b0942d1535fb0c32804cb8069182d1caa325f2d7cccc9a459fba336be84",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e5-50ae-7085-9dcc-e212504ad6d1",
+      "chunks": {
+        "total": 12,
+        "text": 12,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 12
+      },
+      "duration_sec": 7.49,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/retrieval-pipeline.md",
+      "filename": "retrieval-pipeline.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 10169,
+      "content_hash": "817da5fd89604bd8cd5041d8a5d751da8a3b430f40962e4b2e3a6a1f4990556d",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e5-731b-7260-a1ba-9ced6fd80e8d",
+      "chunks": {
+        "total": 12,
+        "text": 12,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 12
+      },
+      "duration_sec": 5.83,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/router_memory_analysis.md",
+      "filename": "router_memory_analysis.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 7654,
+      "content_hash": "7e07ac17341e601bfde93777ab237c0f6574fa031b57507a20853a598aa549e4",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e5-8f3c-7f6f-8285-af5418dc5aba",
+      "chunks": {
+        "total": 12,
+        "text": 12,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 12
+      },
+      "duration_sec": 5.99,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/summarization_and_memory_injection.md",
+      "filename": "summarization_and_memory_injection.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 9344,
+      "content_hash": "2b8b6fe5b086934a5a7b5e8cf992fb49f61c10868acb4edb21f4ff07ae2e07c7",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e5-ac1e-7411-a1d1-2a29d7dfc8c1",
+      "chunks": {
+        "total": 12,
+        "text": 12,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 12
+      },
+      "duration_sec": 6.4,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "md/turn-tracker-and-stagnation.md",
+      "filename": "turn-tracker-and-stagnation.md",
+      "file_type": "md",
+      "mime_type": "text/markdown",
+      "size_bytes": 9346,
+      "content_hash": "99bbd92ae3e1128fc4499c2e3740ec309f12db603a79a427a7acd9af9d3884d3",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e5-caa4-7e94-8c03-e0de20af829f",
+      "chunks": {
+        "total": 11,
+        "text": 11,
+        "table": 0,
+        "image": 0,
+        "code": 0,
+        "embedded": 11
+      },
+      "duration_sec": 6.64,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "spreadsheet/Amazon_Products.csv",
+      "filename": "Amazon_Products.csv",
+      "file_type": "csv",
+      "mime_type": "text/csv",
+      "size_bytes": 5529,
+      "content_hash": "1d8da2aafa206c08c7eb92f3a45c162f3b862e1ff88faf4c1f9ccc3b718d3cde",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e5-effb-7350-a221-2774ba5af57b",
+      "chunks": {
+        "total": 14,
+        "text": 1,
+        "table": 13,
+        "image": 0,
+        "code": 0,
+        "embedded": 14
+      },
+      "duration_sec": 10.52,
+      "vlm_mode": "primary",
+      "error": null
+    },
+    {
+      "file": "spreadsheet/Financial Sample.xlsx",
+      "filename": "Financial Sample.xlsx",
+      "file_type": "xlsx",
+      "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "size_bytes": 83418,
+      "content_hash": "c3f17156ab7c192571ecfc742e88c16a4b7243a4d4b4a420fcb68dec44e10196",
+      "status": "succeeded",
+      "existing_document_id": null,
+      "document_id": "01a287e6-18ea-7570-872d-68ac1ae2b977",
+      "chunks": {
+        "total": 177,
+        "text": 1,
+        "table": 176,
+        "image": 0,
+        "code": 0,
+        "embedded": 177
+      },
+      "duration_sec": 17.49,
+      "vlm_mode": "primary",
+      "error": null
+    }
+  ]
+}
