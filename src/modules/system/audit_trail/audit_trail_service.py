@@ -481,7 +481,7 @@ class AuditTrailService:
             logs = await self.audit_repo.query_logs_for_export(export_req)
             content, filename, _ = self._generate_export_content(logs, export_req.file_format)
 
-            export_dir = Path(tempfile.gettempdir()) / "xcom_audit_exports"
+            export_dir = Path(tempfile.gettempdir()) / "rem_audit_exports"
             export_dir.mkdir(parents=True, exist_ok=True)
             file_path = export_dir / f"{job_id}_{filename}"
             with open(file_path, "wb") as f:

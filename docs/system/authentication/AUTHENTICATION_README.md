@@ -10,7 +10,7 @@
 
 ## 1. Executive Summary & Design Intention
 
-This authentication and authorization subsystem is designed as an enterprise-grade, defense-in-depth foundation for FastAPI applications. It is engineered to serve as a robust, scalable security core for the XCOM enterprise backend.
+This authentication and authorization subsystem is designed as an enterprise-grade, defense-in-depth foundation for FastAPI applications. It is engineered to serve as a robust, scalable security core for the REM enterprise backend.
 
 ### Core Architectural Principles
 - **Defense in Depth**: Authentication checks occur at both the network edge (IP-based rate limiting), middleware layer ([JWTValidator](../../../src/middlewares/jwt_validator.py#L16-L183) for 0ms CPU verification + O(1) Redis session checks), controller/router layer (HTTP-Only cookie parsing & JWT validation), service layer (ABAC status checks, Argon2id verification, granular IP+Username lockout), and persistence layer (SHA-256 hashed tokens).

@@ -1,6 +1,6 @@
 # System-Wide Entity Relationship Diagram (ERD)
 
-This document provides the high-level database architecture for the XCOM Enterprise Resource Planning (ERP) platform. It maps all PostgreSQL schemas, their constituent tables, and cross-module foreign key relationships.
+This document provides the high-level database architecture for the REM Enterprise Resource Planning (ERP) platform. It maps all PostgreSQL schemas, their constituent tables, and cross-module foreign key relationships.
 
 ---
 

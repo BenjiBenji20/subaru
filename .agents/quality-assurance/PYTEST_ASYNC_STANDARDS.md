@@ -1,6 +1,6 @@
 # Pytest Async & Quality Assurance Standards
 
-This document establishes the testing architecture, fixture conventions, transaction rollback isolation, and edge-case testing standards for the Project Rem (temporary name) test suite.
+This document establishes the testing architecture, fixture conventions, transaction rollback isolation, and edge-case testing standards for the Project Rem test suite.
 
 ---
 

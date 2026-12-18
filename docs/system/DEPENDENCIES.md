@@ -1,4 +1,4 @@
-# XCOM Fast-API Dependency Architecture & Guard Documentation
+# REM Fast-API Dependency Architecture & Guard Documentation
 
 > **System Architecture & Developer Reference Document**  
 > **Document Status**: Production Core Specification  
@@ -9,7 +9,7 @@
 
 ## 1. Architectural Overview & Injection Pipeline
 
-In the Project Rem (temporary name) architecture, FastAPI dependencies operate as reusable, composable request interceptors. They enforce security contracts, perform state verification, and inject domain context into route handlers before business logic executes.
+In the Project Rem architecture, FastAPI dependencies operate as reusable, composable request interceptors. They enforce security contracts, perform state verification, and inject domain context into route handlers before business logic executes.
 
 Dependencies run downstream of the [`JWTValidator`](../../src/middlewares/jwt_validator.py) middleware. When a request targets a protected endpoint, dependencies consume pre-validated context from `request.state` or coordinate with Redis and PostgreSQL to enforce operational constraints.
 
