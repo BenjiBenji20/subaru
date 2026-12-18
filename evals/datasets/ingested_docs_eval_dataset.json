@@ -1,227 +1,511 @@
 {
   "dataset_name": "ingested_docs_hybrid_retrieval_and_reranker_eval",
-  "description": "Golden on-topic and off-topic evaluation dataset grounded in the three ingested documents: Copy of 1804.01189v2.pdf, payment-&-admin-dashboard-system.md, and schema_aware_chunking_test_data.xlsx.",
+  "description": "Golden on-topic (24) and off-topic (6) multimodal evaluation dataset grounded in real Qdrant chunks from collection rem_user_01a25b31-b6ec-7739-9eb5-1fb9c882f66c spanning PDFs (text, tables, VLM-captioned figures), Excel/CSV spreadsheets, Markdown specs, and Python/TSX source code.",
   "ingested_documents": [
     {
-      "id": "outage_paper",
-      "filename": "Copy of 1804.01189v2.pdf",
-      "source_pattern": "1804.01189v2",
+      "id": "pg_boilerplate_pdf",
+      "filename": "0707.1913v3.pdf",
+      "source_pattern": "0707.1913v3",
       "file_type": "pdf"
     },
     {
-      "id": "casamento_payment",
+      "id": "keyphrase_entropy_pdf",
+      "filename": "1403.2004v1.pdf",
+      "source_pattern": "1403.2004v1",
+      "file_type": "pdf"
+    },
+    {
+      "id": "academic_influence_pdf",
+      "filename": "1501.06587v1.pdf",
+      "source_pattern": "1501.06587v1",
+      "file_type": "pdf"
+    },
+    {
+      "id": "twitter_homophily_pdf",
+      "filename": "1606.08207v3.pdf",
+      "source_pattern": "1606.08207v3",
+      "file_type": "pdf"
+    },
+    {
+      "id": "financial_sample_xlsx",
+      "filename": "Financial Sample.xlsx",
+      "source_pattern": "Financial Sample",
+      "file_type": "xlsx"
+    },
+    {
+      "id": "amazon_products_csv",
+      "filename": "Amazon_Products.csv",
+      "source_pattern": "Amazon_Products",
+      "file_type": "csv"
+    },
+    {
+      "id": "casamento_payment_md",
       "filename": "payment-&-admin-dashboard-system.md",
       "source_pattern": "payment-&-admin-dashboard-system",
       "file_type": "md"
     },
     {
-      "id": "sales_crm_xlsx",
-      "filename": "schema_aware_chunking_test_data.xlsx",
-      "source_pattern": "schema_aware_chunking_test_data",
-      "file_type": "xlsx"
+      "id": "jwt_validator_md",
+      "filename": "JWTVALIDATOR_README.md",
+      "source_pattern": "JWTVALIDATOR_README",
+      "file_type": "md"
+    },
+    {
+      "id": "adaptive_tool_retrieval_md",
+      "filename": "adaptive-tool-retrieval.md",
+      "source_pattern": "adaptive-tool-retrieval",
+      "file_type": "md"
+    },
+    {
+      "id": "memory_topic_buckets_md",
+      "filename": "memory-topic-buckets.md",
+      "source_pattern": "memory-topic-buckets",
+      "file_type": "md"
+    },
+    {
+      "id": "auth_service_py",
+      "filename": "auth_service.py",
+      "source_pattern": "auth_service.py",
+      "file_type": "py"
+    },
+    {
+      "id": "auth_router_py",
+      "filename": "auth_router.py",
+      "source_pattern": "auth_router.py",
+      "file_type": "py"
+    },
+    {
+      "id": "youtube_player_tsx",
+      "filename": "YouTubePlayer.tsx",
+      "source_pattern": "YouTubePlayer.tsx",
+      "file_type": "tsx"
     }
   ],
   "questions": [
     {
       "id": "Q01",
       "is_on_topic": true,
-      "category": "semantic",
-      "target_doc": "Copy of 1804.01189v2.pdf",
-      "expected_source_pattern": "1804.01189v2",
-      "query": "What probability distribution does the paper use to model unplanned power outage durations, and which output activation function ensures its parameters stay strictly positive?",
-      "expected_evidence_any": ["gamma", "softplus"],
-      "min_evidence_matches": 2,
-      "reference_note": "Section III-A (p. 3): Gamma distribution p(d|k, theta) with softplus(x) = log(1 + exp x) ensuring k, theta > 0."
+      "category": "multimodal_figure_table",
+      "target_doc": "0707.1913v3.pdf",
+      "expected_source_pattern": "0707.1913v3",
+      "query": "In the Project Gutenberg analysis, how do classification mistakes grow on the chart as the false-alarm probability rises for allowed gap sizes of 6, 10, and 15?",
+      "expected_evidence_any": [
+        "misclassified lines",
+        "gap max=6",
+        "gap max=10",
+        "gap max=15",
+        "false positive"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "0707.1913v3.pdf (image p. 10): logarithmic y-axis 0.01 to 100000 vs p from 0.05 to 0.5; GAP MAX=6 (red), 10 (green), 15 (blue) rise exponentially with higher p and larger gap maximum."
     },
     {
       "id": "Q02",
       "is_on_topic": true,
       "category": "lexical_exact_id",
-      "target_doc": "Copy of 1804.01189v2.pdf",
-      "expected_source_pattern": "1804.01189v2",
-      "query": "In Table I of the outage paper, what happened on Feeder 2184 near 123 Cherry St and how many customers were affected?",
-      "expected_evidence_any": ["2184", "113", "cherry st", "lightning arrestor"],
-      "min_evidence_matches": 2,
-      "reference_note": "Table I (p. 2): Feeder 2184, Underground, Equipment Failure, 113 customers, blown N phase lightning arrestor near 123 Cherry St."
+      "target_doc": "0707.1913v3.pdf",
+      "expected_source_pattern": "0707.1913v3",
+      "query": "Why did the first ten Project Gutenberg texts uploaded on February 27, 2007 fail to conform to the expected header format, and about how many items on the second disc missed it as well?",
+      "expected_evidence_any": [
+        "february 27, 2007",
+        "www.gutenberg.org",
+        "13,000",
+        "20,000",
+        "lacked a comma"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "0707.1913v3.pdf (p. 5, 2 Stripping PG): first line lacked a comma and 'THE' replaced by 'THIS'; only two first-DVD files referenced www.gutenberg.org; at least 13,000 of ~20,000 second-DVD files did not match."
     },
     {
       "id": "Q03",
       "is_on_topic": true,
-      "category": "semantic",
-      "target_doc": "Copy of 1804.01189v2.pdf",
-      "expected_source_pattern": "1804.01189v2",
-      "query": "How many onset features are available at the start of a power outage, and how are they categorized across time, weather, location difficulty, and crew busyness?",
-      "expected_evidence_any": ["19 features", "nine weather", "five features", "overhead or underground", "busyness"],
-      "min_evidence_matches": 2,
-      "reference_note": "Section III-B (p. 3-4): 19 onset features = 5 date/time, 9 weather, 2 location difficulty, 3 outage size/crew busyness."
+      "category": "multimodal_figure_table",
+      "target_doc": "1403.2004v1.pdf",
+      "expected_source_pattern": "1403.2004v1",
+      "query": "When evaluating SVM classifiers across 30 small training splits (16 samples each), which entropy-based representation scored the highest median accuracy in the box plot compared to TF-IDF and the other entropy variants?",
+      "expected_evidence_any": [
+        "entropy of mutual information",
+        "0.727",
+        "tf-idf",
+        "0.635",
+        "entropy of covariance",
+        "0.667"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "1403.2004v1.pdf (image p. 10): Entropy of Mutual Information achieves highest median SVM accuracy (~0.727), ahead of Entropy of Covariance (~0.667), Entropy of Cooccurrences (~0.643), and TF-IDF (~0.635)."
     },
     {
       "id": "Q04",
       "is_on_topic": true,
-      "category": "multimodal_figure_table",
-      "target_doc": "Copy of 1804.01189v2.pdf",
-      "expected_source_pattern": "1804.01189v2",
-      "query": "In Table II, what NLL, RMSE, and Pearson correlation did the initial outage predictor achieve for All Onset Features compared to Cause + Onset Features?",
-      "expected_evidence_any": ["2.66", "4.25", "32.0", "2.57", "4.02", "45.1", "all onset features"],
-      "min_evidence_matches": 2,
-      "reference_note": "Table II (p. 6): All Onset Features (NLL 2.66, RMSE 4.25, Corr 32.0) vs Cause + Onset Features (NLL 2.57, RMSE 4.02, Corr 45.1)."
+      "category": "semantic",
+      "target_doc": "1403.2004v1.pdf",
+      "expected_source_pattern": "1403.2004v1",
+      "query": "In the NIPS keyword-extraction experiments, how large is the vocabulary before and after phrase segmentation, and which two alternative statistical measures swap in for raw word co-occurrence?",
+      "expected_evidence_any": [
+        "132262",
+        "86529",
+        "segmenter",
+        "pv",
+        "pmi"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "1403.2004v1.pdf (p. 7, Application in Keyphrase Extraction): NIPS dataset has 132,262 unigrams (86,529 segmented terms); alternate estimators pv (covariance) and pmi (mutual information)."
     },
     {
       "id": "Q05",
       "is_on_topic": true,
-      "category": "multimodal_figure_table",
-      "target_doc": "Copy of 1804.01189v2.pdf",
-      "expected_source_pattern": "1804.01189v2",
-      "query": "In the Seattle City Light case study, when do crow-caused outages happen most often, and how did identifying a dead crow in the third repair report change the predicted outage duration?",
-      "expected_evidence_any": ["crow", "summer", "dead crow", "3rd report", "early morning"],
-      "min_evidence_matches": 2,
-      "reference_note": "Fig. 2 (p. 2) & Fig. 8-9 (p. 7): crows cause outages mainly in summer early morning/late afternoon; dead crow in report 3 sharply improves the 3.0-hour outage prediction."
+      "category": "lexical_exact_id",
+      "target_doc": "1403.2004v1.pdf",
+      "expected_source_pattern": "1403.2004v1",
+      "query": "In the keyphrase ranking comparison, how much higher did phrases like 'data point', 'section NUM', and 'training data' climb when scored with TF-IDF instead of co-occurrence?",
+      "expected_evidence_any": [
+        "data point",
+        "482",
+        "section num",
+        "481",
+        "training data",
+        "449"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "1403.2004v1.pdf (table p. 12): Increase Under TF-IDF = 482 (data point, Golden=1), 481 (section NUM), 449 (training data)."
     },
     {
       "id": "Q06",
       "is_on_topic": true,
-      "category": "lexical_exact_id",
-      "target_doc": "Copy of 1804.01189v2.pdf",
-      "expected_source_pattern": "1804.01189v2",
-      "query": "According to Table IV, what are the top repair-log bigrams attended to by Head #1 and Head #2, and what does the <CL> marker indicate?",
-      "expected_evidence_any": ["26kv cables", "<cl>", "duty supervisor", "need nurd", "head #1", "head #2"],
-      "min_evidence_matches": 2,
-      "reference_note": "Table IV (p. 8): Head #1 focuses on 26kv cables (185), duty supervisor (139); Head #2 focuses on <CL><END> (209), to investigate (120)."
+      "category": "semantic",
+      "target_doc": "1501.06587v1.pdf",
+      "expected_source_pattern": "1501.06587v1",
+      "query": "If a researcher has four articles that are each cited once but referenced twice in text, why does the mention-weighted citation score beat the standard h-index—and how big is the AAN academic corpus (venues, papers, authors, citations)?",
+      "expected_evidence_any": [
+        "hip-index",
+        "influence-primed",
+        "18,290",
+        "14,799",
+        "84,237",
+        "341"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "1501.06587v1.pdf (p. 27, Influence-primed citation counts): hip-index is 4 vs conventional h-index 1; Table 4 AAN dataset = 341 venues, 18,290 papers, 14,799 authors, 84,237 citations."
     },
     {
       "id": "Q07",
       "is_on_topic": true,
-      "category": "semantic",
-      "target_doc": "payment-&-admin-dashboard-system.md",
-      "expected_source_pattern": "payment-&-admin-dashboard-system",
-      "query": "How is a booking balance calculated in Casamento's payment model, and why should a booking never require a price before accepting a payment?",
-      "expected_evidence_any": ["agreed_total", "derived", "never stored", "negotiated outside"],
-      "min_evidence_matches": 2,
-      "reference_note": "Business model: pricing is negotiated outside the system; balance = agreed_total - sum(paid payments) is derived, never stored."
+      "category": "multimodal_figure_table",
+      "target_doc": "1501.06587v1.pdf",
+      "expected_source_pattern": "1501.06587v1",
+      "query": "For predicting academic influence, how do the F1, precision, and recall of the best model adding self-citation features stack up against random guessing and the simpler whole-paper mention-count baseline?",
+      "expected_evidence_any": [
+        "0.42",
+        "0.43",
+        "0.48",
+        "selfcite",
+        "countsinpaper whole",
+        "0.35"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "1501.06587v1.pdf (table p. 23): Model (1) random F=0.10; Model (3) countsInPaper whole F=0.35; Model (6) + aux selfCite achieves F=0.42, P=0.43, R=0.48."
     },
     {
       "id": "Q08",
       "is_on_topic": true,
       "category": "lexical_exact_id",
-      "target_doc": "payment-&-admin-dashboard-system.md",
-      "expected_source_pattern": "payment-&-admin-dashboard-system",
-      "query": "What is the Varchar limit for Dragonpay's email request field, what plain-text response must the postback endpoint return, and which Dragonpay status code is treated as paid?",
-      "expected_evidence_any": ["varchar(40)", "result=ok", "dragonpay", "only treat"],
-      "min_evidence_matches": 2,
-      "reference_note": "Provider facts: email is Varchar(40), postback returns plain text result=OK, only status S is treated as paid."
+      "target_doc": "1501.06587v1.pdf",
+      "expected_source_pattern": "1501.06587v1",
+      "query": "When trying to surface ACL Fellows among top-ranked scholars, how much more accurate was the hip-index than the standard h-index at positions 2 through 4?",
+      "expected_evidence_any": [
+        "acl fellows",
+        "hip-index",
+        "h-index",
+        "50",
+        "67",
+        "25"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "1501.06587v1.pdf (table p. 31): Precision (%) at ranks 2/3/4: h-index = 0/0/25 vs hip-index = 50/67/50."
     },
     {
       "id": "Q09",
       "is_on_topic": true,
       "category": "semantic",
-      "target_doc": "payment-&-admin-dashboard-system.md",
-      "expected_source_pattern": "payment-&-admin-dashboard-system",
-      "query": "How does Casamento prevent duplicate payment confirmation emails on repeated webhooks, and why must the PDF receipt avoid the label 'Official Receipt'?",
-      "expected_evidence_any": ["confirmation_sent_at", "idempotency", "official receipt", "bir", "@react-pdf/renderer"],
-      "min_evidence_matches": 2,
-      "reference_note": "Payment Confirmation Flow: atomic confirmation_sent_at / Resend idempotency key; PDF via @react-pdf/renderer not labeled 'Official Receipt' due to BIR rules."
+      "target_doc": "1606.08207v3.pdf",
+      "expected_source_pattern": "1606.08207v3",
+      "query": "In the Twitter-Wikipedia communication network study, why does a non-modularity clustering algorithm handle the heavily connected semantic graph better than modularity-driven approaches?",
+      "expected_evidence_any": [
+        "infomap",
+        "sr 0.2",
+        "modularity",
+        "dense",
+        "semantic layer"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "1606.08207v3.pdf (p. 25, 6.1 Modular communication communities): SR 0.2 networks are too dense for modularity-based algorithms, which expect sparse inter-community links; InfoMap is non-modularity-based and works better."
     },
     {
       "id": "Q10",
       "is_on_topic": true,
-      "category": "semantic",
-      "target_doc": "payment-&-admin-dashboard-system.md",
-      "expected_source_pattern": "payment-&-admin-dashboard-system",
-      "query": "How should the return page determine when to show the payment success modal instead of using a fixed 5-second delay, and what message appears if still unconfirmed after 30 seconds?",
-      "expected_evidence_any": ["poll", "30s", "csm-", "fixed delay", "2–3s", "2-3s"],
-      "min_evidence_matches": 2,
-      "reference_note": "Modal timing: poll status endpoint every ~2-3s; if unconfirmed after ~30s show reference CSM-XXXX confirmation notice."
+      "category": "multimodal_figure_table",
+      "target_doc": "1606.08207v3.pdf",
+      "expected_source_pattern": "1606.08207v3",
+      "query": "In the Twitter-Wikipedia study, how does node-degree mixing trend in the chart as minimum interaction strength climbs up to 300—comparing the overall undirected curve against reciprocal incoming and outgoing pairs?",
+      "expected_evidence_any": [
+        "weighted degree assortativity",
+        "ci th",
+        "300",
+        "in-in",
+        "out-out",
+        "undir all"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "1606.08207v3.pdf (image p. 12): Most curves including undir all rise rapidly toward 1.0 as CI th increases to 300, whereas in-in and out-out stabilize between 0.4 and 0.6."
     },
     {
       "id": "Q11",
       "is_on_topic": true,
-      "category": "lexical_exact_id",
-      "target_doc": "payment-&-admin-dashboard-system.md",
-      "expected_source_pattern": "payment-&-admin-dashboard-system",
-      "query": "What server-side verification and cross-check steps are required after a Dragonpay postback or PayPal webhook before marking a payment paid?",
-      "expected_evidence_any": ["/api/collect/v1/txnid/", "digest", "compare amount", "verified webhook", "paypal"],
-      "min_evidence_matches": 2,
-      "reference_note": "Security & Provider facts: verify signature/digest, cross-check via Dragonpay GET /api/collect/v1/txnid/{txnid} or PayPal order lookup, compare amount and currency."
+      "category": "tabular_summary",
+      "target_doc": "Financial Sample.xlsx",
+      "expected_source_pattern": "Financial Sample",
+      "query": "In the 2013-2014 financial sample dataset, how many records and fields are included, which customer segments, countries, and products appear, and what is the lowest-to-highest profit span?",
+      "expected_evidence_any": [
+        "rows: 700",
+        "columns: 16",
+        "-40,617.50",
+        "262,200.00",
+        "financial_sample__sheet1"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "Financial Sample.xlsx (Sheet1 > Schema): 700 rows, 16 columns; Segments (Government, Midmarket, Channel Partners, Enterprise, Small Business); Products (Carretera, Montana, Paseo, Velo, VTT, Amarilla); Profit [-40,617.50, 262,200.00]."
     },
     {
       "id": "Q12",
       "is_on_topic": true,
-      "category": "semantic",
-      "target_doc": "payment-&-admin-dashboard-system.md",
-      "expected_source_pattern": "payment-&-admin-dashboard-system",
-      "query": "How does Casamento handle bounced confirmation emails in Resend to prevent the 'paid but unreachable' failure case?",
-      "expected_evidence_any": ["bounce", "resend", "paid but unreachable", "phone", "libphonenumber-js"],
-      "min_evidence_matches": 2,
-      "reference_note": "Email logic: subscribe to Resend bounce webhook, flag booking in dashboard as 'email bounced, call client', use PH phone validated via libphonenumber-js."
+      "category": "tabular_entity",
+      "target_doc": "Financial Sample.xlsx",
+      "expected_source_pattern": "Financial Sample",
+      "query": "For Canadian government orders of Paseo given a high discount in November 2014, how many units moved and what were the gross revenue, discount amount, net sales, cost of goods, and final profit?",
+      "expected_evidence_any": [
+        "government",
+        "canada",
+        "paseo",
+        "700",
+        "245000",
+        "210700",
+        "28700"
+      ],
+      "min_evidence_matches": 4,
+      "reference_note": "Financial Sample.xlsx (Sheet1 > Year=2014 [Part 122/132]): Government, Canada, Paseo, High, 700 units, Gross Sales 245000, Discounts 34300, Sales 210700, COGS 182000, Profit 28700."
     },
     {
       "id": "Q13",
       "is_on_topic": true,
-      "category": "tabular_summary",
-      "target_doc": "schema_aware_chunking_test_data.xlsx",
-      "expected_source_pattern": "schema_aware_chunking_test_data",
-      "query": "In the Dashboard_Summary sheet of the Sales & CRM dataset, what are the total transactions, total completed revenue, active customers, and total CRM interactions?",
-      "expected_evidence_any": ["220", "1166475", "1,166,475", "15", "45"],
-      "min_evidence_matches": 2,
-      "reference_note": "Dashboard_Summary: 220 total transactions, 1,166,475 completed revenue, 15 active customers, 45 CRM interactions."
+      "category": "tabular_entity",
+      "target_doc": "Financial Sample.xlsx",
+      "expected_source_pattern": "Financial Sample",
+      "query": "When channel partners sold Paseo in France with a low discount back in June 2014, how many units were purchased and what were the gross sales, discount applied, net sales, and profit?",
+      "expected_evidence_any": [
+        "channel partners",
+        "france",
+        "paseo",
+        "1901",
+        "22812",
+        "16424.6"
+      ],
+      "min_evidence_matches": 4,
+      "reference_note": "Financial Sample.xlsx (Sheet1 > Year=2014 [Part 31/132]): Channel Partners, France, Paseo, Low, 1901 units, Gross Sales 22812, Discounts 684.36, Sales 22127.6, Profit 16424.6."
     },
     {
       "id": "Q14",
       "is_on_topic": true,
       "category": "tabular_summary",
-      "target_doc": "schema_aware_chunking_test_data.xlsx",
-      "expected_source_pattern": "schema_aware_chunking_test_data",
-      "query": "How does completed revenue compare across Enterprise, Mid-Market, and SMB customer tiers in the Sales & CRM dataset?",
-      "expected_evidence_any": ["enterprise", "755402", "755,402", "mid-market", "298842", "298,842", "smb", "112230", "112,230"],
+      "target_doc": "Amazon_Products.csv",
+      "expected_source_pattern": "Amazon_Products",
+      "query": "How many items and attributes are in the Amazon product catalog, and what are the minimum and maximum values for item price, customer rating, and available inventory?",
+      "expected_evidence_any": [
+        "50",
+        "10",
+        "15.99",
+        "299.99",
+        "4.20",
+        "4.90",
+        "500"
+      ],
       "min_evidence_matches": 3,
-      "reference_note": "Dashboard_Summary Performance by Customer Tier: Enterprise 755,402.5, Mid-Market 298,842.5, SMB 112,230."
+      "reference_note": "Amazon_Products.csv (Schema): 50 rows, 10 columns; product_price [15.99, 299.99], product_rating [4.20, 4.90], product_stock_quantity [40, 500]."
     },
     {
       "id": "Q15",
       "is_on_topic": true,
       "category": "tabular_entity",
-      "target_doc": "schema_aware_chunking_test_data.xlsx",
-      "expected_source_pattern": "schema_aware_chunking_test_data",
-      "query": "Who is the account manager for CUST-002 (Vanguard Logistics), what industry and region are they in, and what is their completed revenue?",
-      "expected_evidence_any": ["cust-002", "vanguard logistics", "elena vance", "supply chain", "237265", "237,265"],
-      "min_evidence_matches": 3,
-      "reference_note": "Customers sheet: CUST-002 Vanguard Logistics, Enterprise, Supply Chain, North America, account manager Elena Vance, 31 txns, 237,265 completed revenue."
+      "target_doc": "Amazon_Products.csv",
+      "expected_source_pattern": "Amazon_Products",
+      "query": "In the Amazon catalog's accessories listings, what IDs, colors, stock counts, prices, and review scores are listed for the leather wallet and the sunglasses?",
+      "expected_evidence_any": [
+        "leather wallet",
+        "29.99",
+        "250",
+        "sunglasses",
+        "25.99",
+        "300",
+        "accessories"
+      ],
+      "min_evidence_matches": 4,
+      "reference_note": "Amazon_Products.csv (product_category=Accessories): ID 5 Leather Wallet (Brown, 250 stock, $29.99, 4.3); ID 11 Sunglasses (Black, 300 stock, $25.99, 4.x)."
     },
     {
       "id": "Q16",
       "is_on_topic": true,
-      "category": "lexical_exact_id",
-      "target_doc": "schema_aware_chunking_test_data.xlsx",
-      "expected_source_pattern": "schema_aware_chunking_test_data",
-      "query": "What are the details for transaction TXN-2026-0004 including customer, amount, status, and why it was refunded?",
-      "expected_evidence_any": ["txn-2026-0004", "cust-008", "6750", "6,750", "refunded", "duplicate po"],
-      "min_evidence_matches": 3,
-      "reference_note": "Transactions sheet: TXN-2026-0004, CUST-008, PROD-011, net_amount 6750, Refunded, duplicate PO."
+      "category": "tabular_entity",
+      "target_doc": "Amazon_Products.csv",
+      "expected_source_pattern": "Amazon_Products",
+      "query": "For the home-section cordless vacuum in the Amazon catalog, what is its ID, short summary, units on hand, price, and average rating?",
+      "expected_evidence_any": [
+        "34",
+        "vacuum cleaner",
+        "cordless",
+        "55",
+        "199.99",
+        "4.6"
+      ],
+      "min_evidence_matches": 4,
+      "reference_note": "Amazon_Products.csv (product_category=Home): ID 34 Vacuum Cleaner (Cordless vacuum cleaner with powerful suction, Black, stock 55, price 199.99, rating 4.6)."
     },
     {
       "id": "Q17",
       "is_on_topic": true,
-      "category": "tabular_entity",
-      "target_doc": "schema_aware_chunking_test_data.xlsx",
-      "expected_source_pattern": "schema_aware_chunking_test_data",
-      "query": "What technical issue did Jordan Ellis (CTO at CUST-006) report in interaction INT-0023 and how was it resolved?",
-      "expected_evidence_any": ["int-0023", "jordan ellis", "cust-006", "latency spike", "vector index dedicated node"],
+      "category": "lexical_exact_id",
+      "target_doc": "payment-&-admin-dashboard-system.md",
+      "expected_source_pattern": "payment-&-admin-dashboard-system",
+      "query": "What is the maximum character length allowed for a payer's email in Casamento's Dragonpay integration, which transaction status confirms payment succeeded, and what fields arrive in the callback?",
+      "expected_evidence_any": [
+        "varchar(40)",
+        "dragonpay",
+        "only treat",
+        "txnid",
+        "postback"
+      ],
       "min_evidence_matches": 3,
-      "reference_note": "Contacts_Interactions: INT-0023, CUST-006, Jordan Ellis (CTO), Support Ticket — latency spike during bulk PDF ingestion resolved by upgrading Vector Index Dedicated Node."
+      "reference_note": "payment-&-admin-dashboard-system.md (Provider facts): email is Varchar(40), only status S is treated as paid, postback carries txnid/refno/status/message/digest with no verified payer email."
     },
     {
       "id": "Q18",
       "is_on_topic": true,
-      "category": "tabular_entity",
-      "target_doc": "schema_aware_chunking_test_data.xlsx",
-      "expected_source_pattern": "schema_aware_chunking_test_data",
-      "query": "What is the list price, billing cycle, and completed revenue for PROD-003 (RAG Search Engine Add-on) and PROD-009 (Architecture Implementation)?",
-      "expected_evidence_any": ["prod-003", "rag search engine", "3200", "3,200", "114720", "114,720", "prod-009", "6000", "6,000", "194100", "194,100"],
+      "category": "semantic",
+      "target_doc": "payment-&-admin-dashboard-system.md",
+      "expected_source_pattern": "payment-&-admin-dashboard-system",
+      "query": "Which payment details and follow-up controls should staff see for each booking in Casamento's internal dashboard, especially for remaining amounts owed and undeliverable confirmation emails?",
+      "expected_evidence_any": [
+        "admin dashboard",
+        "agreed total",
+        "derived",
+        "email-bounce",
+        "manual adjustments"
+      ],
       "min_evidence_matches": 3,
-      "reference_note": "Products sheet: PROD-003 ($3,200 Annual, $114,720 completed revenue), PROD-009 ($6,000 One-Time, $194,100 completed revenue)."
+      "reference_note": "payment-&-admin-dashboard-system.md (Admin Dashboard): shows paid-so-far, agreed total, balance (derived), email-bounce flag; team actions include edit agreed total, resend receipt, mark manual adjustments."
     },
     {
       "id": "Q19",
+      "is_on_topic": true,
+      "category": "semantic",
+      "target_doc": "JWTVALIDATOR_README.md",
+      "expected_source_pattern": "JWTVALIDATOR_README",
+      "query": "Where does the request-level JWT middleware look for incoming credentials (header vs. browser cookie), and how does it confirm a token is valid locally without hitting the database?",
+      "expected_evidence_any": [
+        "authorization: bearer",
+        "access_token",
+        "jwt.decode",
+        "expiredsignatureerror",
+        "access-token",
+        "sid"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "JWTVALIDATOR_README.md (Layer 2): checks Authorization: Bearer header then access_token HTTP-Only cookie, decodes via jwt.decode with ACCESS_JWT_SECRET_KEY, checks ExpiredSignatureError & type=='access-token', extracts sub & sid."
+    },
+    {
+      "id": "Q20",
+      "is_on_topic": true,
+      "category": "semantic",
+      "target_doc": "adaptive-tool-retrieval.md",
+      "expected_source_pattern": "adaptive-tool-retrieval",
+      "query": "When picking MCP tools for a user's turn, how does the system skip search overhead for small authorized tool sets versus larger ones, how many tools can survive at most, and what backup runs if vector retrieval fails?",
+      "expected_evidence_any": [
+        "<= 3",
+        "0 ms bypass",
+        "max_k = 3",
+        "select_route_tools",
+        "bm25-lite"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "adaptive-tool-retrieval.md: <= 3 authorized tools trigger 0 ms bypass; > 3 run Qdrant Hybrid RRF + DocumentReranker with hard ceiling max_k = 3 and offline BM25-lite fallback."
+    },
+    {
+      "id": "Q21",
+      "is_on_topic": true,
+      "category": "lexical_exact_id",
+      "target_doc": "memory-topic-buckets.md",
+      "expected_source_pattern": "memory-topic-buckets",
+      "query": "For conversational memory topic briefs, what pool size, maximum kept count, minimum score floor, relative drop-off ratio, and token cap are used during pruning?",
+      "expected_evidence_any": [
+        "topic briefs",
+        "0.45",
+        "0.65",
+        "1000",
+        "candidate pool"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "memory-topic-buckets.md (Memory Pruning Thresholds & Fallback): Topic Briefs use ~4 candidate pool, max_k=2, min_score=0.45, relative_ratio=0.65, token_budget=1000 tokens."
+    },
+    {
+      "id": "Q22",
+      "is_on_topic": true,
+      "category": "code_implementation",
+      "target_doc": "auth_service.py",
+      "expected_source_pattern": "auth_service.py",
+      "query": "In the backend auth service, what state checks happen before declining a newly registered account and marking it inactive, and which errors are thrown if the account doesn't exist or isn't awaiting approval?",
+      "expected_evidence_any": [
+        "reject_user_registration",
+        "userstatus.pending",
+        "userstatus.inactive",
+        "notfoundexception",
+        "badrequestexception"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "auth_service.py: fetches user by id (raises NotFoundException if missing), requires UserStatus.PENDING (else BadRequestException), transitions status to UserStatus.INACTIVE and commits."
+    },
+    {
+      "id": "Q23",
+      "is_on_topic": true,
+      "category": "code_implementation",
+      "target_doc": "auth_router.py",
+      "expected_source_pattern": "auth_router.py",
+      "query": "Which admin HTTP route lists new user sign-ups waiting for approval, including its docs group label, returned status code, and output schema?",
+      "expected_evidence_any": [
+        "/api/private/admin/users/pending-registrations",
+        "pendinguserresponse",
+        "administrative user approvals",
+        "http_200_ok"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "auth_router.py: GET /api/private/admin/users/pending-registrations, tag 'Administrative User Approvals', HTTP_200_OK, response_model=List[PendingUserResponse]."
+    },
+    {
+      "id": "Q24",
+      "is_on_topic": true,
+      "category": "code_implementation",
+      "target_doc": "YouTubePlayer.tsx",
+      "expected_source_pattern": "YouTubePlayer.tsx",
+      "query": "How does the frontend YouTube player display video preview thumbnails without cropping the frame, and how is the soft backdrop behind the preview styled?",
+      "expected_evidence_any": [
+        "getyoutubeid",
+        "isthumbnail",
+        "hqdefault.jpg",
+        "blur(20px)",
+        "zero-crop"
+      ],
+      "min_evidence_matches": 3,
+      "reference_note": "YouTubePlayer.tsx: extracts videoId via getYouTubeId(url), renders hqdefault.jpg with filter: blur(20px) background layer for Zero-Crop Policy behind an object-contain <img>."
+    },
+    {
+      "id": "Q25",
       "is_on_topic": false,
       "category": "off_topic_near_domain",
       "target_doc": null,
@@ -232,29 +516,29 @@
       "reference_note": "Near-domain trap: Casamento integrates Dragonpay and PayPal only; Stripe and Apple Pay are not in the corpus."
     },
     {
-      "id": "Q20",
+      "id": "Q26",
       "is_on_topic": false,
       "category": "off_topic_near_domain",
       "target_doc": null,
       "expected_source_pattern": null,
-      "query": "What was the 2028 revenue forecast and annual churn rate for customer CUST-099 (Quantum Horizon Corp)?",
+      "query": "What was the 2025 Q4 net profit forecast and tax rate for Enterprise sales in Japan and Australia?",
       "expected_evidence_any": [],
       "min_evidence_matches": 0,
-      "reference_note": "Near-domain trap: dataset only has CUST-001 through CUST-015 for 2026 with no 2028 forecast or churn rate."
+      "reference_note": "Near-domain trap: Financial Sample.xlsx only covers 2013-2014 and Canada/Germany/France/Mexico/USA; Japan, Australia, and 2025 forecasts do not exist."
     },
     {
-      "id": "Q21",
+      "id": "Q27",
       "is_on_topic": false,
       "category": "off_topic_near_domain",
       "target_doc": null,
       "expected_source_pattern": null,
-      "query": "How does transformer-based solar irradiance forecasting optimize residential lithium battery dispatch in California microgrids?",
+      "query": "How does the authentication middleware verify OAuth2 SAML XML assertions using RSA-4096 hardware security modules (HSMs)?",
       "expected_evidence_any": [],
       "min_evidence_matches": 0,
-      "reference_note": "Near-domain trap: power-grid adjacent terminology, but the ingested paper is about Seattle City Light outage duration via RNNs."
+      "reference_note": "Near-domain trap: JWTValidator uses HS256 JWT tokens + Redis session hashes; SAML XML assertions and RSA-4096 HSMs are not implemented."
     },
     {
-      "id": "Q22",
+      "id": "Q28",
       "is_on_topic": false,
       "category": "off_topic_unrelated",
       "target_doc": null,
@@ -265,7 +549,7 @@
       "reference_note": "Completely unrelated culinary query; must be pruned to 0 surviving chunks."
     },
     {
-      "id": "Q23",
+      "id": "Q29",
       "is_on_topic": false,
       "category": "off_topic_unrelated",
       "target_doc": null,
@@ -276,7 +560,7 @@
       "reference_note": "Completely unrelated astronomy query; must be pruned to 0 surviving chunks."
     },
     {
-      "id": "Q24",
+      "id": "Q30",
       "is_on_topic": false,
       "category": "off_topic_unrelated",
       "target_doc": null,
