@@ -54,7 +54,7 @@ class DocumentRetriever:
         self,
         query: str,
         top_k: int = 20,
-        prefetch_limit: int = 20,
+        prefetch_limit: int = 60,
         document_ids: list[UUID] | None = None,
         chunk_types: list[str] | None = None,
         collection_name: str | None = None,

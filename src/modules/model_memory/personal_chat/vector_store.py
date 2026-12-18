@@ -513,7 +513,7 @@ class PersonalMemoryVectorStore:
         exclude_turn_ids: list[str] | None = None,
         topic_limit: int = 4,
         turn_limit: int = 10,
-        prefetch_limit: int = 20,
+        prefetch_limit: int = 60,
     ) -> tuple[list[TopicBrief], list[MemoryTurnPointer]]:
         """Concurrently retrieve top topics and older turns using Hybrid Dense + BM25 RRF."""
         cleaned_query = query.strip()
