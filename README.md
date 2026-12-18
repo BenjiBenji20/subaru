@@ -1,4 +1,4 @@
-# REMU: Harness for Team Workspace (v0.1)
+# REM: Harness for Team Workspace (v0.1)
 
 A production-oriented, **model-, infrastructure-, and environment-agnostic** multimodal RAG platform combining hybrid vector search, visual and tabular document understanding, MCP tool execution, and enterprise-grade authentication and tenant isolation.
 
