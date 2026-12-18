@@ -27,12 +27,12 @@ from modules.router.personal_chat.stagnation import (
 def test_parse_psycopg_dsn_normalizes_schemes_and_strips_sqlalchemy_params() -> None:
     raw = (
         "postgresql+asyncpg://user:pass@db.example.com:6543/appdb"
-        "?schema=public&pgbouncer=true&sslmode=require&application_name=subaru"
+        "?schema=public&pgbouncer=true&sslmode=require&application_name=rem"
     )
     dsn = parse_psycopg_dsn(raw)
     assert dsn.startswith("postgresql://user:pass@db.example.com:6543/appdb?")
     assert "sslmode=require" in dsn
-    assert "application_name=subaru" in dsn
+    assert "application_name=rem" in dsn
     assert "schema=" not in dsn
     assert "pgbouncer=" not in dsn
 

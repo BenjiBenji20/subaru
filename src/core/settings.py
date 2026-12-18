@@ -181,7 +181,7 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
-    APP_NAME: str = "subaru_prototype"
+    APP_NAME: str = "rem_ai"
     DEBUG: bool = True
     ENVIRONMENT: Literal["dev", "prod", "test"] = "dev"
     LOG_LEVEL: str = "INFO"
@@ -303,7 +303,7 @@ class Settings(BaseSettings):
     QDRANT_CLUSTER_ENDPOINT: OptionalStr = None
     QDRANT_LOCAL_PATH: OptionalStr = None
     QDRANT_PREFER_GRPC: bool = False
-    QDRANT_COLLECTION_PREFIX: str = "subaru_prototype"
+    QDRANT_COLLECTION_PREFIX: str = "rem_ai"
 
     def _normalize_qdrant_user_id(self, user_id: UUID | str) -> tuple[str, str]:
         """Validate user_id and QDRANT_COLLECTION_PREFIX for per-user collection derivation."""

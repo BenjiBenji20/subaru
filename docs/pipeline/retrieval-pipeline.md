@@ -67,8 +67,8 @@ Naive per-query scaling (such as multiplying each query by `10^d` based on leadi
 ### The Solution
 Instead of recalibrating thresholds manually for each model, the system measures the active reranker's true **positive ceiling** and **negative floor** once at startup (cached in memory per model name, with a lazy fallback for notebooks and scripts):
 
-- **Probe Query:** `"Who is Natsuki Subaru?"`
-- **Positive Anchor (`pos_anchor`):** A short paragraph directly describing Natsuki Subaru (*Re:Zero*).
+- **Probe Query:** `"Who is Natsuki Rem?"`
+- **Positive Anchor (`pos_anchor`):** A short paragraph directly describing Natsuki Rem (*Re:Zero*).
 - **Negative Anchor (`neg_anchor`):** A completely unrelated invoice paragraph.
 
 Every raw score $s$ returned on real user queries is then projected onto a universal **`[0.0, 1.0]`** ground-truth scale:

@@ -283,7 +283,7 @@ class TestCompareHashContent:
         ingested = await repo.create_ingested_document(
             {
                 "document_id": uuid4(),
-                "collection_name": f"subaru_prototype_user_{explicit_uid}",
+                "collection_name": f"rem_ai_user_{explicit_uid}",
                 "content_hash": "a" * 64,
             },
             user_id=explicit_uid,

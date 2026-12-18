@@ -1,6 +1,6 @@
 {
   "timestamp_utc": "20261212T134349Z",
-  "collection_name": "subaru_prototype_user_01a25b31-b6ec-7739-9eb5-1fb9c882f66c",
+  "collection_name": "rem_ai_user_01a25b31-b6ec-7739-9eb5-1fb9c882f66c",
   "config": {
     "embedding_model": "qwen/qwen3-embedding-8b",
     "sparse_enabled": true,

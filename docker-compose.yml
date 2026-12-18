@@ -108,7 +108,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: subaru_prototype:latest
+    image: rem_ai:latest
     restart: unless-stopped
     env_file:
       - .env
@@ -165,7 +165,7 @@ services:
       - p6_network
 
   seed:
-    image: subaru_prototype:latest
+    image: rem_ai:latest
     profiles: ["seed"]
     restart: "no"
     env_file:

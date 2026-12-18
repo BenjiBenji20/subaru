@@ -78,7 +78,7 @@ Fixed `top_k` retrieval creates the exact same precision problem in conversation
 1. **Clean Slate on Brand-New Topics (`min_score` Floor):** When a user abruptly pivots to a brand-new subject (e.g., *Window Viewport* mid-*Memory* chat), a fixed `top_k=2` forces old *Memory* topics into the prompt. Applying `min_score` drops below-threshold candidates cleanly to **`0` Topic Briefs**, keeping the prompt unpolluted until the new topic is created in the background.
 2. **Sharp Cut-Off on Single-Turn Callbacks (`relative_ratio` Drop-Off):** If Turn #4 is an exact match (`0.91`) while the next 4 candidates are weak background noise (`0.34`), the relative ratio cutoff (`0.91 * 0.55 = 0.50`) keeps **only Turn #4** instead of padding the prompt with 4 low-value `TurnPointer`s.
 3. **Predictable Prompt Footprint (`max_k` + `token_budget`):** Even when many older turns score well during a deep 100-turn investigation, hard caps guarantee memory never crowds out RAG document chunks or tool outputs.
-4. **Provider-Agnostic Thresholds (Two-Anchor Calibration):** Because Project Subaru swaps reranker models across cloud and self-hosted setups, reusing the startup-calibrated `[0.0, 1.0]` scale keeps memory cutoffs consistent without per-model tuning.
+4. **Provider-Agnostic Thresholds (Two-Anchor Calibration):** Because Project Rem swaps reranker models across cloud and self-hosted setups, reusing the startup-calibrated `[0.0, 1.0]` scale keeps memory cutoffs consistent without per-model tuning.
 
 ### Memory Pruning Thresholds & Fallback
 

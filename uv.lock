@@ -5576,6 +5576,115 @@ wheels = [
 ]
 
 [[package]]
+name = "rem-ai"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "aioboto3" },
+    { name = "alembic" },
+    { name = "asyncpg" },
+    { name = "bcrypt" },
+    { name = "cryptography" },
+    { name = "docling" },
+    { name = "duckdb" },
+    { name = "email-validator" },
+    { name = "fastapi" },
+    { name = "fastembed" },
+    { name = "fastmcp" },
+    { name = "httpx" },
+    { name = "langgraph" },
+    { name = "langgraph-checkpoint-postgres" },
+    { name = "litellm" },
+    { name = "liteparse" },
+    { name = "llama-index-core" },
+    { name = "llama-index-embeddings-huggingface" },
+    { name = "llama-index-node-parser-docling" },
+    { name = "llama-index-readers-docling" },
+    { name = "llama-index-vector-stores-qdrant" },
+    { name = "loguru" },
+    { name = "openai" },
+    { name = "openpyxl" },
+    { name = "pandas" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "psycopg-pool" },
+    { name = "pwdlib", extra = ["argon2"] },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "pymupdf" },
+    { name = "python-multipart" },
+    { name = "qdrant-client" },
+    { name = "redis", extra = ["hiredis"] },
+    { name = "reportlab" },
+    { name = "sentence-transformers" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+    { name = "sqlglot" },
+    { name = "tabulate" },
+    { name = "tree-sitter-language-pack" },
+    { name = "uuid6" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aioboto3", specifier = ">=15.5.0" },
+    { name = "alembic", specifier = ">=1.20.1" },
+    { name = "asyncpg", specifier = ">=0.32.0" },
+    { name = "bcrypt", specifier = ">=5.0.0" },
+    { name = "cryptography", specifier = ">=42.0.0" },
+    { name = "docling", specifier = ">=2.154.0" },
+    { name = "duckdb", specifier = ">=2.0.1" },
+    { name = "email-validator", specifier = ">=2.1.0" },
+    { name = "fastapi", specifier = ">=0.165.1" },
+    { name = "fastembed", specifier = ">=0.9.1" },
+    { name = "fastmcp", specifier = ">=4.2.7" },
+    { name = "httpx", specifier = ">=0.27.0" },
+    { name = "langgraph", specifier = ">=1.3.3" },
+    { name = "langgraph-checkpoint-postgres", specifier = ">=2.0.0" },
+    { name = "litellm", specifier = ">=1.83.0" },
+    { name = "liteparse", specifier = ">=2.21.4" },
+    { name = "llama-index-core", specifier = ">=0.14.26" },
+    { name = "llama-index-embeddings-huggingface", specifier = ">=0.9.0" },
+    { name = "llama-index-node-parser-docling", specifier = ">=0.6.0" },
+    { name = "llama-index-readers-docling", specifier = ">=0.6.0" },
+    { name = "llama-index-vector-stores-qdrant", specifier = ">=0.11.0" },
+    { name = "loguru", specifier = ">=0.7.3" },
+    { name = "openai", specifier = ">=3.60.0" },
+    { name = "openpyxl", specifier = ">=3.1.5" },
+    { name = "pandas", specifier = ">=3.1.1" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
+    { name = "psycopg-pool", specifier = ">=3.2.0" },
+    { name = "pwdlib", extras = ["argon2"], specifier = ">=0.2.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pydantic-settings", specifier = ">=2.16.3" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8.0" },
+    { name = "pymupdf", specifier = ">=2.2" },
+    { name = "python-multipart", specifier = ">=0.0.9" },
+    { name = "qdrant-client", specifier = ">=1.20.0" },
+    { name = "redis", extras = ["hiredis"], specifier = ">=8.2.0" },
+    { name = "reportlab", specifier = ">=4.2.0" },
+    { name = "sentence-transformers", specifier = ">=6.3.0" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
+    { name = "sqlglot", specifier = ">=30.39.0" },
+    { name = "tabulate", specifier = ">=0.10.0" },
+    { name = "tree-sitter-language-pack", specifier = ">=1.28.0" },
+    { name = "uuid6", specifier = ">=2025.0.1" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-asyncio", specifier = ">=1.5.0" },
+]
+
+[[package]]
 name = "reportlab"
 version = "5.1.3"
 source = { registry = "https://pypi.org/simple" }
@@ -6360,115 +6469,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d9035c9eb039a777047139a16bfdbedfc7a58241c3d914/starlette-1.10.0.tar.gz", hash = "sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b", size = 2734356, upload-time = "2026-10-24T15:04:12.342Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl", hash = "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", size = 80571, upload-time = "2026-10-24T15:04:10.371Z" },
-]
-
-[[package]]
-name = "subaru-prototype"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "aioboto3" },
-    { name = "alembic" },
-    { name = "asyncpg" },
-    { name = "bcrypt" },
-    { name = "cryptography" },
-    { name = "docling" },
-    { name = "duckdb" },
-    { name = "email-validator" },
-    { name = "fastapi" },
-    { name = "fastembed" },
-    { name = "fastmcp" },
-    { name = "httpx" },
-    { name = "langgraph" },
-    { name = "langgraph-checkpoint-postgres" },
-    { name = "litellm" },
-    { name = "liteparse" },
-    { name = "llama-index-core" },
-    { name = "llama-index-embeddings-huggingface" },
-    { name = "llama-index-node-parser-docling" },
-    { name = "llama-index-readers-docling" },
-    { name = "llama-index-vector-stores-qdrant" },
-    { name = "loguru" },
-    { name = "openai" },
-    { name = "openpyxl" },
-    { name = "pandas" },
-    { name = "psycopg", extra = ["binary"] },
-    { name = "psycopg-pool" },
-    { name = "pwdlib", extra = ["argon2"] },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "pyjwt", extra = ["crypto"] },
-    { name = "pymupdf" },
-    { name = "python-multipart" },
-    { name = "qdrant-client" },
-    { name = "redis", extra = ["hiredis"] },
-    { name = "reportlab" },
-    { name = "sentence-transformers" },
-    { name = "sqlalchemy", extra = ["asyncio"] },
-    { name = "sqlglot" },
-    { name = "tabulate" },
-    { name = "tree-sitter-language-pack" },
-    { name = "uuid6" },
-    { name = "uvicorn", extra = ["standard"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aioboto3", specifier = ">=15.5.0" },
-    { name = "alembic", specifier = ">=1.20.1" },
-    { name = "asyncpg", specifier = ">=0.32.0" },
-    { name = "bcrypt", specifier = ">=5.0.0" },
-    { name = "cryptography", specifier = ">=42.0.0" },
-    { name = "docling", specifier = ">=2.154.0" },
-    { name = "duckdb", specifier = ">=2.0.1" },
-    { name = "email-validator", specifier = ">=2.1.0" },
-    { name = "fastapi", specifier = ">=0.165.1" },
-    { name = "fastembed", specifier = ">=0.9.1" },
-    { name = "fastmcp", specifier = ">=4.2.7" },
-    { name = "httpx", specifier = ">=0.27.0" },
-    { name = "langgraph", specifier = ">=1.3.3" },
-    { name = "langgraph-checkpoint-postgres", specifier = ">=2.0.0" },
-    { name = "litellm", specifier = ">=1.83.0" },
-    { name = "liteparse", specifier = ">=2.21.4" },
-    { name = "llama-index-core", specifier = ">=0.14.26" },
-    { name = "llama-index-embeddings-huggingface", specifier = ">=0.9.0" },
-    { name = "llama-index-node-parser-docling", specifier = ">=0.6.0" },
-    { name = "llama-index-readers-docling", specifier = ">=0.6.0" },
-    { name = "llama-index-vector-stores-qdrant", specifier = ">=0.11.0" },
-    { name = "loguru", specifier = ">=0.7.3" },
-    { name = "openai", specifier = ">=3.60.0" },
-    { name = "openpyxl", specifier = ">=3.1.5" },
-    { name = "pandas", specifier = ">=3.1.1" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
-    { name = "psycopg-pool", specifier = ">=3.2.0" },
-    { name = "pwdlib", extras = ["argon2"], specifier = ">=0.2.0" },
-    { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "pydantic-settings", specifier = ">=2.16.3" },
-    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8.0" },
-    { name = "pymupdf", specifier = ">=2.2" },
-    { name = "python-multipart", specifier = ">=0.0.9" },
-    { name = "qdrant-client", specifier = ">=1.20.0" },
-    { name = "redis", extras = ["hiredis"], specifier = ">=8.2.0" },
-    { name = "reportlab", specifier = ">=4.2.0" },
-    { name = "sentence-transformers", specifier = ">=6.3.0" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
-    { name = "sqlglot", specifier = ">=30.39.0" },
-    { name = "tabulate", specifier = ">=0.10.0" },
-    { name = "tree-sitter-language-pack", specifier = ">=1.28.0" },
-    { name = "uuid6", specifier = ">=2025.0.1" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-asyncio", specifier = ">=1.5.0" },
 ]
 
 [[package]]

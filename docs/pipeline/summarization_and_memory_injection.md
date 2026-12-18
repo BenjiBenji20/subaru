@@ -1,6 +1,6 @@
 # Summarization Pipeline & Memory Injection
 
-This document explains the two runtime halves of Project Subaru's **Personal Conversational Memory (Lightweight Topic Buckets)**:
+This document explains the two runtime halves of Project Rem's **Personal Conversational Memory (Lightweight Topic Buckets)**:
 1. **How Background Summarization & Compaction Happen** (token- and drift-triggered batching with zero per-turn LLM overhead on short turns).
 2. **How Memory Is Injected Into the Model** (strict prompt priority stack, route-specific budgets, Dynamic Top-K Pruning, and on-demand `Turn #N` inspection).
 

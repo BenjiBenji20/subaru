@@ -191,7 +191,7 @@ GREETINGS_FILE_PATH=/app/public/greetings.txt
 | `QDRANT_LOCAL_PATH` | `None` | Embedded local path (e.g. `./data/qdrant` or `:memory:`) used when `QDRANT_CLUSTER_ENDPOINT` is blank |
 | `QDRANT_PREFER_GRPC` | `false` | Prefer gRPC transport (`6334`) over HTTP for remote Qdrant |
 | `QDRANT_API_KEY` | `None` | Qdrant API key (leave blank for unauthenticated local Docker) |
-| `QDRANT_COLLECTION_PREFIX` | `subaru_prototype` | Prefix for per-user physical collections (`{prefix}_user_{user_id}`) |
+| `QDRANT_COLLECTION_PREFIX` | `rem_ai` | Prefix for per-user physical collections (`{prefix}_user_{user_id}`) |
 
 **Setup examples:**
 
@@ -371,7 +371,7 @@ REDIS_SSL_CERT_REQS=required
 
 | Env Variable | Default | Purpose |
 | --- | --- | --- |
-| `APP_NAME` | `subaru_prototype` | FastAPI application title |
+| `APP_NAME` | `rem_ai` | FastAPI application title |
 | `ENVIRONMENT` | `dev` (`dev` \| `prod` \| `test`) | Active runtime profile (controls test DB/Redis selection & prod docs lock-down) |
 | `DEBUG` | `true` | FastAPI debug flag (set `false` in `prod`) |
 | `LOG_LEVEL` | `INFO` | Loguru logging verbosity |
@@ -423,7 +423,7 @@ REDIS_SSL_CERT_REQS=required
 | `docker compose --profile local-infra --profile local-models up -d` | Full local infra + containerized `ollama` | 100% local offline-friendly stack |
 | `docker compose --profile seed run --rm seed` | Runs `alembic/seeds/run_seeds.py --type system` | Bootstrapping initial RBAC / superadmin account |
 | `docker compose up -d api` | `api` container only (uses cloud URLs from `.env`) | Cloud-backed or staging/production-like testing |
-| `docker build --build-arg PRELOAD_MODELS=true -t subaru_prototype:airgap .` | Self-contained runtime image with pre-baked caches | Air-gapped or strict egress environments |
+| `docker build --build-arg PRELOAD_MODELS=true -t rem_ai:airgap .` | Self-contained runtime image with pre-baked caches | Air-gapped or strict egress environments |
 
 ### Preset A: Mixed Setup (Local Ollama + Local MinIO + Cloud Supabase & Qdrant)
 

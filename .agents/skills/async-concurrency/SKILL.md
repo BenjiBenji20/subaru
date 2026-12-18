@@ -1,7 +1,7 @@
 ---
 name: async-concurrency-and-resilience
 description: >-
-  Asyncio concurrency primitives (Semaphore, gather, to_thread, create_task) and tenacity @retry standards for non-blocking I/O, bounded fan-out, isolated background DB sessions, and transient error recovery in Project Subaru.
+  Asyncio concurrency primitives (Semaphore, gather, to_thread, create_task) and tenacity @retry standards for non-blocking I/O, bounded fan-out, isolated background DB sessions, and transient error recovery in Project Rem.
 ---
 
 # Async Concurrency & Resilience (`asyncio` + `tenacity`)

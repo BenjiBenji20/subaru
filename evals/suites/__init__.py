@@ -1,1 +1,1 @@
-"""Headless evaluation suites for Project Subaru."""
+"""Headless evaluation suites for Project Rem."""

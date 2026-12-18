@@ -32,7 +32,7 @@ def _make_document(**overrides) -> Document:
 def _make_ingested_document(document_id, **overrides) -> IngestedDocument:
     defaults = {
         "document_id": document_id,
-        "collection_name": "subaru_prototype_test",
+        "collection_name": "rem_ai_test",
         "content_hash": "a" * 64,
         "chunking_strategy": "pdf_docling_image_table",
         "pdf_triage": PDFTriage.DOCLING_IMAGE_TABLE,

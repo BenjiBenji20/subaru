@@ -1,7 +1,7 @@
 ---
 name: qdrant-llamaindex-hybrid-rag
 description: >-
-  Qdrant async client lifecycle, per-user collection isolation, LlamaIndex QdrantVectorStore metadata rules, FastEmbed BM25 sparse vectors, and weighted RRF hybrid retrieval conventions in Project Subaru.
+  Qdrant async client lifecycle, per-user collection isolation, LlamaIndex QdrantVectorStore metadata rules, FastEmbed BM25 sparse vectors, and weighted RRF hybrid retrieval conventions in Project Rem.
 ---
 
 # Qdrant, LlamaIndex & Hybrid Retrieval Standards

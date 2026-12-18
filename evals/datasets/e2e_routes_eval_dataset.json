@@ -1,7 +1,7 @@
 {
   "dataset_name": "e2e_routes_eval_dataset",
   "schema_version": "1.0",
-  "description": "28 golden end-to-end real-AI scenarios covering all 4 Project Subaru routing tiers (snapshot, single_step, multi_step, agentic), RAG citations, pinned-doc isolation, DuckDB SQL, VLM vision, external MCP auth dispatch, RBAC enforcement, memory topic drift, ChildLabourer ReAct + Turn Tracker stagnation, HIL pause/approve/reject/NL-approve/RBAC-revoke, and LangGraph checkpoint resume.",
+  "description": "28 golden end-to-end real-AI scenarios covering all 4 Project Rem routing tiers (snapshot, single_step, multi_step, agentic), RAG citations, pinned-doc isolation, DuckDB SQL, VLM vision, external MCP auth dispatch, RBAC enforcement, memory topic drift, ChildLabourer ReAct + Turn Tracker stagnation, HIL pause/approve/reject/NL-approve/RBAC-revoke, and LangGraph checkpoint resume.",
   "scenarios": [
     {
       "case_id": "E2E_SN_01",
@@ -209,7 +209,7 @@
         "Also record that owner Maya Lin approved a max retry count of 7 for Orion workers.",
         "Switching topics: what is 25 multiplied by 16?",
         "Still on general knowledge: name three primary colors.",
-        "Quick formatting check: uppercase the word 'subaru'.",
+        "Quick formatting check: uppercase the word 'rem'.",
         "Another quick math check: what is 144 divided by 12?",
         "One more general question: which planet is fourth from the sun?",
         "Returning to Project Orion: what exact database port, cache key prefix, freeze date, and max retry count did we decide earlier?"

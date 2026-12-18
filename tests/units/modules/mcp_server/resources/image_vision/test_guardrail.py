@@ -15,10 +15,10 @@ def guardrail() -> VisionGuardrail:
 class TestVisionGuardrail:
     def test_accepts_valid_s3_key_without_scope(self, guardrail: VisionGuardrail) -> None:
         params = guardrail.validate(
-            asset_key="  s3://subaru_prototype/docs/doc1/page_2_img_1.png  ",
+            asset_key="  s3://rem_ai/docs/doc1/page_2_img_1.png  ",
             question="  What are the Q3 bar heights?  ",
         )
-        assert params.asset_key == "s3://subaru_prototype/docs/doc1/page_2_img_1.png"
+        assert params.asset_key == "s3://rem_ai/docs/doc1/page_2_img_1.png"
         assert params.object_key == "docs/doc1/page_2_img_1.png"
         assert params.question == "What are the Q3 bar heights?"
 

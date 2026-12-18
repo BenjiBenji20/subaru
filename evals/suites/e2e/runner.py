@@ -1,6 +1,6 @@
 """Live Real-AI End-to-End 4-Tier Route Evaluation Runner.
 
-Drives the real Project Subaru FastAPI stack (in-process ASGI or live HTTP URL) across
+Drives the real Project Rem FastAPI stack (in-process ASGI or live HTTP URL) across
 all 4 routing tiers (``snapshot``, ``single_step``, ``multi_step``, ``agentic``), captures
 full execution traces into canonical v2.0 JSON artifacts under ``evals/results/e2e/``,
 optionally grades via independent ``EVAL_JUDGE_*`` LLM-as-a-Judge, and exports a blinded
@@ -407,7 +407,7 @@ async def run_e2e_evaluation(
 def _build_cli() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m evals.suites.e2e.runner",
-        description="Run live Real-AI End-to-End 4-Tier Route evaluations against Project Subaru.",
+        description="Run live Real-AI End-to-End 4-Tier Route evaluations against Project Rem.",
     )
     parser.add_argument(
         "--target",
